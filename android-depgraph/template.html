@@ -8,7 +8,7 @@
   :root {
     --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3;
     --text: #191919; --text2: #666666; --accent: #2370cd;
-    --out: #f47230; --in: #257de0; --cycle: #dc3c3d;
+    --out: #008a17; --in: #6a4ce2; --cycle: #dc3c3d;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
@@ -64,6 +64,22 @@
   .kv div { word-break: break-all; }
   .empty { color: var(--text2); font-size: 12px; padding: 2px 4px; }
   .hint { color: var(--text2); font-size: 11px; }
+  .range { display: flex; gap: 4px; align-items: center; margin: 3px 0; }
+  .range span:first-child { width: 40px; flex: none; font-size: 12px; }
+  .range input { width: 0; flex: 1; padding: 3px 5px; border: 1px solid #ccc; border-radius: 4px; font: inherit; }
+  .range input.active { border-color: var(--text); background: #f6f6f6; }
+  .rank { max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
+  #rank { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+  #rank th { position: sticky; top: 0; background: var(--page); text-align: left; font-weight: 600; padding: 4px 6px;
+             cursor: pointer; user-select: none; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  #rank th.num, #rank td.num { text-align: right; width: 56px; font-variant-numeric: tabular-nums; }
+  #rank th:hover { background: #eeeeee; }
+  #rank td { padding: 3px 6px; border-bottom: 1px solid #f1f1f1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #rank tbody tr { cursor: pointer; }
+  #rank tbody tr:hover { background: #f1f1f1; }
+  #rank tbody tr.sel { background: #e8e8e8; }
+  #rank .sw { margin-right: 5px; vertical-align: -1px; }
+  ul.list li.hid { opacity: .5; }
   #msg { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: var(--text); color: #fff;
          padding: 6px 12px; border-radius: 4px; font-size: 12px; display: none; }
 </style>
@@ -111,7 +127,16 @@
   <h2>フィルタ</h2>
   <input type="text" id="exclude" placeholder="除外する FQN の正規表現（例: \.di\.|Test$）">
   <div class="row"><label><input type="checkbox" id="hideIso"> 依存のないノードを隠す</label></div>
+  <div class="hint" style="margin-top:8px">依存数で絞り込み（空欄は制限なし）</div>
+  <div class="range"><span>依存先</span><input type="number" id="outMin" min="0" placeholder="最小"><span>〜</span><input type="number" id="outMax" min="0" placeholder="最大"></div>
+  <div class="range"><span>依存元</span><input type="number" id="inMin" min="0" placeholder="最小"><span>〜</span><input type="number" id="inMax" min="0" placeholder="最大"></div>
+  <div class="row">
+    <button class="small" id="qOut0" title="他のクラスを使っていない末端のクラス">依存先 0</button>
+    <button class="small" id="qIn0" title="どこからも使われていないクラス（XML・フレームワーク経由の利用は数えません）">依存元 0</button>
+    <button class="small" id="qClear">数の条件をクリア</button>
+  </div>
   <div class="row"><label><input type="checkbox" id="cycles"> 循環依存を強調</label></div>
+  <div class="row" style="padding-left:20px"><label title="外側クラスと内部クラスの間だけの相互参照（sealed class、Builder など）を循環として扱いません。別のクラスを経由する循環は残ります。表示単位が「クラス」のときのみ有効"><input type="checkbox" id="cycSkipNested" checked> 内部クラスとの循環を除く</label></div>
   <div class="row" style="justify-content:space-between;margin-top:8px">
     <span class="hint">モジュール</span>
     <span><button class="small" id="modAll">全選択</button> <button class="small" id="modNone">全解除</button></span>
@@ -130,10 +155,20 @@
   </div>
 
   <h2>ランキング（表示中）</h2>
-  <div class="hint">依存元が多い（被依存）</div>
-  <ul class="list" id="rankIn"></ul>
-  <div class="hint" style="margin-top:6px">依存先が多い</div>
-  <ul class="list" id="rankOut"></ul>
+  <div class="row" style="justify-content:space-between">
+    <span class="hint">見出しクリックで並べ替え</span>
+    <select id="rankLimit" style="width:auto">
+      <option value="20">20 件</option><option value="50" selected>50 件</option>
+      <option value="100">100 件</option><option value="0">全件</option>
+    </select>
+  </div>
+  <div class="rank">
+    <table id="rank">
+      <thead><tr><th data-k="label">名前</th><th data-k="dout" class="num">依存先</th><th data-k="din" class="num">依存元</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="hint" id="rankMore"></div>
 </aside>
 
 <main id="stage">
@@ -166,8 +201,9 @@ if (!DATA) { document.body.textContent = 'データが埋め込まれていま�
 
 const N = DATA.nodes, E = DATA.edges, MODS = DATA.modules;
 const K_EXT = 1, K_IMP = 2, K_REF = 4;
-// 検証済みカテゴリパレット（固定順）。赤は循環強調用に予約するため 7 色まで
-const PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'];
+// 検証済みカテゴリパレット（固定順の先頭 5 色）。緑・紫は選択強調、赤は循環強調に予約
+const PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac'];
+const COLOR_OUT = '#008a17', COLOR_IN = '#6a4ce2';
 const OTHER = '#a3a3a3';
 const KIND_LABEL = { class: 'クラス', interface: 'インターフェース', object: 'object', enum: 'enum',
   annotation: 'アノテーション', typealias: 'typealias', record: 'record', file: 'ファイル(トップレベル関数等)',
@@ -183,10 +219,12 @@ modOrder.slice(0, PALETTE.length).forEach((m, i) => { modColor[m] = PALETTE[i]; 
 // ---- 状態 ----
 const S = {
   level: 'class', kinds: K_EXT | K_IMP | K_REF, modules: new Set(MODS.map((_, i) => i)),
-  exclude: null, hideIso: false, cycles: false, cluster: true, labels: 'auto',
+  exclude: null, hideIso: false, cycles: false, cycSkipNested: true, cluster: true, labels: 'auto',
+  count: { outMin: null, outMax: null, inMin: null, inMax: null },
+  rankSort: { key: 'din', desc: true }, rankLimit: 50,
   focus: false, focusDir: 'both', focusDepth: 1, selected: null, hover: null,
 };
-let view = { nodes: [], edges: [], map: new Map(), cycleCount: 0 };
+let view = { nodes: [], edges: [], allEdges: [], map: new Map(), cycleCount: 0 };
 const basePos = new Map();   // 元ノード index -> [x, y]
 let alpha = 1, running = true;
 const ALPHA_MIN = 0.002, ALPHA_DECAY = 1 - Math.pow(ALPHA_MIN, 1 / 300), VELOCITY_KEEP = 0.6;
@@ -250,6 +288,20 @@ function rebuild(reheat) {
     e.k |= kk; e.c += c; e.n++;
   }
 
+  // 依存数（表示単位・依存の種類・モジュール/除外フィルタ適用後、数での絞り込みやフォーカスの前に数える）
+  for (const v of nodes) { v.din = 0; v.dout = 0; }
+  for (const e of edges) { e.s.dout++; e.t.din++; }
+  const allEdges = edges;
+
+  // 依存数での絞り込み
+  if (countFilterActive()) {
+    const C = S.count, ok = (x, lo, hi) => (lo == null || x >= lo) && (hi == null || x <= hi);
+    nodes = nodes.filter(v => ok(v.dout, C.outMin, C.outMax) && ok(v.din, C.inMin, C.inMax));
+    const ks = new Set(nodes);
+    edges = edges.filter(e => ks.has(e.s) && ks.has(e.t));
+    map = new Map(nodes.map(v => [v.key, v]));
+  }
+
   // フォーカス
   if (S.focus && S.selected && map.has(S.selected)) {
     const keep = new Set([map.get(S.selected)]);
@@ -272,20 +324,31 @@ function rebuild(reheat) {
     nodes = nodes.filter(v => keep.has(v));
     edges = edges.filter(e => keep.has(e.s) && keep.has(e.t));
   }
-  // 孤立ノード
-  for (const v of nodes) { v.din = 0; v.dout = 0; }
-  for (const e of edges) { e.s.dout++; e.t.din++; }
-  if (S.hideIso) nodes = nodes.filter(v => v.din + v.dout > 0);
+  // 孤立ノード（表示中のエッジが 1 本もないもの）
+  if (S.hideIso) {
+    const linked = new Set();
+    for (const e of edges) { linked.add(e.s); linked.add(e.t); }
+    nodes = nodes.filter(v => linked.has(v));
+  }
   map = new Map(nodes.map(v => [v.key, v]));
   nodes.forEach((v, i) => { v.idx = i; });
 
   // 循環（強連結成分）
+  // 「内部クラスとの循環を除く」が ON のときは、成分内のトップレベルクラスが 1 つだけなら循環とみなさない
+  // （外側⇄内部だけの相互参照を除外。別クラスを経由する循環は残る＝トップレベル表示と同じ判定）
   const comp = scc(nodes, edges);
-  const size = new Map();
-  for (let i = 0; i < comp.length; i++) size.set(comp[i], (size.get(comp[i]) || 0) + 1);
+  const skipNested = S.cycSkipNested && S.level === 'class';
+  const compTops = new Map();
+  for (let i = 0; i < comp.length; i++) {
+    let s = compTops.get(comp[i]);
+    if (!s) { s = { size: 0, tops: new Set() }; compTops.set(comp[i], s); }
+    s.size++;
+    s.tops.add(skipNested && nodes[i].base != null ? N[nodes[i].base].t : nodes[i].key);
+  }
+  const isCycle = c => c.size > 1 && c.tops.size > 1;
   let cyc = 0;
-  size.forEach(s => { if (s > 1) cyc++; });
-  nodes.forEach((v, i) => { v.inCyc = size.get(comp[i]) > 1; });
+  compTops.forEach(c => { if (isCycle(c)) cyc++; });
+  nodes.forEach((v, i) => { v.inCyc = isCycle(compTops.get(comp[i])); });
   edges.forEach(e => { e.cyc = comp[e.s.idx] === comp[e.t.idx] && e.s.inCyc; });
 
   // 半径・位置
@@ -309,7 +372,7 @@ function rebuild(reheat) {
     e.bias = ds / (ds + dt || 1);
     e.len = 30 + e.s.r + e.t.r + (aggregated ? 40 : 0);
   }
-  view = { nodes, edges, map, cycleCount: cyc };
+  view = { nodes, edges, allEdges, map, cycleCount: cyc };
   if (S.selected && !map.has(S.selected)) S.selected = null;
   alpha = Math.max(alpha, reheat === undefined ? 0.8 : reheat);
   if (firstBuild) { firstBuild = false; alpha = 1; preSettle(); fit(); }
@@ -545,8 +608,8 @@ function draw() {
   strokeGroup(groups.imp, '#555555', 1.4, [5, 3], showArrows);
   strokeGroup(groups.ext, '#555555', 1.6, null, showArrows);
   strokeGroup(groups.cyc, 'rgba(220,60,61,0.85)', 1.8, null, showArrows);
-  strokeGroup(groups.inn, 'rgba(37,125,224,0.9)', 2, null, true);
-  strokeGroup(groups.out, 'rgba(244,114,48,0.95)', 2, null, true);
+  strokeGroup(groups.inn, COLOR_IN, 2, null, true);
+  strokeGroup(groups.out, COLOR_OUT, 2, null, true);
 
   // ノード
   const hover = S.hover;
@@ -679,7 +742,7 @@ function flash(text) { const m = $('msg'); m.textContent = text; m.style.display
 function select(key, center) {
   S.selected = key;
   if (S.focus) rebuild(0.4);
-  else { updateDetail(); dirty = true; }
+  else { updateDetail(); updateRanking(); dirty = true; }
   if (key && center) { const v = view.map.get(key); if (v) centerOn(v); }
 }
 function selectBase(i) {
@@ -702,7 +765,11 @@ function nodeItem(v, extra) {
   const sw = el('span', 'sw'); sw.style.background = modColor[v.mod]; li.appendChild(sw);
   const nm = el('span', 'nm', v.label); nm.title = v.sub || v.label; li.appendChild(nm);
   if (extra) for (const x of extra) li.appendChild(el('span', 'badge', x));
-  li.onclick = () => select(v.key, true);
+  if (view.map.has(v.key)) li.onclick = () => select(v.key, true);
+  else {
+    li.classList.add('hid'); li.title = '現在の絞り込み・フォーカスでは非表示';
+    li.onclick = () => flash('現在の絞り込み・フォーカスでは表示されていません: ' + v.label);
+  }
   return li;
 }
 function updateDetail() {
@@ -741,7 +808,8 @@ function updateDetail() {
     box.appendChild(ul);
   }
   const outs = [], ins = [];
-  for (const e of view.edges) { if (e.s === v) outs.push(e); if (e.t === v) ins.push(e); }
+  // 一覧は絞り込み・フォーカス前の全依存を出す（非表示のものは薄く表示）
+  for (const e of view.allEdges) { if (e.s === v) outs.push(e); if (e.t === v) ins.push(e); }
   const byName = (a, b) => a.label.localeCompare(b.label);
   box.appendChild(el('h2', null, `依存先（${outs.length}）`));
   let ul = el('ul', 'list');
@@ -771,20 +839,44 @@ function updateDetail() {
   }
 }
 
+function countFilterActive() {
+  const C = S.count;
+  return C.outMin != null || C.outMax != null || C.inMin != null || C.inMax != null;
+}
 function updateStats() {
   const cls = N.filter(n => n.k !== 'file').length;
   $('stats').textContent = `表示: ${view.nodes.length} ノード / ${view.edges.length} エッジ` +
     (S.cycles || view.cycleCount ? ` ・ 循環 ${view.cycleCount} 箇所` : '') +
+    (countFilterActive() ? ' ・ 依存数で絞り込み中' : '') +
     `（全 ${cls} 型 / ${N.length - cls} ファイル）`;
 }
 function updateRanking() {
-  const fill = (id, key) => {
-    const ul = $(id); ul.innerHTML = '';
-    const top = view.nodes.filter(v => v[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 10);
-    for (const v of top) ul.appendChild(nodeItem(v, [String(v[key])]));
-    if (!top.length) ul.appendChild(el('li', 'empty', 'なし'));
-  };
-  fill('rankIn', 'din'); fill('rankOut', 'dout');
+  const { key, desc } = S.rankSort;
+  const dir = desc ? -1 : 1;
+  const rows = view.nodes.slice().sort((a, b) =>
+    key === 'label' ? dir * a.label.localeCompare(b.label)
+      : dir * (a[key] - b[key]) || a.label.localeCompare(b.label));
+  const shown = S.rankLimit ? rows.slice(0, S.rankLimit) : rows;
+  const tb = $('rank').tBodies[0];
+  tb.innerHTML = '';
+  for (const v of shown) {
+    const tr = el('tr');
+    if (v.key === S.selected) tr.className = 'sel';
+    const td = el('td'); td.title = v.sub || v.label;
+    const sw = el('span', 'sw'); sw.style.background = modColor[v.mod]; td.appendChild(sw);
+    td.appendChild(document.createTextNode(v.label));
+    tr.appendChild(td);
+    tr.appendChild(el('td', 'num', String(v.dout)));
+    tr.appendChild(el('td', 'num', String(v.din)));
+    tr.onclick = () => select(v.key, true);
+    tb.appendChild(tr);
+  }
+  if (!rows.length) { const tr = el('tr'); const td = el('td', 'empty', 'なし'); td.colSpan = 3; tr.appendChild(td); tb.appendChild(tr); }
+  $('rankMore').textContent = rows.length > shown.length ? `${rows.length} 件中 ${shown.length} 件を表示` : `${rows.length} 件`;
+  for (const th of $('rank').tHead.rows[0].cells) {
+    const base = th.textContent.replace(/ [▲▼]$/, '');
+    th.textContent = base + (th.dataset.k === key ? (desc ? ' ▼' : ' ▲') : '');
+  }
 }
 
 // ---- 検索 ----
@@ -830,7 +922,41 @@ $('focus').addEventListener('change', e => { S.focus = e.target.checked; if (S.f
 $('focusDir').addEventListener('change', e => { S.focusDir = e.target.value; if (S.focus) rebuild(0.5); });
 $('focusDepth').addEventListener('change', e => { S.focusDepth = +e.target.value; if (S.focus) rebuild(0.5); });
 $('hideIso').addEventListener('change', e => { S.hideIso = e.target.checked; rebuild(0.3); });
+
+// 依存数での絞り込み
+const COUNT_INPUTS = ['outMin', 'outMax', 'inMin', 'inMax'];
+let countTimer = 0;
+function readCountInputs() {
+  for (const id of COUNT_INPUTS) {
+    const inp = $(id), raw = inp.value.trim(), n = parseInt(raw, 10);
+    S.count[id] = raw === '' || isNaN(n) ? null : Math.max(0, n);
+    inp.classList.toggle('active', S.count[id] != null);
+  }
+}
+function setCountInputs(vals) {
+  for (const id of COUNT_INPUTS) $(id).value = vals[id] == null ? '' : String(vals[id]);
+  readCountInputs(); rebuild(0.5);
+}
+for (const id of COUNT_INPUTS) $(id).addEventListener('input', () => {
+  clearTimeout(countTimer);
+  countTimer = setTimeout(() => { readCountInputs(); rebuild(0.5); }, 250);
+});
+$('qOut0').onclick = () => setCountInputs({ outMin: null, outMax: 0, inMin: null, inMax: null });
+$('qIn0').onclick = () => setCountInputs({ outMin: null, outMax: null, inMin: null, inMax: 0 });
+$('qClear').onclick = () => setCountInputs({});
+
+// ランキング
+$('rank').tHead.addEventListener('click', e => {
+  const th = e.target.closest('th');
+  if (!th) return;
+  const k = th.dataset.k;
+  if (S.rankSort.key === k) S.rankSort.desc = !S.rankSort.desc;
+  else S.rankSort = { key: k, desc: k !== 'label' };
+  updateRanking();
+});
+$('rankLimit').addEventListener('change', e => { S.rankLimit = +e.target.value; updateRanking(); });
 $('cycles').addEventListener('change', e => { S.cycles = e.target.checked; updateStats(); dirty = true; });
+$('cycSkipNested').addEventListener('change', e => { S.cycSkipNested = e.target.checked; rebuild(0); });
 $('cluster').addEventListener('change', e => { S.cluster = e.target.checked; alpha = Math.max(alpha, 0.5); });
 $('labels').addEventListener('change', e => { S.labels = e.target.value; dirty = true; });
 let exTimer = 0;
@@ -919,8 +1045,8 @@ function lineSvg(color, w, dash) {
     `<span class="it">${lineSvg('#555', 1.4, '5 3')}実装</span>` +
     `<span class="it">${lineSvg('rgba(120,120,120,0.6)', 1)}参照</span>` +
     `<span class="it">${lineSvg('#dc3c3d', 1.8)}循環</span>` +
-    `<span class="it">${lineSvg('#f47230', 2)}選択の依存先</span>` +
-    `<span class="it">${lineSvg('#257de0', 2)}選択の依存元</span>`;
+    `<span class="it">${lineSvg(COLOR_OUT, 2)}選択の依存先</span>` +
+    `<span class="it">${lineSvg(COLOR_IN, 2)}選択の依存元</span>`;
 })();
 
 // ---- 初期化 ----
