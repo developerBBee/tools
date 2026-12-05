@@ -571,14 +571,17 @@ function draw() {
   const showArrows = T.k > 0.45 && !many;
 
   // エッジを種類別にまとめて描画
-  const groups = { ref: [], ext: [], imp: [], cyc: [], out: [], inn: [], dim: [] };
+  const groups = { ref: [], ext: [], imp: [], cyc: [], cycSel: [], out: [], inn: [], dim: [] };
   for (const e of view.edges) {
+    const isCyc = S.cycles && e.cyc;
     if (hl) {
+      // 循環の線は選択中も赤のまま（選択ノードにつながるものは太く強調）
+      if (isCyc) { (e.s === hl.sel || e.t === hl.sel ? groups.cycSel : groups.cyc).push(e); continue; }
       if (e.s === hl.sel) { groups.out.push(e); continue; }
       if (e.t === hl.sel) { groups.inn.push(e); continue; }
       groups.dim.push(e); continue;
     }
-    if (S.cycles && e.cyc) groups.cyc.push(e);
+    if (isCyc) groups.cyc.push(e);
     else if (e.k & K_EXT) groups.ext.push(e);
     else if (e.k & K_IMP) groups.imp.push(e);
     else groups.ref.push(e);
@@ -610,6 +613,7 @@ function draw() {
   strokeGroup(groups.cyc, 'rgba(220,60,61,0.85)', 1.8, null, showArrows);
   strokeGroup(groups.inn, COLOR_IN, 2, null, true);
   strokeGroup(groups.out, COLOR_OUT, 2, null, true);
+  strokeGroup(groups.cycSel, '#dc3c3d', 2.6, null, true);
 
   // ノード
   const hover = S.hover;
@@ -625,7 +629,12 @@ function draw() {
       ctx.fillStyle = color; ctx.fill();
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5 * px; ctx.stroke();
     }
-    if (S.cycles && v.inCyc && !dim) { shapePath(v, v.r + 3 * px); ctx.strokeStyle = '#dc3c3d'; ctx.lineWidth = 2 * px; ctx.stroke(); }
+    if (S.cycles && v.inCyc) {
+      // 循環ノードの赤枠も選択中に薄くしない
+      ctx.globalAlpha = 1;
+      shapePath(v, v.r + 3 * px); ctx.strokeStyle = '#dc3c3d'; ctx.lineWidth = 2 * px; ctx.stroke();
+      ctx.globalAlpha = dim ? 0.15 : 1;
+    }
     if (hl && v === hl.sel) { shapePath(v, v.r + 4 * px); ctx.strokeStyle = '#191919'; ctx.lineWidth = 2.5 * px; ctx.stroke(); }
     if (v === hover && !dim) { shapePath(v, v.r + 2.5 * px); ctx.strokeStyle = '#191919'; ctx.lineWidth = 1.2 * px; ctx.stroke(); }
   }
