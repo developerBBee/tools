@@ -1,0 +1,1090 @@
+{
+  "_comment": "android-deprecation-scan の組み込みルール。書式は README の「ルールの書式」を参照。",
+  "rules": [
+    {
+      "id": "support-library",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "Android Support Library / Architecture Components（android.support.* / android.arch.*）",
+      "targets": [
+        "kotlin",
+        "java",
+        "xml",
+        "manifest"
+      ],
+      "pattern": "\\bandroid\\.(support|arch)\\.[a-z]",
+      "message": "Support Library は 28.0.0 で開発が終了しています。android.arch.* も AndroidX に移行しました。",
+      "replacement": "AndroidX（androidx.*）へ移行します。Android Studio の Refactor > Migrate to AndroidX が使えます。"
+    },
+    {
+      "id": "support-library-dependency",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "Support Library / Architecture Components の依存（com.android.support / android.arch）",
+      "targets": [
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bcom\\.android\\.support\\b|\\bandroid\\.arch\\.[a-z]",
+      "message": "Support Library は 28.0.0 で開発が終了しています。android.arch.* も AndroidX に移行しました。",
+      "replacement": "対応する androidx の artifact に置き換えます。"
+    },
+    {
+      "id": "kotlin-synthetics",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "Kotlin synthetics（kotlinx.android.synthetic）",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\bkotlinx\\.android\\.synthetic\\.",
+      "message": "Kotlin Android Extensions は Kotlin 1.8 で削除されました。",
+      "replacement": "ViewBinding に置き換えます。"
+    },
+    {
+      "id": "kotlin-parcelize-old",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "旧 Parcelize（kotlinx.android.parcel）",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\bkotlinx\\.android\\.parcel\\.",
+      "message": "Kotlin Android Extensions の Parcelize は削除されました。",
+      "replacement": "kotlin-parcelize プラグインと kotlinx.parcelize.Parcelize に置き換えます。"
+    },
+    {
+      "id": "kotlin-android-extensions-plugin",
+      "severity": "high",
+      "category": "ビルド設定",
+      "title": "kotlin-android-extensions プラグイン",
+      "targets": [
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bkotlin-android-extensions\\b|\\bandroid\\.extensions\\b",
+      "message": "Kotlin 1.8 で削除されました。",
+      "replacement": "ViewBinding と kotlin-parcelize プラグインに置き換えます。"
+    },
+    {
+      "id": "viewmodel-providers",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "ViewModelProviders",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bViewModelProviders\\b",
+      "message": "lifecycle-extensions とともに廃止されました（2.2.0 が最終版）。",
+      "replacement": "ViewModelProvider(this)、または by viewModels() / by activityViewModels() を使います。"
+    },
+    {
+      "id": "lifecycle-extensions",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "lifecycle-extensions の依存",
+      "targets": [
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\blifecycle-extensions\\b",
+      "message": "lifecycle-extensions は 2.2.0 で非推奨になり、それ以降は公開されていません。",
+      "replacement": "lifecycle-viewmodel-ktx や lifecycle-livedata-ktx など、必要な artifact を個別に指定します。"
+    },
+    {
+      "id": "firebase-instance-id",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "FirebaseInstanceId / firebase-iid",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bFirebaseInstanceId(Service)?\\b|\\bfirebase-iid\\b",
+      "message": "Firebase Instance ID は廃止されました。",
+      "replacement": "FirebaseMessaging.getInstance().token と FirebaseMessagingService.onNewToken を使います。"
+    },
+    {
+      "id": "gcm",
+      "severity": "high",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "GCM（Google Cloud Messaging / GcmNetworkManager）",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "toml",
+        "manifest"
+      ],
+      "pattern": "\\bplay-services-gcm\\b|\\bcom\\.google\\.android\\.gms\\.gcm\\b|\\b(GcmListenerService|GcmNetworkManager|GcmTaskService)\\b",
+      "message": "GCM は提供が終了しています。",
+      "replacement": "プッシュ通知は FCM、バックグラウンド処理は WorkManager に移行します。"
+    },
+    {
+      "id": "kotlin-coroutines-experimental",
+      "severity": "high",
+      "category": "非同期・Coroutines",
+      "title": "experimental な Coroutines パッケージ",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\bkotlinx?\\.coroutines\\.experimental\\b",
+      "message": "Kotlin 1.3 で正式版になり、experimental パッケージは削除されました。",
+      "replacement": "kotlinx.coroutines / kotlin.coroutines に置き換えます。"
+    },
+    {
+      "id": "mode-world-readable",
+      "severity": "high",
+      "category": "ストレージ・権限",
+      "title": "MODE_WORLD_READABLE / MODE_WORLD_WRITEABLE",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bMODE_WORLD_(READABLE|WRITEABLE)\\b",
+      "message": "API 17 で非推奨になり、targetSdk 24 以上では SecurityException が発生します。",
+      "replacement": "他のアプリとファイルを共有する場合は FileProvider を使います。"
+    },
+    {
+      "id": "manifest-package",
+      "severity": "high",
+      "category": "ビルド設定",
+      "title": "AndroidManifest.xml の package 属性",
+      "targets": [
+        "manifest"
+      ],
+      "pattern": "<manifest\\b[^>]*?\\spackage\\s*=",
+      "message": "AGP 8 以降は、Manifest の package 属性で namespace を指定できません（ビルドエラーになります）。",
+      "replacement": "build.gradle の android { namespace = \"...\" } で指定し、package 属性を削除します。"
+    },
+    {
+      "id": "jcenter",
+      "severity": "high",
+      "category": "ビルド設定",
+      "title": "jcenter() リポジトリ",
+      "targets": [
+        "gradle"
+      ],
+      "pattern": "\\bjcenter\\s*\\(",
+      "message": "JCenter は読み取り専用になっていて、新しいバージョンは公開されません。",
+      "replacement": "mavenCentral() に置き換えます。JCenter にしかない依存は、代わりのライブラリを探します。"
+    },
+    {
+      "id": "gradle-old-configuration",
+      "severity": "high",
+      "category": "ビルド設定",
+      "title": "compile / provided / apk などの古い依存構成",
+      "targets": [
+        "gradle"
+      ],
+      "pattern": "^[ \\t]*(compile|testCompile|androidTestCompile|debugCompile|releaseCompile|provided|apk)[ \\t]*[(\\s'\"]",
+      "message": "AGP 7 で削除されました。",
+      "replacement": "implementation / api / compileOnly / runtimeOnly / testImplementation などに置き換えます。"
+    },
+    {
+      "id": "async-task",
+      "severity": "medium",
+      "category": "非同期・Coroutines",
+      "title": "AsyncTask",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bAsyncTask\\b",
+      "message": "API 30 で非推奨になりました。",
+      "replacement": "Coroutines（viewModelScope / lifecycleScope と withContext(Dispatchers.IO)）に置き換えます。"
+    },
+    {
+      "id": "handler-no-looper",
+      "severity": "medium",
+      "category": "非同期・Coroutines",
+      "title": "Looper を指定しない Handler()",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bHandler\\s*\\(\\s*\\)",
+      "message": "API 30 で非推奨になりました。暗黙の Looper の選択が不具合の原因になります。",
+      "replacement": "Handler(Looper.getMainLooper()) のように Looper を明示します。遅延処理には Coroutines の delay も使えます。"
+    },
+    {
+      "id": "broadcast-channel",
+      "severity": "medium",
+      "category": "非同期・Coroutines",
+      "title": "BroadcastChannel / ConflatedBroadcastChannel",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\b(Conflated)?BroadcastChannel\\b",
+      "message": "kotlinx.coroutines で非推奨になりました。",
+      "replacement": "SharedFlow / StateFlow に置き換えます。"
+    },
+    {
+      "id": "channel-offer",
+      "severity": "low",
+      "category": "非同期・Coroutines",
+      "title": "Channel.offer()",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\.offer\\s*\\(",
+      "message": "Channel の場合、kotlinx.coroutines 1.5 で非推奨になりました（java.util.Queue の offer は対象外なので、誤検出の可能性があります）。",
+      "replacement": "trySend() に置き換えます。"
+    },
+    {
+      "id": "global-scope",
+      "severity": "info",
+      "category": "非同期・Coroutines",
+      "title": "GlobalScope",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\bGlobalScope\\b",
+      "message": "非推奨ではありませんが @DelicateCoroutinesApi です。キャンセルされず、リークや不具合の原因になります。",
+      "replacement": "viewModelScope / lifecycleScope、または DI で注入したアプリ全体の CoroutineScope を使います。"
+    },
+    {
+      "id": "rxjava-legacy",
+      "severity": "medium",
+      "category": "非同期・Coroutines",
+      "title": "RxJava 1 / 2",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "toml"
+      ],
+      "pattern": "^[ \\t]*import[ \\t]+(rx\\.|io\\.reactivex\\.(?!rxjava3\\.))|\\bio\\.reactivex(\\.rxjava2)?:rx(java|android|kotlin)\\b|\\bio\\.reactivex(\\.rxjava2)?[\"'][ \\t]*,[ \\t]*name[ \\t]*=",
+      "message": "RxJava 1 と 2 はサポートが終了しています。",
+      "replacement": "Coroutines / Flow に移行します。すぐに移行できない場合は RxJava 3 に上げます。"
+    },
+    {
+      "id": "activity-result",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "startActivityForResult / onActivityResult",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(startActivityForResult|startIntentSenderForResult|onActivityResult)\\b",
+      "message": "ComponentActivity（activity 1.2.0）と Fragment（fragment 1.3.0）で非推奨になりました。",
+      "replacement": "registerForActivityResult(ActivityResultContracts.StartActivityForResult()) などの Activity Result API を使います。"
+    },
+    {
+      "id": "request-permissions-result",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "onRequestPermissionsResult",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bonRequestPermissionsResult\\b",
+      "message": "ComponentActivity と Fragment の権限リクエストのコールバックは非推奨になりました。",
+      "replacement": "registerForActivityResult(ActivityResultContracts.RequestPermission()) / RequestMultiplePermissions() を使います。"
+    },
+    {
+      "id": "on-back-pressed",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "onBackPressed()",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "(?<![Dd]ispatcher\\.)(?<![Dd]ispatcher\\(\\)\\.)\\bonBackPressed\\s*\\(",
+      "message": "API 33 で非推奨になりました。予測型「戻る」ジェスチャーに対応できません。",
+      "replacement": "onBackPressedDispatcher.addCallback(owner) { ... }（OnBackPressedCallback）を使います。プログラムから戻るときは onBackPressedDispatcher.onBackPressed() を呼びます。"
+    },
+    {
+      "id": "fragment-retain-instance",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "setRetainInstance / retainInstance",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bsetRetainInstance\\s*\\(|\\bretainInstance\\s*=",
+      "message": "fragment 1.3.0 で非推奨になりました。",
+      "replacement": "構成変更をまたいで保持したい状態は ViewModel に移します。"
+    },
+    {
+      "id": "fragment-on-activity-created",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "Fragment.onActivityCreated",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bonActivityCreated\\s*\\(\\s*(?:@\\w+\\s+)*(?:\\w+\\s*:\\s*Bundle\\??|(?:final\\s+)?Bundle\\s+\\w+)\\s*\\)",
+      "message": "fragment 1.3.0 で非推奨になりました（ActivityLifecycleCallbacks の onActivityCreated は対象外です）。",
+      "replacement": "View に関する処理は onViewCreated、それ以外は onCreate に移します。Activity の生成を待つ必要がある場合は、Activity の Lifecycle を監視します。"
+    },
+    {
+      "id": "fragment-target-fragment",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "setTargetFragment / getTargetFragment",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(setTargetFragment|getTargetFragment|targetFragment|getTargetRequestCode|targetRequestCode)\\b",
+      "message": "fragment 1.3.0 で非推奨になりました。",
+      "replacement": "Fragment Result API（setFragmentResult / setFragmentResultListener）か、共有 ViewModel を使います。"
+    },
+    {
+      "id": "fragment-options-menu",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "Fragment.setHasOptionsMenu",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bsetHasOptionsMenu\\s*\\(",
+      "message": "fragment 1.5.0 で非推奨になりました（Fragment の onCreateOptionsMenu / onOptionsItemSelected も同様です）。",
+      "replacement": "requireActivity().addMenuProvider(provider, viewLifecycleOwner, Lifecycle.State.RESUMED) で MenuProvider を使います。"
+    },
+    {
+      "id": "fragment-pager-adapter",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "FragmentPagerAdapter / FragmentStatePagerAdapter",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bFragment(State)?PagerAdapter\\b",
+      "message": "非推奨になりました。",
+      "replacement": "ViewPager2 と FragmentStateAdapter に置き換えます。"
+    },
+    {
+      "id": "platform-fragment",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "フレームワークの Fragment（android.app.Fragment）",
+      "targets": [
+        "kotlin",
+        "java",
+        "xml"
+      ],
+      "pattern": "\\bandroid\\.app\\.(Fragment|DialogFragment|ListFragment|FragmentManager|FragmentTransaction)\\b|\\bandroid\\.preference\\.PreferenceFragment\\b",
+      "message": "API 28 で非推奨になりました。",
+      "replacement": "androidx.fragment.app.Fragment（PreferenceFragment は androidx.preference.PreferenceFragmentCompat）に置き換えます。"
+    },
+    {
+      "id": "platform-loader",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "フレームワークの Loader / LoaderManager",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bandroid\\.app\\.LoaderManager\\b|\\bandroid\\.content\\.(AsyncTaskLoader|CursorLoader|Loader)\\b|\\bgetLoaderManager\\s*\\(",
+      "message": "API 28 で非推奨になりました。",
+      "replacement": "ViewModel と LiveData / Flow に置き換えます。"
+    },
+    {
+      "id": "on-lifecycle-event",
+      "severity": "medium",
+      "category": "Activity・Fragment",
+      "title": "@OnLifecycleEvent",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "@OnLifecycleEvent\\b",
+      "message": "lifecycle 2.4.0 で非推奨になりました（リフレクションやアノテーション処理に依存するため）。",
+      "replacement": "DefaultLifecycleObserver か LifecycleEventObserver を実装します。"
+    },
+    {
+      "id": "local-broadcast-manager",
+      "severity": "medium",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "LocalBroadcastManager",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bLocalBroadcastManager\\b|\\blocalbroadcastmanager\\b",
+      "message": "androidx.localbroadcastmanager 1.1.0 で非推奨になりました。",
+      "replacement": "アプリ内の通知には、Flow / LiveData などの監視可能なデータ（Repository や共有 ViewModel）を使います。"
+    },
+    {
+      "id": "intent-service",
+      "severity": "medium",
+      "category": "システムAPI",
+      "title": "IntentService / JobIntentService",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(Job)?IntentService\\b",
+      "message": "IntentService は API 30 で、JobIntentService も androidx で非推奨になりました。",
+      "replacement": "WorkManager に置き換えます。"
+    },
+    {
+      "id": "progress-dialog",
+      "severity": "medium",
+      "category": "UI・View",
+      "title": "ProgressDialog",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bProgressDialog\\b",
+      "message": "API 26 で非推奨になりました。",
+      "replacement": "画面内の ProgressBar（または LinearProgressIndicator / CircularProgressIndicator）で進捗を表示します。"
+    },
+    {
+      "id": "platform-preference",
+      "severity": "medium",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "android.preference パッケージ",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bandroid\\.preference\\.(?!PreferenceFragment\\b)",
+      "message": "API 29 で非推奨になりました（PreferenceManager.getDefaultSharedPreferences などを含みます）。",
+      "replacement": "設定画面は androidx.preference に置き換えます。データの保存には DataStore も検討します。"
+    },
+    {
+      "id": "system-ui-visibility",
+      "severity": "medium",
+      "category": "UI・View",
+      "title": "systemUiVisibility / SYSTEM_UI_FLAG_* / FLAG_FULLSCREEN",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(systemUiVisibility|setSystemUiVisibility|getSystemUiVisibility|SYSTEM_UI_FLAG_\\w+|setOnSystemUiVisibilityChangeListener|FLAG_FULLSCREEN|FLAG_TRANSLUCENT_STATUS|FLAG_TRANSLUCENT_NAVIGATION)\\b",
+      "message": "API 30 で非推奨になりました。",
+      "replacement": "WindowCompat.getInsetsController(window, view)（WindowInsetsControllerCompat）で、システムバーの表示と外観を制御します。"
+    },
+    {
+      "id": "system-bar-color",
+      "severity": "low",
+      "category": "UI・View",
+      "title": "statusBarColor / navigationBarColor",
+      "targets": [
+        "kotlin",
+        "java",
+        "xml"
+      ],
+      "pattern": "\\b(statusBarColor|navigationBarColor|setStatusBarColor|setNavigationBarColor|navigationBarDividerColor|setNavigationBarDividerColor)\\b",
+      "message": "API 35 で非推奨になりました。targetSdk 35 以上ではエッジ・ツー・エッジが強制されるため、効果がありません。",
+      "replacement": "enableEdgeToEdge() を呼び、WindowInsets でパディングを調整します。"
+    },
+    {
+      "id": "network-info",
+      "severity": "medium",
+      "category": "システムAPI",
+      "title": "NetworkInfo / CONNECTIVITY_ACTION",
+      "targets": [
+        "kotlin",
+        "java",
+        "manifest"
+      ],
+      "pattern": "\\b(NetworkInfo|activeNetworkInfo|getActiveNetworkInfo|getAllNetworkInfo|getNetworkInfo|CONNECTIVITY_ACTION)\\b|android\\.net\\.conn\\.CONNECTIVITY_CHANGE",
+      "message": "NetworkInfo は API 29 で、CONNECTIVITY_ACTION は API 28 で非推奨になりました。",
+      "replacement": "ConnectivityManager.getNetworkCapabilities(activeNetwork) と registerDefaultNetworkCallback を使います。"
+    },
+    {
+      "id": "display-metrics",
+      "severity": "low",
+      "category": "UI・View",
+      "title": "defaultDisplay / Display.getSize / getMetrics",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(defaultDisplay|getDefaultDisplay)\\b|(?<!MeasureSpec)\\.get(Real)?(Size|Metrics)\\s*\\(\\s*\\w+\\s*\\)",
+      "require": "[Dd]isplay",
+      "message": "API 30 で非推奨になりました。マルチウィンドウや折りたたみ端末で、正しいサイズを返しません。",
+      "replacement": "WindowMetricsCalculator（androidx.window）の computeCurrentWindowMetrics を使います。"
+    },
+    {
+      "id": "override-pending-transition",
+      "severity": "low",
+      "category": "Activity・Fragment",
+      "title": "overridePendingTransition",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\boverridePendingTransition\\s*\\(",
+      "message": "API 34 で非推奨になりました。",
+      "replacement": "API 34 以上では overrideActivityTransition を使います（バージョンで分岐します）。"
+    },
+    {
+      "id": "resources-get-color",
+      "severity": "low",
+      "category": "UI・View",
+      "title": "Resources.getColor(id) / getDrawable(id)（テーマ指定なし）",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(resources|getResources\\(\\s*\\))\\s*\\.\\s*(getColor|getColorStateList|getDrawable)\\s*\\(\\s*[\\w.]+\\s*\\)",
+      "message": "getColor(int) は API 23、getDrawable(int) は API 22 で非推奨になりました。テーマが反映されません。",
+      "replacement": "ContextCompat.getColor(context, id) / ContextCompat.getDrawable(context, id)（AppCompatResources.getDrawable も可）を使います。"
+    },
+    {
+      "id": "html-from-html",
+      "severity": "low",
+      "category": "UI・View",
+      "title": "Html.fromHtml(String)（引数 1 つ）",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bHtml\\.fromHtml\\s*\\(\\s*[^,()]*(?:\\([^()]*\\)[^,()]*)*\\)",
+      "message": "API 24 で非推奨になりました。",
+      "replacement": "HtmlCompat.fromHtml(text, HtmlCompat.FROM_HTML_MODE_LEGACY) を使います。"
+    },
+    {
+      "id": "parcelable-extra",
+      "severity": "low",
+      "category": "システムAPI",
+      "title": "getParcelableExtra / getSerializableExtra など（型指定なし）",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(getParcelableExtra|getParcelableArrayListExtra|getParcelableArrayExtra|getSerializableExtra|getParcelable|getParcelableArrayList|getParcelableArray|getSerializable)\\s*(<[^<>()]*>)?\\s*\\(\\s*[^,()]*\\)",
+      "message": "API 33 で非推奨になりました（Class を受け取る版が追加されました）。",
+      "replacement": "IntentCompat.getParcelableExtra(intent, key, Foo::class.java) / BundleCompat.getParcelable(bundle, key, Foo::class.java) を使います。"
+    },
+    {
+      "id": "package-info-flags",
+      "severity": "low",
+      "category": "システムAPI",
+      "title": "getPackageInfo / getApplicationInfo（int flags）",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(getPackageInfo|getApplicationInfo)\\s*\\([^,()]*(?:\\([^()]*\\)[^,()]*)*,(?!\\s*(PackageManager\\.)?(PackageInfoFlags|ApplicationInfoFlags)\\b)[^()]*(?:\\([^()]*\\)[^()]*)*\\)",
+      "message": "API 33 で、int の flags を受け取る版が非推奨になりました。",
+      "replacement": "API 33 以上では PackageManager.PackageInfoFlags.of(flags) を渡す版を使います（バージョンで分岐します）。"
+    },
+    {
+      "id": "external-storage-directory",
+      "severity": "medium",
+      "category": "ストレージ・権限",
+      "title": "getExternalStorageDirectory / getExternalStoragePublicDirectory",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(getExternalStorageDirectory|getExternalStoragePublicDirectory)\\b|\\bEnvironment\\.externalStorageDirectory\\b",
+      "message": "API 29 で非推奨になりました。対象範囲別ストレージ（Scoped Storage）では直接アクセスできません。",
+      "replacement": "アプリ専用のファイルは context.getExternalFilesDir、共有メディアは MediaStore、ユーザーが選ぶファイルは Storage Access Framework を使います。"
+    },
+    {
+      "id": "request-legacy-external-storage",
+      "severity": "medium",
+      "category": "ストレージ・権限",
+      "title": "android:requestLegacyExternalStorage",
+      "targets": [
+        "manifest"
+      ],
+      "pattern": "android:requestLegacyExternalStorage\\b",
+      "message": "targetSdk 30 以上では無視されます。",
+      "replacement": "対象範囲別ストレージ（Scoped Storage）に対応してから削除します。"
+    },
+    {
+      "id": "external-storage-permission",
+      "severity": "low",
+      "category": "ストレージ・権限",
+      "title": "READ / WRITE_EXTERNAL_STORAGE 権限",
+      "targets": [
+        "manifest",
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(READ|WRITE)_EXTERNAL_STORAGE\\b",
+      "message": "WRITE_EXTERNAL_STORAGE は API 29 以降、READ_EXTERNAL_STORAGE は API 33 以降、効果がありません。",
+      "replacement": "画像や動画には Photo Picker か READ_MEDIA_IMAGES / READ_MEDIA_VIDEO / READ_MEDIA_AUDIO を使います。古い端末向けに残す場合は android:maxSdkVersion を付けます。"
+    },
+    {
+      "id": "shared-user-id",
+      "severity": "low",
+      "category": "ストレージ・権限",
+      "title": "android:sharedUserId",
+      "targets": [
+        "manifest"
+      ],
+      "pattern": "android:sharedUserId\\b",
+      "message": "API 29 で非推奨になりました。",
+      "replacement": "ContentProvider やサービスなど、正規のアプリ間連携の仕組みを使います。なお、既存アプリから削除するとデータ移行の問題が起きるため、慎重に判断します。"
+    },
+    {
+      "id": "update-configuration",
+      "severity": "medium",
+      "category": "システムAPI",
+      "title": "Resources.updateConfiguration",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bupdateConfiguration\\s*\\(",
+      "message": "API 25 で非推奨になりました。",
+      "replacement": "createConfigurationContext を使います。アプリ内の言語切り替えには AppCompatDelegate.setApplicationLocales を使います。"
+    },
+    {
+      "id": "device-identifier",
+      "severity": "medium",
+      "category": "システムAPI",
+      "title": "Build.SERIAL / getDeviceId / getImei",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bBuild\\.SERIAL\\b|\\b(getDeviceId|getImei|getMeid|getSimSerialNumber)\\s*\\(|\\.(deviceId|imei|meid|simSerialNumber)\\b",
+      "require": "\\bTelephonyManager\\b|\\bTELEPHONY_SERVICE\\b|\\bBuild\\.SERIAL\\b",
+      "message": "非推奨になり、API 29 以降は一般のアプリから取得できません。",
+      "replacement": "端末を識別する必要がある場合は、アプリが生成した ID（UUID）や Settings.Secure.ANDROID_ID などを用途に応じて使い分けます。"
+    },
+    {
+      "id": "camera1",
+      "severity": "medium",
+      "category": "システムAPI",
+      "title": "android.hardware.Camera（Camera1）",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bandroid\\.hardware\\.Camera\\b",
+      "message": "API 21 で非推奨になりました。",
+      "replacement": "CameraX に置き換えます。"
+    },
+    {
+      "id": "vibrator-service",
+      "severity": "low",
+      "category": "システムAPI",
+      "title": "VIBRATOR_SERVICE",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bVIBRATOR_SERVICE\\b",
+      "message": "API 31 で非推奨になりました。",
+      "replacement": "API 31 以上では VibratorManager（VIBRATOR_MANAGER_SERVICE）の defaultVibrator を使います。"
+    },
+    {
+      "id": "apache-http",
+      "severity": "medium",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "Apache HTTP Client（org.apache.http）",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "manifest"
+      ],
+      "pattern": "\\borg\\.apache\\.http\\b",
+      "message": "API 23 で SDK から削除されました（org.apache.http.legacy で一時的に使えるだけです）。",
+      "replacement": "OkHttp（または Retrofit / Ktor）に置き換えます。"
+    },
+    {
+      "id": "google-api-client",
+      "severity": "medium",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "GoogleApiClient",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bGoogleApiClient\\b",
+      "message": "Google Play services で非推奨になりました。",
+      "replacement": "各 API のクライアント（FusedLocationProviderClient など、GoogleApi ベースのクラス）を使います。"
+    },
+    {
+      "id": "bottom-nav-listener",
+      "severity": "low",
+      "category": "UI・View",
+      "title": "BottomNavigationView.setOnNavigationItemSelectedListener",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(setOnNavigationItemSelectedListener|setOnNavigationItemReselectedListener)\\b|\\bBottomNavigationView\\.On\\w+Listener\\b",
+      "message": "Material Components 1.4.0 で非推奨になりました。",
+      "replacement": "setOnItemSelectedListener / setOnItemReselectedListener（NavigationBarView）を使います。"
+    },
+    {
+      "id": "workmanager-get-instance",
+      "severity": "medium",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "WorkManager.getInstance()（引数なし）",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bWorkManager\\.getInstance\\s*\\(\\s*\\)",
+      "message": "WorkManager 2.1.0 で非推奨になりました。",
+      "replacement": "WorkManager.getInstance(context) を使います。"
+    },
+    {
+      "id": "butterknife",
+      "severity": "medium",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "Butter Knife",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bbutterknife\\b",
+      "message": "Butter Knife は開発が終了しています（作者が ViewBinding への移行を推奨しています）。",
+      "replacement": "ViewBinding に置き換えます。"
+    },
+    {
+      "id": "kotlin-string-case",
+      "severity": "low",
+      "category": "Kotlin 言語",
+      "title": "toUpperCase / toLowerCase / capitalize / decapitalize",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\.(toUpperCase|toLowerCase|capitalize|decapitalize)\\s*\\(\\s*\\)",
+      "message": "Kotlin 1.5 で非推奨になりました（ロケールに依存するため）。",
+      "replacement": "uppercase() / lowercase() / replaceFirstChar { it.titlecase() } などに置き換えます。"
+    },
+    {
+      "id": "jvm-default",
+      "severity": "low",
+      "category": "Kotlin 言語",
+      "title": "@JvmDefault",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "@JvmDefault\\b",
+      "message": "Kotlin で非推奨になりました。",
+      "replacement": "コンパイラオプションの -Xjvm-default（all / all-compatibility）を使い、アノテーションを削除します。"
+    },
+    {
+      "id": "coroutines-test-legacy",
+      "severity": "medium",
+      "category": "テスト",
+      "title": "runBlockingTest / TestCoroutineDispatcher",
+      "targets": [
+        "kotlin"
+      ],
+      "pattern": "\\b(runBlockingTest|TestCoroutineDispatcher|TestCoroutineScope|TestCoroutineExceptionHandler|createTestCoroutineScope)\\b",
+      "message": "kotlinx-coroutines-test 1.6 で非推奨になりました。",
+      "replacement": "runTest と StandardTestDispatcher / UnconfinedTestDispatcher を使います。"
+    },
+    {
+      "id": "android-junit4-legacy",
+      "severity": "low",
+      "category": "テスト",
+      "title": "androidx.test.runner.AndroidJUnit4",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bandroidx\\.test\\.runner\\.AndroidJUnit4\\b",
+      "message": "非推奨になりました。",
+      "replacement": "androidx.test.ext.junit.runners.AndroidJUnit4 を使います。"
+    },
+    {
+      "id": "activity-test-rule",
+      "severity": "low",
+      "category": "テスト",
+      "title": "ActivityTestRule / IntentsTestRule",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(ActivityTestRule|IntentsTestRule)\\b",
+      "message": "非推奨になりました。",
+      "replacement": "ActivityScenario / ActivityScenarioRule を使います（Intents は Intents.init() / release()）。"
+    },
+    {
+      "id": "instrumentation-registry-legacy",
+      "severity": "low",
+      "category": "テスト",
+      "title": "androidx.test.InstrumentationRegistry",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bandroidx\\.test\\.InstrumentationRegistry\\b",
+      "message": "非推奨になりました。",
+      "replacement": "androidx.test.platform.app.InstrumentationRegistry と ApplicationProvider.getApplicationContext() を使います。"
+    },
+    {
+      "id": "gradle-dsl-renamed",
+      "severity": "medium",
+      "category": "ビルド設定",
+      "title": "lintOptions / packagingOptions / aaptOptions / dexOptions など",
+      "targets": [
+        "gradle"
+      ],
+      "pattern": "\\b(lintOptions|packagingOptions|aaptOptions|adbOptions|dexOptions)\\b",
+      "message": "AGP 7〜8 で非推奨になりました（dexOptions は AGP 8 で削除）。",
+      "replacement": "lintOptions → lint、packagingOptions → packaging、aaptOptions → androidResources、adbOptions → installation に置き換えます。dexOptions は削除します。"
+    },
+    {
+      "id": "gradle-sdk-version-dsl",
+      "severity": "low",
+      "category": "ビルド設定",
+      "title": "compileSdkVersion / minSdkVersion / targetSdkVersion",
+      "targets": [
+        "gradle"
+      ],
+      "pattern": "\\b(compileSdkVersion|minSdkVersion|targetSdkVersion|maxSdkVersion)\\b",
+      "message": "AGP 7 以降は古い DSL 名です。",
+      "replacement": "compileSdk / minSdk / targetSdk / maxSdk に置き換えます。"
+    },
+    {
+      "id": "manifest-uses-sdk",
+      "severity": "low",
+      "category": "ビルド設定",
+      "title": "Manifest の <uses-sdk>",
+      "targets": [
+        "manifest"
+      ],
+      "pattern": "<uses-sdk\\b",
+      "message": "minSdk / targetSdk は build.gradle の値で上書きされるため、Manifest に書いても意味がなく、混乱の原因になります。",
+      "replacement": "build.gradle の defaultConfig で指定し、<uses-sdk> を削除します（tools:overrideLibrary などの用途を除く）。"
+    },
+    {
+      "id": "build-tools-version",
+      "severity": "low",
+      "category": "ビルド設定",
+      "title": "buildToolsVersion",
+      "targets": [
+        "gradle"
+      ],
+      "pattern": "\\bbuildToolsVersion\\b",
+      "message": "AGP 3.0 以降は、AGP が対応するバージョンを自動で使います。",
+      "replacement": "指定を削除します。"
+    },
+    {
+      "id": "kotlin-options",
+      "severity": "low",
+      "category": "ビルド設定",
+      "title": "kotlinOptions",
+      "targets": [
+        "gradle"
+      ],
+      "pattern": "\\bkotlinOptions\\b",
+      "message": "Kotlin Gradle Plugin で非推奨になりました。",
+      "replacement": "kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } } のように compilerOptions を使います。"
+    },
+    {
+      "id": "kotlin-stdlib-jdk",
+      "severity": "low",
+      "category": "ビルド設定",
+      "title": "kotlin-stdlib-jdk7 / jdk8",
+      "targets": [
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bkotlin-stdlib-jdk[78]\\b",
+      "message": "Kotlin 1.8 で kotlin-stdlib に統合されました。",
+      "replacement": "依存を削除します（Kotlin Gradle Plugin が kotlin-stdlib を自動で追加します）。"
+    },
+    {
+      "id": "jetifier",
+      "severity": "medium",
+      "category": "ビルド設定",
+      "title": "android.enableJetifier=true",
+      "targets": [
+        "properties"
+      ],
+      "pattern": "^[ \\t]*android\\.enableJetifier[ \\t]*[=:][ \\t]*true\\b",
+      "message": "依存ライブラリがすべて AndroidX なら不要で、ビルドを遅くします。",
+      "replacement": "Support Library を使う依存がなくなったら削除します（Android Studio の Build Analyzer で確認できます）。"
+    },
+    {
+      "id": "gradle-removed-properties",
+      "severity": "medium",
+      "category": "ビルド設定",
+      "title": "削除済みの gradle.properties フラグ",
+      "targets": [
+        "properties"
+      ],
+      "pattern": "^[ \\t]*android\\.(enableR8|enableR8\\.libraries|enableD8|enableD8\\.desugaring|enableAapt2|enableBuildCache|enableDesugar|enableIncrementalDesugaring|useDeprecatedNdk|enableSeparateAnnotationProcessing|enableUnitTestBinaryResources)\\b",
+      "message": "古い AGP のフラグです。新しい AGP では無視されるか、エラーになります。",
+      "replacement": "削除します。"
+    },
+    {
+      "id": "multidex",
+      "severity": "info",
+      "category": "ビルド設定",
+      "title": "MultiDex",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "toml",
+        "manifest"
+      ],
+      "pattern": "\\b(MultiDexApplication|MultiDex\\.install|multiDexEnabled)\\b|\\bandroidx\\.multidex\\b|\\bcom\\.android\\.support:multidex\\b",
+      "message": "minSdk 21 以上では、標準でマルチ DEX に対応しています。",
+      "replacement": "minSdk 21 以上なら、multidex ライブラリと関連する設定を削除します。"
+    },
+    {
+      "id": "kapt",
+      "severity": "info",
+      "category": "ビルド設定",
+      "title": "kapt",
+      "targets": [
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bkapt\\b",
+      "message": "kapt はメンテナンスモードで、ビルドが遅くなります。",
+      "replacement": "KSP に対応したライブラリ（Room、Hilt、Moshi など）は KSP に移行します。"
+    },
+    {
+      "id": "apply-plugin",
+      "severity": "info",
+      "category": "ビルド設定",
+      "title": "apply plugin:",
+      "targets": [
+        "gradle"
+      ],
+      "pattern": "^[ \\t]*apply[ \\t]+plugin[ \\t]*:",
+      "message": "古い書き方です。",
+      "replacement": "plugins { id(\"...\") } ブロックと Version Catalog（libs.versions.toml）を使います。"
+    },
+    {
+      "id": "dagger-android",
+      "severity": "info",
+      "category": "AndroidX・ライブラリ移行",
+      "title": "dagger.android",
+      "targets": [
+        "kotlin",
+        "java",
+        "gradle",
+        "toml"
+      ],
+      "pattern": "\\bdagger[.-]android\\b",
+      "message": "非推奨ではありませんが、Android 向けの DI としては Hilt が推奨されています。",
+      "replacement": "Hilt への移行を検討します（段階的に移行できます）。"
+    },
+    {
+      "id": "find-view-by-id",
+      "severity": "info",
+      "category": "UI・View",
+      "title": "findViewById",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\bfindViewById\\b",
+      "message": "非推奨ではありませんが、型安全・null 安全ではありません。",
+      "replacement": "ViewBinding に置き換えます。"
+    },
+    {
+      "id": "list-view",
+      "severity": "info",
+      "category": "UI・View",
+      "title": "ListView / GridView",
+      "targets": [
+        "kotlin",
+        "java",
+        "xml"
+      ],
+      "pattern": "\\b(ListView|GridView)\\b",
+      "message": "非推奨ではありませんが、古い UI 部品です。",
+      "replacement": "RecyclerView（ListAdapter + DiffUtil）に置き換えます。"
+    },
+    {
+      "id": "view-pager-1",
+      "severity": "info",
+      "category": "UI・View",
+      "title": "ViewPager（ViewPager2 ではない）",
+      "targets": [
+        "kotlin",
+        "java",
+        "xml"
+      ],
+      "pattern": "\\b(androidx\\.viewpager\\.widget\\.ViewPager)\\b",
+      "message": "非推奨ではありませんが、ViewPager2 が後継です。",
+      "replacement": "ViewPager2 に置き換えます。"
+    },
+    {
+      "id": "xml-fragment-tag",
+      "severity": "info",
+      "category": "UI・View",
+      "title": "レイアウトの <fragment> タグ",
+      "targets": [
+        "xml"
+      ],
+      "pattern": "<fragment\\b",
+      "message": "Lint で非推奨とされています。",
+      "replacement": "androidx.fragment.app.FragmentContainerView に置き換えます。"
+    },
+    {
+      "id": "fill-parent",
+      "severity": "low",
+      "category": "UI・View",
+      "title": "fill_parent",
+      "targets": [
+        "xml",
+        "kotlin",
+        "java"
+      ],
+      "pattern": "\\b(fill_parent|FILL_PARENT)\\b",
+      "message": "API 8 で非推奨になりました。",
+      "replacement": "match_parent（MATCH_PARENT）に置き換えます。"
+    },
+    {
+      "id": "xml-single-line",
+      "severity": "low",
+      "category": "UI・View",
+      "title": "android:singleLine",
+      "targets": [
+        "xml"
+      ],
+      "pattern": "android:singleLine\\b",
+      "message": "非推奨の属性です。",
+      "replacement": "android:maxLines=\"1\" に置き換えます（EditText は android:inputType も指定します）。"
+    },
+    {
+      "id": "suppressed-deprecation",
+      "severity": "info",
+      "category": "プロジェクト内",
+      "title": "非推奨の警告を抑制している箇所",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "match_strings": true,
+      "pattern": "@(file:)?(Suppress|SuppressWarnings)\\s*\\([^)]*\"(?i:deprecation)\"",
+      "message": "コンパイラの非推奨の警告が隠れています。",
+      "replacement": "抑制している理由を確認し、置き換えられるものは置き換えます。"
+    },
+    {
+      "id": "project-deprecated",
+      "severity": "info",
+      "category": "プロジェクト内",
+      "title": "プロジェクト内で @Deprecated にした宣言",
+      "targets": [
+        "kotlin",
+        "java"
+      ],
+      "pattern": "@(java\\.lang\\.|kotlin\\.)?Deprecated\\b",
+      "message": "プロジェクト内で非推奨にした宣言です。",
+      "replacement": "呼び出し元を移行し、不要になったら削除します。"
+    }
+  ]
+}

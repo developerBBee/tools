@@ -1,0 +1,48 @@
+apply plugin: 'com.android.application' // expect: apply-plugin
+apply plugin: 'kotlin-android' // expect: apply-plugin
+apply plugin: 'kotlin-android-extensions' // expect: apply-plugin,kotlin-android-extensions-plugin
+apply plugin: 'kotlin-kapt' // expect: apply-plugin,kapt
+
+android {
+    compileSdkVersion 28 // expect: gradle-sdk-version-dsl
+    buildToolsVersion "28.0.3" // expect: build-tools-version
+    useLibrary 'org.apache.http.legacy' // expect: apache-http
+    defaultConfig {
+        minSdkVersion 16 // expect: gradle-sdk-version-dsl
+        targetSdkVersion 28 // expect: gradle-sdk-version-dsl
+        multiDexEnabled true // expect: multidex
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+    }
+    lintOptions { // expect: gradle-dsl-renamed
+        abortOnError false
+    }
+    dexOptions { // expect: gradle-dsl-renamed
+        javaMaxHeapSize "4g"
+    }
+    kotlinOptions { // expect: kotlin-options
+        jvmTarget = "1.8"
+    }
+}
+
+/*
+compile 'com.android.support:design:28.0.0'
+*/
+dependencies {
+    compile 'com.android.support:appcompat-v7:28.0.0' // expect: gradle-old-configuration,support-library-dependency
+    implementation 'com.android.support:multidex:1.0.3' // expect: support-library-dependency,multidex
+    implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kotlin_version" // expect: kotlin-stdlib-jdk
+    implementation 'android.arch.lifecycle:extensions:1.1.1' // expect: support-library-dependency
+    implementation 'androidx.lifecycle:lifecycle-extensions:2.2.0' // expect: lifecycle-extensions
+    implementation 'com.jakewharton:butterknife:10.2.3' // expect: butterknife
+    kapt 'com.jakewharton:butterknife-compiler:10.2.3' // expect: kapt,butterknife
+    implementation 'io.reactivex.rxjava2:rxjava:2.2.21' // expect: rxjava-legacy
+    implementation 'io.reactivex.rxjava3:rxjava:3.1.8'
+    implementation 'com.google.firebase:firebase-iid:21.1.0' // expect: firebase-instance-id
+    implementation 'com.google.android.gms:play-services-gcm:17.0.0' // expect: gcm
+    implementation 'com.google.dagger:dagger-android:2.28' // expect: dagger-android
+    implementation 'androidx.localbroadcastmanager:localbroadcastmanager:1.0.0' // expect: local-broadcast-manager
+    testCompile 'junit:junit:4.12' // expect: gradle-old-configuration
+    provided 'javax.annotation:jsr250-api:1.0' // expect: gradle-old-configuration
+}

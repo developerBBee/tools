@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android.support.v7.widget.RecyclerView in a comment is not detected -->
+<!-- expect-next: support-library,fill-parent -->
+<android.support.constraint.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="fill_parent" android:layout_height="match_parent">
+
+    <!-- expect-next: xml-single-line -->
+    <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" />
+
+    <!-- expect-next: list-view -->
+    <ListView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" />
+
+    <!-- expect-next: view-pager-1 -->
+    <androidx.viewpager.widget.ViewPager android:id="@+id/pager" android:layout_width="match_parent" android:layout_height="0dp" />
+
+    <androidx.viewpager2.widget.ViewPager2 android:id="@+id/pager2" android:layout_width="match_parent" android:layout_height="0dp" />
+
+    <!-- expect-next: xml-fragment-tag -->
+    <fragment android:id="@+id/map" android:name="com.example.MapFragment" android:layout_width="match_parent" android:layout_height="0dp" />
+
+    <!-- deprecation-scan:ignore-next-line[xml-fragment-tag] -->
+    <fragment android:id="@+id/legacy" android:name="com.example.LegacyFragment" android:layout_width="match_parent" android:layout_height="0dp" />
+
+    <androidx.fragment.app.FragmentContainerView android:id="@+id/container" android:layout_width="match_parent" android:layout_height="0dp" />
+</android.support.constraint.ConstraintLayout> <!-- expect: support-library -->

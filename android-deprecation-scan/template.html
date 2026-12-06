@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>非推奨 API レポート</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3;
+    --text: #191919; --text2: #666666; --accent: #2370cd;
+    --high: #c62828; --medium: #d96c00; --low: #2370cd; --info: #7a7a7a;
+    --good: #008a17; --hl: #fff1a8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+         color: var(--text); background: var(--page); overflow: hidden; }
+  aside { background: var(--surface); overflow-y: auto; flex: none; }
+  #side { width: 280px; border-right: 1px solid var(--line); padding: 12px 14px 24px; }
+  #detail { width: 380px; border-left: 1px solid var(--line); padding: 12px 14px 24px; display: none; }
+  #detail.open { display: block; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  h1 { font-size: 16px; margin: 0 0 2px; word-break: break-all; }
+  h2 { font-size: 12px; margin: 16px 0 6px; color: var(--text2); font-weight: 600; letter-spacing: .02em; }
+  h3 { font-size: 14px; margin: 4px 0 8px; }
+  .meta { color: var(--text2); font-size: 12px; }
+  .hint { color: var(--text2); font-size: 11px; }
+  label { cursor: pointer; user-select: none; }
+  input[type=search], select { width: 100%; padding: 5px 7px; border: 1px solid #ccc; border-radius: 4px;
+       font: inherit; background: #fff; color: var(--text); }
+  button { font: inherit; padding: 4px 9px; border: 1px solid #ccc; border-radius: 4px; background: #fff;
+           cursor: pointer; color: var(--text); }
+  button:hover { background: #f1f1f1; }
+  button.small { padding: 1px 6px; font-size: 12px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  .chk { display: flex; gap: 6px; align-items: center; padding: 1px 0; }
+  .chk .cnt { margin-left: auto; color: var(--text2); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .sev { display: inline-block; min-width: 30px; text-align: center; font-size: 11px; font-weight: 600; color: #fff;
+         border-radius: 3px; padding: 0 5px; flex: none; }
+  .sev.high { background: var(--high); } .sev.medium { background: var(--medium); }
+  .sev.low { background: var(--low); } .sev.info { background: var(--info); }
+  .chip { display: inline-flex; gap: 4px; align-items: center; background: #eef3fb; border: 1px solid #cfdcf0;
+          border-radius: 12px; padding: 1px 4px 1px 9px; font-size: 12px; margin: 2px 4px 2px 0; max-width: 100%; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { border: 0; background: transparent; padding: 0 4px; line-height: 1; color: var(--text2); }
+
+  #top { padding: 12px 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+  #cards { display: flex; gap: 10px; flex-wrap: wrap; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; min-width: 120px; cursor: pointer;
+          user-select: none; background: #fff; border-top: 3px solid var(--info); }
+  .card.off { opacity: .4; }
+  .card .num { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card .lbl { font-size: 12px; color: var(--text2); }
+  .card.high { border-top-color: var(--high); } .card.medium { border-top-color: var(--medium); }
+  .card.low { border-top-color: var(--low); } .card.info { border-top-color: var(--info); }
+  .card.total { cursor: default; border-top-color: var(--text); }
+  .delta { font-size: 12px; margin-left: 4px; font-weight: 400; }
+  .delta.up { color: var(--high); } .delta.down { color: var(--good); } .delta.zero { color: var(--text2); }
+  #tabs { display: flex; gap: 2px; margin-top: 10px; }
+  #tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+                 padding: 6px 12px; color: var(--text2); }
+  #tabs button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  #tabs .n { font-size: 11px; color: var(--text2); margin-left: 3px; font-weight: 400; }
+  #view { flex: 1; overflow: auto; padding: 12px 16px 40px; }
+
+  table.grid { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); font-size: 12px; }
+  table.grid th { position: sticky; top: -12px; background: var(--page); text-align: left; font-weight: 600;
+                  padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; cursor: pointer;
+                  user-select: none; z-index: 1; }
+  table.grid th:hover { background: #eee; }
+  table.grid th.nosort { cursor: default; } table.grid th.nosort:hover { background: var(--page); }
+  table.grid td { padding: 5px 8px; border-bottom: 1px solid #f1f1f1; vertical-align: top; }
+  table.grid tbody tr.clickable { cursor: pointer; }
+  table.grid tbody tr.clickable:hover { background: #f6f6f6; }
+  table.grid tr.zero td { color: #aaa; }
+  table.grid tr.expand td { background: #fafafa; padding: 8px 12px 12px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th.num { text-align: right; }
+  .rid { color: var(--text2); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .dim { color: var(--text2); }
+  .repl { color: #333; }
+  .kv { display: grid; grid-template-columns: 76px 1fr; gap: 4px 10px; font-size: 12px; margin: 6px 0; }
+  .kv > div:nth-child(odd) { color: var(--text2); }
+  .kv > div { word-break: break-word; }
+  .bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; min-width: 80px; background: #f1f1f1; }
+  .bar i { display: block; height: 100%; }
+
+  .fgroup { background: #fff; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 10px; overflow: hidden; }
+  .fhead { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; background: var(--page);
+           border-bottom: 1px solid var(--line); }
+  .fhead .path { font-weight: 600; flex: 1; min-width: 0; }
+  .fhead .m { color: var(--text2); font-size: 11px; white-space: nowrap; }
+  .hit { display: grid; grid-template-columns: 52px 40px minmax(160px, 260px) 1fr; gap: 8px; padding: 4px 10px;
+         align-items: baseline; border-bottom: 1px solid #f3f3f3; cursor: pointer; }
+  .hit:last-child { border-bottom: 0; }
+  .hit:hover { background: #f6f6f6; }
+  .hit.sel { background: #eaf1fb; }
+  .hit .ln { color: var(--text2); text-align: right; font-variant-numeric: tabular-nums;
+             font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .hit .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  code.src { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap;
+             word-break: break-all; }
+  code.src mark { background: var(--hl); color: inherit; border-radius: 2px; padding: 0 1px; }
+  pre.block { background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin: 6px 0;
+              white-space: pre-wrap; word-break: break-all; }
+  .more { text-align: center; margin: 12px 0; }
+  .empty { color: var(--text2); padding: 24px; text-align: center; background: #fff; border: 1px dashed var(--line);
+           border-radius: 6px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: rgba(25,25,25,.92);
+           color: #fff; padding: 6px 12px; border-radius: 4px; font-size: 12px; display: none; z-index: 10; }
+  kbd { border: 1px solid #ccc; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 11px; background: #fff; }
+</style>
+</head>
+<body>
+<aside id="side">
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+
+  <h2>検索</h2>
+  <input type="search" id="q" placeholder="パス・コード・ルール名（/ で移動）">
+
+  <div id="chips"></div>
+
+  <h2>カテゴリ</h2>
+  <select id="fCat"></select>
+  <h2>モジュール</h2>
+  <select id="fMod"></select>
+  <h2>ソースセット</h2>
+  <select id="fSs"></select>
+  <h2>ファイルの種類</h2>
+  <select id="fKind"></select>
+
+  <div class="row" style="margin-top:14px">
+    <button id="reset">絞り込みを解除</button>
+    <button id="csv">CSV</button>
+  </div>
+  <div class="hint">CSV は、現在の絞り込み結果を書き出します。</div>
+
+  <h2>凡例（重要度）</h2>
+  <div class="hint" style="line-height:1.8">
+    <div><span class="sev high">高</span> 削除済み・サポート終了。ビルドや動作に影響するため移行が必須</div>
+    <div><span class="sev medium">中</span> 非推奨。将来の削除や動作の変化に備えて移行する</div>
+    <div><span class="sev low">低</span> 非推奨だが影響は小さい。機械的に置き換えやすい</div>
+    <div><span class="sev info">情報</span> 非推奨ではないが、現在は推奨されない書き方</div>
+  </div>
+  <h2>操作</h2>
+  <div class="hint" style="line-height:1.8">
+    <kbd>/</kbd> 検索欄へ移動 ・ <kbd>Esc</kbd> 詳細を閉じる<br>
+    検出箇所をクリックすると詳細を表示します。「パスをコピー」でエディタに貼り付けられる <code>path:line</code> をコピーします。<br>
+    行に <code>deprecation-scan:ignore</code> と書いたコメントがあると、その行の検出を除外します（README を参照）。
+  </div>
+</aside>
+
+<main>
+  <div id="top">
+    <div id="cards"></div>
+    <div id="tabs"></div>
+  </div>
+  <div id="view"></div>
+</main>
+
+<aside id="detail"></aside>
+<div id="toast"></div>
+
+<script>
+const DATA = /*__SCAN_DATA__*/null;
+(function () {
+  "use strict";
+  const SEV = DATA.severities.map(s => s.id);
+  const SEV_LABEL = Object.fromEntries(DATA.severities.map(s => [s.id, s.label]));
+  const rules = DATA.rules, files = DATA.files, modules = DATA.modules;
+  const findings = DATA.findings.map((f, i) => ({ i, r: f[0], f: f[1], line: f[2], col: f[3], len: f[4], code: f[5] }));
+  const base = DATA.baseline;
+  const PAGE = 400;
+
+  const st = {
+    tab: "rules", sev: new Set(SEV), cat: "", mod: "", ss: "", kind: "", q: "",
+    rule: null, file: null, showZero: false, sel: null, expanded: null, limit: PAGE,
+    sort: { rules: ["sev", 1], files: ["score", -1], modules: ["score", -1] },
+  };
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const sevBadge = s => `<span class="sev ${s}">${SEV_LABEL[s]}</span>`;
+  const sevIdx = s => SEV.indexOf(s);
+  const KIND_LABEL = { kotlin: "Kotlin", java: "Java", gradle: "Gradle", toml: "Version Catalog", properties: "gradle.properties", manifest: "AndroidManifest", xml: "res の XML" };
+
+  // ---- ヘッダ ---------------------------------------------------------------
+  document.title = "非推奨 API レポート - " + DATA.meta.title;
+  $("title").textContent = DATA.meta.title;
+  const m = DATA.meta;
+  $("meta").innerHTML = esc(m.generated) + " 生成<br>" +
+    `対象 ${m.scannedFiles.toLocaleString()} ファイル・ルール ${rules.length} 件` +
+    (m.suppressed ? `<br>ignore コメントで除外: ${m.suppressed} 件` : "") +
+    (m.includeTests ? "" : "<br>テスト用ソースセットは除外") +
+    (m.excludes && m.excludes.length ? "<br>除外: " + esc(m.excludes.join(", ")) : "") +
+    (base ? `<br>比較対象: ${esc(base.path)}（${esc(base.generated)}）` : "");
+
+  // ---- 選択肢 ---------------------------------------------------------------
+  function fillSelect(el, all, items) {
+    el.innerHTML = `<option value="">${all}</option>` + items.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+  }
+  const cats = [...new Set(rules.map(r => r.category))];
+  const ssList = [...new Set(files.map(f => f.s))].sort((a, b) => a === "main" ? -1 : b === "main" ? 1 : a.localeCompare(b));
+  const kindList = [...new Set(files.map(f => f.k))];
+  function refreshSelects() {
+    // 件数付きの選択肢（その項目以外の絞り込みを適用した件数）
+    const count = (key, valOf) => {
+      const c = new Map();
+      for (const f of findings) if (match(f, key)) { const v = valOf(f); c.set(v, (c.get(v) || 0) + 1); }
+      return c;
+    };
+    const set = (el, all, items, key, valOf) => {
+      const c = count(key, valOf), cur = el.value;
+      fillSelect(el, all, items.map(([v, t]) => [v, `${t}（${c.get(v) || 0}）`]));
+      el.value = cur;
+    };
+    set($("fCat"), "すべて", cats.map(c => [c, c]), "cat", f => rules[f.r].category);
+    set($("fMod"), "すべて", modules.map((mm, i) => [String(i), mm]), "mod", f => String(files[f.f].m));
+    set($("fSs"), "すべて", ssList.map(s => [s, s || "（src の外）"]), "ss", f => files[f.f].s);
+    set($("fKind"), "すべて", kindList.map(k => [k, KIND_LABEL[k] || k]), "kind", f => files[f.f].k);
+  }
+
+  // ---- 絞り込み -------------------------------------------------------------
+  // skip: その条件だけ無視する（選択肢やカードの件数を出すため）
+  function match(f, skip) {
+    const r = rules[f.r], fl = files[f.f];
+    if (skip !== "sev" && !st.sev.has(r.severity)) return false;
+    if (skip !== "cat" && st.cat && r.category !== st.cat) return false;
+    if (skip !== "mod" && st.mod !== "" && String(fl.m) !== st.mod) return false;
+    if (skip !== "ss" && st.ss !== "" && fl.s !== st.ss) return false;
+    if (skip !== "kind" && st.kind && fl.k !== st.kind) return false;
+    if (skip !== "rule" && st.rule !== null && f.r !== st.rule) return false;
+    if (skip !== "file" && st.file !== null && f.f !== st.file) return false;
+    if (st.q) {
+      const q = st.q;
+      if (!(fl.p.toLowerCase().includes(q) || f.code.toLowerCase().includes(q) ||
+            r.id.toLowerCase().includes(q) || r.title.toLowerCase().includes(q))) return false;
+    }
+    return true;
+  }
+  const locationFiltered = () => st.mod !== "" || st.ss !== "" || st.kind || st.file !== null || st.q;
+
+  // ---- 描画 -----------------------------------------------------------------
+  function render() {
+    const cur = findings.filter(f => match(f));
+    renderCards();
+    renderChips();
+    refreshSelects();
+    renderTabs(cur);
+    const v = $("view");
+    if (st.tab === "rules") v.innerHTML = rulesView();
+    else if (st.tab === "files") v.innerHTML = filesView(cur);
+    else if (st.tab === "modules") v.innerHTML = modulesView(cur);
+    else v.innerHTML = hitsView(cur);
+    renderDetail();
+  }
+
+  function deltaHtml(d) {
+    if (d === null || d === undefined) return "";
+    const cls = d > 0 ? "up" : d < 0 ? "down" : "zero";
+    return `<span class="delta ${cls}">${d > 0 ? "+" + d : d < 0 ? "−" + (-d) : "±0"}</span>`;
+  }
+
+  function renderCards() {
+    const bySev = Object.fromEntries(SEV.map(s => [s, 0]));
+    for (const f of findings) if (match(f, "sev")) bySev[rules[f.r].severity]++;
+    const showDelta = base && !locationFiltered() && st.rule === null;
+    const baseSev = Object.fromEntries(SEV.map(s => [s, 0]));
+    if (base) for (const r of rules) if (!st.cat || r.category === st.cat) baseSev[r.severity] += base.byRule[r.id] || 0;
+    let total = 0, baseTotal = 0;
+    const html = SEV.map(s => {
+      if (st.sev.has(s)) { total += bySev[s]; baseTotal += baseSev[s]; }
+      return `<div class="card ${s}${st.sev.has(s) ? "" : " off"}" data-sev="${s}" title="クリックで表示を切り替え">
+        <div class="lbl">重要度: ${SEV_LABEL[s]}</div>
+        <div class="num">${bySev[s].toLocaleString()}${showDelta ? deltaHtml(bySev[s] - baseSev[s]) : ""}</div></div>`;
+    }).join("");
+    $("cards").innerHTML = html + `<div class="card total"><div class="lbl">表示中の合計</div>
+      <div class="num">${total.toLocaleString()}${showDelta ? deltaHtml(total - baseTotal) : ""}</div></div>`;
+  }
+
+  function renderChips() {
+    const chips = [];
+    if (st.rule !== null) chips.push(["rule", "ルール: " + rules[st.rule].title]);
+    if (st.file !== null) chips.push(["file", "ファイル: " + files[st.file].p]);
+    $("chips").innerHTML = chips.length ? '<h2>適用中</h2>' + chips.map(([k, t]) =>
+      `<span class="chip" title="${esc(t)}"><span>${esc(t)}</span><button data-clear="${k}" title="解除">×</button></span>`).join("") : "";
+  }
+
+  function renderTabs(cur) {
+    const nFiles = new Set(cur.map(f => f.f)).size;
+    const nRules = new Set(cur.map(f => f.r)).size;
+    const nMods = new Set(cur.map(f => files[f.f].m)).size;
+    const tabs = [["rules", "ルール別", nRules], ["files", "ファイル別", nFiles], ["modules", "モジュール別", nMods], ["hits", "検出箇所", cur.length]];
+    $("tabs").innerHTML = tabs.map(([id, t, n]) => `<button data-tab="${id}" class="${st.tab === id ? "on" : ""}">${t}<span class="n">${n.toLocaleString()}</span></button>`).join("");
+  }
+
+  function sortHead(view, cols) {
+    const [key, dir] = st.sort[view];
+    return "<tr>" + cols.map(([k, t, cls]) => {
+      if (!k) return `<th class="nosort ${cls || ""}">${t}</th>`;
+      const arrow = key === k ? (dir > 0 ? " ▲" : " ▼") : "";
+      return `<th data-sort="${view}:${k}" class="${cls || ""}">${t}${arrow}</th>`;
+    }).join("") + "</tr>";
+  }
+  function sorter(view, getters) {
+    const [key, dir] = st.sort[view];
+    const g = getters[key];
+    return (a, b) => {
+      const x = g(a), y = g(b);
+      const c = typeof x === "string" ? x.localeCompare(y) : x - y;
+      return c * dir || getters.tie(a, b);
+    };
+  }
+  function sevBar(counts, max) {
+    const w = s => (counts[s] / max * 100).toFixed(2);
+    return `<div class="bar">${SEV.map(s => counts[s] ? `<i style="width:${w(s)}%;background:var(--${s})"></i>` : "").join("")}</div>`;
+  }
+  // 重要度を重み付けした並べ替え用スコア
+  const score = c => c.high * 1e9 + c.medium * 1e6 + c.low * 1e3 + c.info;
+
+  function rulesView() {
+    const counts = new Map(), fileSets = new Map();
+    for (const f of findings) {
+      if (!match(f, "rule")) continue;
+      counts.set(f.r, (counts.get(f.r) || 0) + 1);
+      if (!fileSets.has(f.r)) fileSets.set(f.r, new Set());
+      fileSets.get(f.r).add(f.f);
+    }
+    const showDelta = base && !locationFiltered();
+    let list = rules.map((r, i) => ({ r, i, n: counts.get(i) || 0, nf: fileSets.has(i) ? fileSets.get(i).size : 0,
+      d: base ? (counts.get(i) || 0) - (base.byRule[r.id] || 0) : 0, was: base ? (base.byRule[r.id] || 0) : 0 }))
+      .filter(x => st.sev.has(x.r.severity) && (!st.cat || x.r.category === st.cat));
+    const hidden = list.filter(x => !x.n && !(showDelta && x.was)).length;
+    if (!st.showZero) list = list.filter(x => x.n || (showDelta && x.was));
+    list.sort(sorter("rules", {
+      sev: x => sevIdx(x.r.severity) * 1e7 - x.n, cat: x => x.r.category, title: x => x.r.title,
+      n: x => x.n, nf: x => x.nf, d: x => x.d, tie: (a, b) => a.i - b.i,
+    }));
+    const cols = [["sev", "重要度"], ["cat", "カテゴリ"], ["title", "ルール"], ["n", "件数", "num"], ["nf", "ファイル", "num"]];
+    if (showDelta) cols.push(["d", "前回比", "num"]);
+    cols.push([null, "置き換え方"]);
+    const rows = list.map(x => {
+      const open = st.expanded === x.i;
+      const tr = `<tr class="clickable${x.n ? "" : " zero"}" data-rule="${x.i}">
+        <td>${sevBadge(x.r.severity)}</td><td class="dim" style="white-space:nowrap">${esc(x.r.category)}</td>
+        <td>${esc(x.r.title)}<div class="rid">${esc(x.r.id)}</div></td>
+        <td class="num">${x.n.toLocaleString()}</td><td class="num">${x.nf.toLocaleString()}</td>
+        ${showDelta ? `<td class="num">${deltaHtml(x.d)}</td>` : ""}
+        <td class="repl">${esc(x.r.replacement)}</td></tr>`;
+      if (!open) return tr;
+      return tr + `<tr class="expand"><td colspan="${cols.length}">${ruleInfo(x.r)}
+        <div class="row">${x.n ? `<button data-gohits="${x.i}">検出箇所を見る（${x.n} 件）</button>` : ""}
+        <button data-gofiles="${x.i}">ファイル別に見る</button></div></td></tr>`;
+    }).join("");
+    const toggle = `<div class="row" style="margin:0 0 8px"><label class="chk"><input type="checkbox" id="showZero" ${st.showZero ? "checked" : ""}>
+      検出 0 件のルールも表示${hidden && !st.showZero ? `（${hidden} 件）` : ""}</label>
+      <span class="hint">行をクリックすると説明を開きます。</span></div>`;
+    if (!list.length) return toggle + '<div class="empty">該当するルールはありません。</div>';
+    return toggle + `<table class="grid"><thead>${sortHead("rules", cols)}</thead><tbody>${rows}</tbody></table>`;
+  }
+
+  function ruleInfo(r) {
+    const sup = r.suppressed ? `<div>ignore で除外</div><div>${r.suppressed} 件</div>` : "";
+    return `<div class="kv"><div>内容</div><div>${esc(r.message) || "—"}</div>
+      <div>置き換え方</div><div>${esc(r.replacement) || "—"}</div>
+      <div>対象</div><div>${r.targets.map(k => esc(KIND_LABEL[k] || k)).join("、")}</div>
+      <div>ルール ID</div><div class="rid">${esc(r.id)}${r.source !== "builtin" ? "（" + esc(r.source) + "）" : ""}</div>${sup}
+      <div>パターン</div><div class="rid">${esc(r.pattern)}</div></div>`;
+  }
+
+  function aggregate(cur, keyOf) {
+    const map = new Map();
+    for (const f of cur) {
+      const k = keyOf(f);
+      let a = map.get(k);
+      if (!a) { a = { k, high: 0, medium: 0, low: 0, info: 0, n: 0, rules: new Set() }; map.set(k, a); }
+      a[rules[f.r].severity]++; a.n++; a.rules.add(f.r);
+    }
+    return [...map.values()];
+  }
+
+  function sevCols() { return SEV.map(s => [s, SEV_LABEL[s], "num"]); }
+
+  function filesView(cur) {
+    if (!cur.length) return '<div class="empty">該当する検出はありません。</div>';
+    const list = aggregate(cur, f => f.f);
+    list.sort(sorter("files", {
+      score: a => score(a), path: a => files[a.k].p, mod: a => modules[files[a.k].m], n: a => a.n, nr: a => a.rules.size,
+      high: a => a.high, medium: a => a.medium, low: a => a.low, info: a => a.info, tie: (a, b) => a.k - b.k,
+    }));
+    const max = Math.max(...list.map(a => a.n));
+    const cols = [["path", "ファイル"], ["mod", "モジュール"], ...sevCols(), ["n", "合計", "num"], ["nr", "ルール数", "num"], ["score", "内訳（重要度順に並べ替え）"]];
+    const shown = list.slice(0, st.limit);
+    const rows = shown.map(a => {
+      const fl = files[a.k];
+      return `<tr class="clickable" data-file="${a.k}"><td class="path">${esc(fl.p)}</td><td class="dim">${esc(modules[fl.m])}</td>
+        ${SEV.map(s => `<td class="num">${a[s] || ""}</td>`).join("")}<td class="num">${a.n}</td><td class="num">${a.rules.size}</td>
+        <td style="width:140px">${sevBar(a, max)}</td></tr>`;
+    }).join("");
+    return `<div class="hint" style="margin-bottom:8px">クリックすると、そのファイルの検出箇所を表示します。</div>
+      <table class="grid"><thead>${sortHead("files", cols)}</thead><tbody>${rows}</tbody></table>` + moreBtn(list.length);
+  }
+
+  function modulesView(cur) {
+    if (!cur.length) return '<div class="empty">該当する検出はありません。</div>';
+    const list = aggregate(cur, f => files[f.f].m);
+    const nf = new Map();
+    for (const f of cur) { const k = files[f.f].m; if (!nf.has(k)) nf.set(k, new Set()); nf.get(k).add(f.f); }
+    list.sort(sorter("modules", {
+      score: a => score(a), mod: a => modules[a.k], n: a => a.n, nf: a => nf.get(a.k).size, nr: a => a.rules.size,
+      high: a => a.high, medium: a => a.medium, low: a => a.low, info: a => a.info, tie: (a, b) => a.k - b.k,
+    }));
+    const max = Math.max(...list.map(a => a.n));
+    const cols = [["mod", "モジュール"], ...sevCols(), ["n", "合計", "num"], ["nf", "ファイル", "num"], ["nr", "ルール数", "num"], ["score", "内訳（重要度順に並べ替え）"]];
+    const rows = list.map(a => `<tr class="clickable" data-mod="${a.k}"><td class="path">${esc(modules[a.k])}</td>
+      ${SEV.map(s => `<td class="num">${a[s] || ""}</td>`).join("")}<td class="num">${a.n}</td>
+      <td class="num">${nf.get(a.k).size}</td><td class="num">${a.rules.size}</td><td style="width:180px">${sevBar(a, max)}</td></tr>`).join("");
+    return `<div class="hint" style="margin-bottom:8px">クリックすると、そのモジュールで絞り込みます。</div>
+      <table class="grid"><thead>${sortHead("modules", cols)}</thead><tbody>${rows}</tbody></table>`;
+  }
+
+  function codeHtml(f) {
+    const c = f.code;
+    return esc(c.slice(0, f.col)) + "<mark>" + esc(c.slice(f.col, f.col + f.len)) + "</mark>" + esc(c.slice(f.col + f.len));
+  }
+
+  function hitsView(cur) {
+    if (!cur.length) return '<div class="empty">該当する検出はありません。</div>';
+    // ファイルごとにまとめる。並びは重要度の高い検出が多いファイル順
+    const groups = new Map();
+    for (const f of cur) { if (!groups.has(f.f)) groups.set(f.f, []); groups.get(f.f).push(f); }
+    const agg = new Map(aggregate(cur, f => f.f).map(a => [a.k, a]));
+    const order = [...groups.keys()].sort((a, b) => score(agg.get(b)) - score(agg.get(a)) || files[a].p.localeCompare(files[b].p));
+    let budget = st.limit, html = "";
+    for (const fi of order) {
+      if (budget <= 0) break;
+      const hs = groups.get(fi).slice().sort((a, b) => a.line - b.line || sevIdx(rules[a.r].severity) - sevIdx(rules[b.r].severity));
+      const fl = files[fi];
+      const part = hs.slice(0, budget);
+      budget -= part.length;
+      html += `<div class="fgroup"><div class="fhead"><span class="path">${esc(fl.p)}</span>
+        <span class="m">${esc(modules[fl.m])}${fl.s ? " · " + esc(fl.s) : ""} · ${hs.length} 件</span>
+        <button class="small" data-copy="${esc(fl.p)}">パスをコピー</button></div>` +
+        part.map(f => `<div class="hit${st.sel === f.i ? " sel" : ""}" data-hit="${f.i}">
+          <span class="ln">${f.line}</span>${sevBadge(rules[f.r].severity)}
+          <span class="t" title="${esc(rules[f.r].title)}">${esc(rules[f.r].title)}</span>
+          <code class="src">${codeHtml(f)}</code></div>`).join("") +
+        (part.length < hs.length ? `<div class="hit dim" style="cursor:default">…ほか ${hs.length - part.length} 件</div>` : "") + "</div>";
+    }
+    return html + moreBtn(cur.length);
+  }
+
+  function moreBtn(total) {
+    if (total <= st.limit) return "";
+    return `<div class="more"><span class="dim">${st.limit.toLocaleString()} / ${total.toLocaleString()} 件を表示中</span>
+      <button data-more="1">さらに ${PAGE} 件</button> <button data-more="all">すべて表示</button></div>`;
+  }
+
+  function renderDetail() {
+    const d = $("detail");
+    if (st.sel === null) { d.classList.remove("open"); d.innerHTML = ""; return; }
+    const f = findings[st.sel], r = rules[f.r], fl = files[f.f];
+    const loc = `${fl.p}:${f.line}`;
+    d.classList.add("open");
+    d.innerHTML = `<div class="row" style="justify-content:space-between"><span>${sevBadge(r.severity)} <span class="dim">${esc(r.category)}</span></span>
+        <button class="small" id="closeDetail" title="Esc">閉じる</button></div>
+      <h3>${esc(r.title)}</h3>
+      <div class="path">${esc(loc)}</div>
+      <div class="row"><button class="small" data-copy="${esc(loc)}">パスをコピー</button>
+        <button class="small" data-onlyfile="${f.f}">このファイルだけ表示</button>
+        <button class="small" data-onlyrule="${f.r}">このルールだけ表示</button></div>
+      <pre class="block"><code class="src">${codeHtml(f)}</code></pre>
+      <div class="kv"><div>モジュール</div><div>${esc(modules[fl.m])}</div>
+        <div>ソースセット</div><div>${esc(fl.s || "—")}</div><div>行・列</div><div>${f.line} 行 ${f.col + 1} 列目付近</div></div>
+      <h2>このルール</h2>${ruleInfo(r)}
+      <h2>除外する場合</h2>
+      <div class="hint">誤検出や意図的な利用は、この行のコメントに次のように書くと除外できます。</div>
+      <pre class="block">${esc(ignoreHint(fl.k, r.id))}</pre>`;
+  }
+
+  function ignoreHint(kind, id) {
+    if (kind === "xml" || kind === "manifest") return `<!-- deprecation-scan:ignore[${id}] -->\n（タグの途中に書けない場合は、前の行に <!-- deprecation-scan:ignore-next-line[${id}] -->）`;
+    if (kind === "properties") return `# deprecation-scan:ignore-next-line[${id}]\n（前の行に書きます）`;
+    if (kind === "toml") return `# deprecation-scan:ignore[${id}]`;
+    return `// deprecation-scan:ignore[${id}]`;
+  }
+
+  // ---- CSV ------------------------------------------------------------------
+  function downloadCsv() {
+    const cur = findings.filter(f => match(f));
+    const q = v => { const s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const head = ["severity", "category", "rule", "title", "module", "sourceSet", "kind", "file", "line", "column", "code", "replacement"];
+    const lines = [head.join(",")];
+    for (const f of cur) {
+      const r = rules[f.r], fl = files[f.f];
+      lines.push([SEV_LABEL[r.severity], r.category, r.id, r.title, modules[fl.m], fl.s, fl.k, fl.p, f.line, f.col + 1, f.code, r.replacement].map(q).join(","));
+    }
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "deprecation-" + DATA.meta.title.replace(/[^\w.-]+/g, "_") + ".csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(`${cur.length} 件を CSV に書き出しました`);
+  }
+
+  // ---- その他 ---------------------------------------------------------------
+  let toastTimer = null;
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg; t.style.display = "block";
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.display = "none"; }, 1600);
+  }
+  function copy(text) {
+    const done = () => toast("コピーしました: " + text);
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, () => fallback());
+    } else fallback();
+    function fallback() {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { toast("コピーできませんでした"); }
+      ta.remove();
+    }
+  }
+  function setFilter(fn, tab) {
+    fn(); st.limit = PAGE;
+    if (tab) { st.tab = tab; $("view").scrollTop = 0; }
+    render();
+  }
+
+  // ---- イベント -------------------------------------------------------------
+  document.addEventListener("click", e => {
+    const t = e.target.closest("[data-sev],[data-tab],[data-rule],[data-file],[data-mod],[data-hit],[data-copy],[data-clear],[data-more],[data-sort],[data-gohits],[data-gofiles],[data-onlyfile],[data-onlyrule],#closeDetail,#reset,#csv");
+    if (!t) return;
+    const ds = t.dataset;
+    if (t.id === "reset") {
+      return setFilter(() => {
+        st.sev = new Set(SEV); st.cat = st.mod = st.ss = st.kind = st.q = ""; st.rule = st.file = null;
+        $("q").value = "";
+      });
+    }
+    if (t.id === "csv") return downloadCsv();
+    if (t.id === "closeDetail") { st.sel = null; return render(); }
+    if (ds.copy !== undefined) { e.stopPropagation(); return copy(ds.copy); }
+    if (ds.sev) return setFilter(() => { st.sev.has(ds.sev) ? st.sev.delete(ds.sev) : st.sev.add(ds.sev); });
+    if (ds.tab) return setFilter(() => {}, ds.tab);
+    if (ds.clear) return setFilter(() => { st[ds.clear] = null; });
+    if (ds.more) { st.limit = ds.more === "all" ? Infinity : st.limit + PAGE; return render(); }
+    if (ds.sort) {
+      const [view, key] = ds.sort.split(":");
+      const cur = st.sort[view];
+      st.sort[view] = [key, cur[0] === key ? -cur[1] : (key === "path" || key === "mod" || key === "title" || key === "cat" || key === "sev" ? 1 : -1)];
+      return render();
+    }
+    if (ds.gohits) return setFilter(() => { st.rule = +ds.gohits; }, "hits");
+    if (ds.gofiles) return setFilter(() => { st.rule = +ds.gofiles; }, "files");
+    if (ds.onlyfile) return setFilter(() => { st.file = +ds.onlyfile; }, "hits");
+    if (ds.onlyrule) return setFilter(() => { st.rule = +ds.onlyrule; }, "hits");
+    if (ds.rule) { st.expanded = st.expanded === +ds.rule ? null : +ds.rule; return render(); }
+    if (ds.file) return setFilter(() => { st.file = +ds.file; }, "hits");
+    if (ds.mod) return setFilter(() => { st.mod = ds.mod; }, "files");
+    if (ds.hit) { st.sel = st.sel === +ds.hit ? null : +ds.hit; return render(); }
+  });
+  document.addEventListener("change", e => {
+    const id = e.target.id;
+    if (id === "showZero") { st.showZero = e.target.checked; return render(); }
+    const key = { fCat: "cat", fMod: "mod", fSs: "ss", fKind: "kind" }[id];
+    if (key) setFilter(() => { st[key] = e.target.value; });
+  });
+  let qTimer = null;
+  $("q").addEventListener("input", e => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => setFilter(() => { st.q = e.target.value.trim().toLowerCase(); }), 150);
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); }
+    else if (e.key === "Escape") {
+      if (document.activeElement === $("q")) $("q").blur();
+      else if (st.sel !== null) { st.sel = null; render(); }
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
