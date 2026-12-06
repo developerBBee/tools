@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 各 feature の nav graph を束ねる。feature を追加したら include を足す。 -->
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/main_graph"
+    app:startDestination="@id/postlist_graph">
+
+    <include app:graph="@navigation/postlist_graph" />
+    <include app:graph="@navigation/postdetail_graph" />
+</navigation>

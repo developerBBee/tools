@@ -1,0 +1,26 @@
+# detekt の既定設定（buildUponDefaultConfig = true）からの差分だけを書く。
+# 既定値の一覧: https://detekt.dev/docs/rules/
+complexity:
+  LongParameterList:
+    constructorThreshold: 10
+
+naming:
+  FunctionNaming:
+    ignoreAnnotated:
+      - Test
+
+style:
+  MagicNumber:
+    excludes:
+      - '**/test/**'
+      - '**/build-logic/**'
+  UnusedPrivateMember:
+    allowedNames: '(_|ignored|expected|serialVersionUID)'
+
+formatting:
+  # ktlint（detekt-formatting）: .editorconfig の設定を使う
+  android: true
+  MaximumLineLength:
+    active: false
+  Filename:
+    active: false

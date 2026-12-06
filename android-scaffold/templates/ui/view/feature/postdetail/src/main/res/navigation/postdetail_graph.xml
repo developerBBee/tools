@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/postdetail_graph"
+    app:startDestination="@id/postDetailFragment">
+
+    <fragment
+        android:id="@+id/postDetailFragment"
+        android:name="{{package}}.feature.postdetail.PostDetailFragment"
+        android:label="@string/postdetail_title">
+
+        <argument
+            android:name="postId"
+            app:argType="long" />
+
+        <!-- core:navigation の AppDeepLinks.postDetail() と同じ形式 -->
+        <deepLink app:uri="app://{{plugin_prefix}}/posts/{postId}" />
+    </fragment>
+</navigation>

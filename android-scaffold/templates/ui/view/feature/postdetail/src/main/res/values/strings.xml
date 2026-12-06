@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="postdetail_title">投稿詳細</string>
+    <string name="postdetail_not_found">投稿が見つかりません</string>
+</resources>

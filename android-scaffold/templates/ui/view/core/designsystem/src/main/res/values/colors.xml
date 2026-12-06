@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ds_primary">#FF35618E</color>
+    <color name="ds_on_primary">#FFFFFFFF</color>
+    <color name="ds_primary_container">#FFD1E4FF</color>
+    <color name="ds_on_primary_container">#FF001D36</color>
+    <color name="ds_surface">#FFF8F9FF</color>
+    <color name="ds_on_surface">#FF191C20</color>
+</resources>
