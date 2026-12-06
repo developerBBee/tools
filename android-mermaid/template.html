@@ -130,11 +130,22 @@ __MERMAID__
     $("stage").style.transform = "translate(" + tx + "px," + ty + "px) scale(" + scale + ")";
     $("zoomv").textContent = Math.round(scale * 100) + "%";
   }
+  function fixSize() {
+    // 一部の図は width="100%" で出力されるので、viewBox から実寸を設定する
+    var svg = $("stage").querySelector("svg");
+    if (!svg) return;
+    var vb = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+    if (vb.length === 4 && (svg.getAttribute("width") === "100%" || !svg.getAttribute("height"))) {
+      svg.setAttribute("width", vb[2]); svg.setAttribute("height", vb[3]);
+      svg.style.maxWidth = "none";
+    }
+  }
   function fit() {
     var svg = $("stage").querySelector("svg");
     if (!svg) return;
     var cw = $("canvas").clientWidth, ch = $("canvas").clientHeight;
-    var w = svg.getBoundingClientRect().width / scale, h = svg.getBoundingClientRect().height / scale;
+    var w = parseFloat(svg.getAttribute("width")) || svg.getBBox().width;
+    var h = parseFloat(svg.getAttribute("height")) || svg.getBBox().height;
     scale = Math.min(cw / (w + 20), ch / (h + 20), 1.5);
     tx = (cw - w * scale) / 2; ty = Math.max(10, (ch - h * scale) / 2);
     apply();
@@ -194,13 +205,13 @@ __MERMAID__
     ["zout", "zin", "zfit", "z100", "bsrc", "bcopy", "bsvg"].forEach(function (b) { $(b).style.display = hasDia ? "" : "none"; });
     $("zoomv").style.display = hasDia ? "" : "none";
     if (!hasDia) { $("stage").innerHTML = ""; return; }
-    if (cache[i]) { $("stage").innerHTML = cache[i]; fit(); return; }
+    if (cache[i]) { $("stage").innerHTML = cache[i]; fixSize(); fit(); return; }
     $("stage").innerHTML = '<div class="loading">描画中…</div>';
     var id = "m" + (++seq), want = i;
     mermaid.render(id, d.code).then(function (res) {
       cache[want] = res.svg;
       if (cur !== want) return;
-      $("stage").innerHTML = res.svg; scale = 1; fit();
+      $("stage").innerHTML = res.svg; fixSize(); scale = 1; fit();
     }).catch(function (err) {
       var junk = document.getElementById("d" + id); if (junk) junk.remove();
       if (cur !== want) return;
@@ -227,6 +238,10 @@ __MERMAID__
     if (e.target.tagName === "INPUT") { if (e.key === "Escape") e.target.blur(); return; }
     if (e.key === "/") { e.preventDefault(); $("filter").focus(); }
     else if (e.key === "f") fit();
+  });
+  window.addEventListener("hashchange", function () {
+    var k = decodeURIComponent(location.hash.slice(1));
+    DATA.diagrams.forEach(function (d, i) { if (d.key === k && i !== cur) show(i); });
   });
   buildList();
   var start = 0, h = decodeURIComponent(location.hash.slice(1));
