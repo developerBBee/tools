@@ -277,14 +277,20 @@ def gradle_block(raw, text, name, start=0, end=None):
     return ob + 1, min(cb, end)
 
 
-def gradle_children(text, start, end):
-    """ブロック本体の直下にある子ブロック [(名前, 開始, 終了)]。"""
+def gradle_children(raw, text, start, end):
+    """ブロック本体の直下にある子ブロック [(名前, 開始, 終了)]。
+
+    KTS の create("x") の名前は text では空白になっているので raw で探し、
+    コメントや文字列の中（text で空白になっている位置）は飛ばす。"""
     out = []
     i = start
     while i < end:
-        m = GRADLE_CHILD_RE.search(text, i, end)
+        m = GRADLE_CHILD_RE.search(raw, i, end)
         if not m:
             break
+        if text[m.start()] != raw[m.start()] or text[m.end() - 1] != "{":
+            i = m.start() + 1
+            continue
         ob = m.end() - 1
         cb = match_paren(text, ob, "{", "}")
         # 直下かどうか（start から m.start() までの { } が釣り合っている）
@@ -444,13 +450,13 @@ def parse_gradle(module, path):
         module.default_fields = build_config_fields(raw, text, *dc)
     pf = gradle_block(raw, text, "productFlavors", a0, a1)
     if pf:
-        for name, s, e in gradle_children(text, *pf):
+        for name, s, e in gradle_children(raw, text, *pf):
             dm = re.search(r"dimension\s*=?\s*\(?\s*[\"'](\w+)[\"']", raw[s:e])
             module.flavors[name] = {"dimension": dm.group(1) if dm else None,
                                     "fields": build_config_fields(raw, text, s, e)}
     bt = gradle_block(raw, text, "buildTypes", a0, a1)
     if bt:
-        for name, s, e in gradle_children(text, *bt):
+        for name, s, e in gradle_children(raw, text, *bt):
             module.build_types[name] = build_config_fields(raw, text, s, e)
     if len(module.flavors) and not module.dimensions:
         dims = {f["dimension"] for f in module.flavors.values() if f["dimension"]}
@@ -489,7 +495,7 @@ def parse_gradle(module, path):
         op = "=" if m.group(5) == "=" or m.group(4) == "setSrcDirs" else "+"
         apply(name, m.group(3), op, read_statement(raw, m.end()))
     if ss:
-        for name, s, e in gradle_children(text, *ss):
+        for name, s, e in gradle_children(raw, text, *ss):
             body_raw = raw[s:e]
             for m in re.finditer(r"(?<![\w.])(java|kotlin|res|manifest)\s*\.\s*" + prop_re, body_raw):
                 if text[s + m.start()] == " ":
