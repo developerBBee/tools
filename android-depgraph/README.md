@@ -16,7 +16,7 @@ open depgraph.html   # macOS の場合
 | オプション | 説明 |
 |---|---|
 | `-o, --output` | 出力する HTML のパス（既定: `depgraph.html`） |
-| `--json PATH` | 依存データを JSON でも出力します（他のツールや AI に渡す用途向け） |
+| `--json PATH` | 依存データを JSON でも出力します（他のツールに渡す用途向け） |
 | `--include-tests` | `src/test`, `src/androidTest` などのテスト用ソースセットも含めます（既定では除外） |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。複数指定できます（例: `--exclude '*/legacy/*'`） |
 | `--title` | HTML に表示するタイトル（既定: ルートディレクトリ名） |
