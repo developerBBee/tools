@@ -1,0 +1,5 @@
+<resources>
+    <dimen name="padding">16dp</dimen>
+    <dimen name="unused_dimen">8dp</dimen>
+    <item name="ratio" type="dimen" format="float">0.5</item>
+</resources>

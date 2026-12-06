@@ -1,0 +1,15 @@
+<resources>
+    <string-array name="languages">
+        <item>@string/hello</item>
+    </string-array>
+    <integer-array name="unused_numbers">
+        <item>1</item>
+    </integer-array>
+    <plurals name="items_count">
+        <item quantity="other">%d items</item>
+    </plurals>
+    <declare-styleable name="CustomView">
+        <attr name="customColor" format="color" />
+    </declare-styleable>
+    <item name="tag_key" type="id" />
+</resources>

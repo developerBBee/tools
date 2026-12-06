@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">サンプル</string>
+    <string name="hello">こんにちは</string>
+    <string name="unused_string">未使用</string>
+</resources>

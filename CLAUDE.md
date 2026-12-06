@@ -35,5 +35,6 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 |---|---|
 | `android-depgraph/` | Kotlin / Java のクラス依存関係を静的解析し、単一 HTML で図示する |
 | `android-deprecation-scan/` | 非推奨 API・古い書き方を検出し、重要度・置き換え方とともに単一 HTML / CSV / JSON で一覧化する |
+| `android-unused-resources/` | 未使用リソースを、参照のたどり方で分類（未使用・未使用からのみ参照・テストのみ・動的参照の可能性）して単一 HTML / CSV / JSON で一覧化する |
 | `android-scaffold/` | マルチモジュール構成の Android プロジェクトの雛形を生成する |
 | `placeholder-asset/` | 仮素材（枠線画像）の PNG / SVG を生成する |

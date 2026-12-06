@@ -4,3 +4,4 @@ __pycache__/
 .DS_Store
 placeholder_output/
 deprecation-report.html
+unused-resources.html

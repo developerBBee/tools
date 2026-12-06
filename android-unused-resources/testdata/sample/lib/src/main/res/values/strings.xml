@@ -1,0 +1,4 @@
+<resources>
+    <string name="lib_used">used from app</string>
+    <string name="lib_unused">unused in lib</string>
+</resources>

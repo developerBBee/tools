@@ -1,0 +1,3 @@
+<resources>
+    <string name="generated_should_be_skipped">build/ 配下は走査しない</string>
+</resources>

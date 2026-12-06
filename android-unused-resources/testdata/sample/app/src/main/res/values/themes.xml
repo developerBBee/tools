@@ -1,0 +1,12 @@
+<resources>
+    <style name="Base.AppTheme" parent="Theme.AppCompat.Light" />
+    <style name="AppTheme" parent="Base.AppTheme">
+        <item name="colorPrimary">@color/primary</item>
+    </style>
+    <style name="AppTheme.NoActionBar">
+        <item name="windowActionBar">false</item>
+    </style>
+    <style name="Widget.App.Button" parent="@style/Widget.AppCompat.Button" />
+    <style name="Widget.App.Button.Big" />
+    <style name="UnusedStyle" parent="@android:style/Theme" />
+</resources>

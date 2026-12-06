@@ -1,0 +1,3 @@
+<resources>
+    <string name="test_fixture">@string/test_only_string_from_res</string>
+</resources>

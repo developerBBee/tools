@@ -1,0 +1,9 @@
+android {
+    namespace "com.example.app"
+    defaultConfig {
+        manifestPlaceholders = [roundIcon: "@mipmap/ic_launcher_round"]
+    }
+}
+dependencies {
+    implementation project(':lib')
+}
