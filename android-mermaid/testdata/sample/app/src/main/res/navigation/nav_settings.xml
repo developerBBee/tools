@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/nav_settings"
+    app:startDestination="@id/settingsHome">
+    <fragment android:id="@+id/settingsHome"
+        android:name="com.example.shop.ui.settings.SettingsHomeFragment">
+        <action android:id="@+id/toAccount" app:destination="@id/account" />
+    </fragment>
+    <fragment android:id="@+id/account"
+        android:name="com.example.shop.ui.settings.AccountFragment" />
+    <action android:id="@+id/globalToHome" app:destination="@id/settingsHome" />
+</navigation>

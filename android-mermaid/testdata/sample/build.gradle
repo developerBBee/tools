@@ -1,0 +1,2 @@
+// ルートのビルドスクリプト（android ブロックなし）
+buildscript { }
