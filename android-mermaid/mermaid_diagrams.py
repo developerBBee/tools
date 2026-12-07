@@ -15,12 +15,14 @@ android-mermaid: Android プロジェクト (Kotlin / Java) のソースから�
     python3 mermaid_diagrams.py <プロジェクトのルート> --list-variants
 """
 import argparse
+import datetime
 import fnmatch
 import itertools
 import json
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 from collections import OrderedDict, defaultdict
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -266,7 +268,7 @@ GRADLE_CHILD_RE = re.compile(
     r"[\"']?([A-Za-z_]\w*)[\"']?)\s*\{")
 
 
-def gradle_block(raw, text, name, start=0, end=None):
+def gradle_block(text, name, start=0, end=None):
     """`name {` のブロック本体の範囲 (開始, 終了) を返す（最初の 1 つ）。"""
     end = len(text) if end is None else end
     m = re.compile(r"(?<![\w.])%s\s*\{" % re.escape(name)).search(text, start, end)
@@ -429,7 +431,7 @@ class Module:
 def parse_gradle(module, path):
     raw, _ = read_text(path)
     text = strip_code(raw, kotlin=True)
-    blk = gradle_block(raw, text, "android")
+    blk = gradle_block(text, "android")
     if not blk:
         return
     module.has_android = True
@@ -445,16 +447,16 @@ def parse_gradle(module, path):
         for d in string_literals(stmt):
             if d not in module.dimensions:
                 module.dimensions.append(d)
-    dc = gradle_block(raw, text, "defaultConfig", a0, a1)
+    dc = gradle_block(text, "defaultConfig", a0, a1)
     if dc:
         module.default_fields = build_config_fields(raw, text, *dc)
-    pf = gradle_block(raw, text, "productFlavors", a0, a1)
+    pf = gradle_block(text, "productFlavors", a0, a1)
     if pf:
         for name, s, e in gradle_children(raw, text, *pf):
             dm = re.search(r"dimension\s*=?\s*\(?\s*[\"'](\w+)[\"']", raw[s:e])
             module.flavors[name] = {"dimension": dm.group(1) if dm else None,
                                     "fields": build_config_fields(raw, text, s, e)}
-    bt = gradle_block(raw, text, "buildTypes", a0, a1)
+    bt = gradle_block(text, "buildTypes", a0, a1)
     if bt:
         for name, s, e in gradle_children(raw, text, *bt):
             module.build_types[name] = build_config_fields(raw, text, s, e)
@@ -462,7 +464,7 @@ def parse_gradle(module, path):
         dims = {f["dimension"] for f in module.flavors.values() if f["dimension"]}
         module.dimensions = sorted(dims)
     # sourceSets
-    ss = gradle_block(raw, text, "sourceSets", a0, a1)
+    ss = gradle_block(text, "sourceSets", a0, a1)
 
     def apply(set_name, kind, op, stmt):
         vals = [clean_gradle_path(v) for v in string_literals(stmt)]
@@ -503,7 +505,7 @@ def parse_gradle(module, path):
                 op = "=" if m.group(3) == "=" or m.group(2) == "setSrcDirs" else "+"
                 apply(name, m.group(1), op, read_statement(raw, s + m.end()))
             for kind in ("java", "kotlin", "res", "manifest"):
-                kb = gradle_block(raw, text, kind, s, e)
+                kb = gradle_block(text, kind, s, e)
                 if not kb:
                     continue
                 for m in re.finditer(r"(?<![\w.])" + prop_re, raw[kb[0]:kb[1]]):
@@ -684,10 +686,6 @@ class Decl:
                 return args if args is not None else ""
         return None
 
-    @property
-    def is_abstract(self):
-        return "abstract" in self.modifiers or self.kind in ("interface", "annotation")
-
 
 class SourceFile:
     def __init__(self, path, rel, module, set_name):
@@ -819,7 +817,7 @@ def read_type(s, i, stops="=;{\n,)"):
             depth += 1
         elif c in ">)]":
             if c == ">" and j > 0 and s[j - 1] == "-":
-                pass
+                pass  # 関数型の -> は山括弧の閉じではない
             elif depth == 0:
                 break
             else:
@@ -1174,7 +1172,6 @@ def parse_java_members(sf, d, flat, base, region_start, bm):
         start = base + a + lead
         anns = annotations_in(sf, base + a, base + b)
         t = ANNOTATION_RE.sub(lambda m: " " * len(m.group(0)), seg).strip()
-        words = []
         mods = set()
         while True:
             mm = re.match(r"([\w-]+)\s+", t)
@@ -1341,8 +1338,8 @@ class Project:
     def resolve_supers(self):
         for d in self.classes.values():
             sf = d.file
-            for name, called in d.supers:
-                fq, used = self.resolve_chain(sf, d.parent, name.split("."))
+            for name, _ in d.supers:
+                fq, _ = self.resolve_chain(sf, d.parent, name.split("."))
                 if fq and fq != d.fqn:
                     d.super_fqns.append(fq)
                 else:
@@ -1378,7 +1375,7 @@ class Project:
                 segs = [x.strip() for x in m.group(0).split(".")]
                 if segs[0] in KEYWORDS:
                     continue
-                fq, used = self.resolve_chain(sf, d, segs)
+                fq, _ = self.resolve_chain(sf, d, segs)
                 own = d.owner
                 if fq and fq != own.fqn and not fq.startswith(own.fqn + "."):
                     own.refs.setdefault(fq, sf.line(m.start()))
@@ -1386,7 +1383,6 @@ class Project:
     def collect_string_consts(self):
         """const val / static final String の値（SQL や URL の組み立てに使う）。"""
         for sf in self.files:
-            raw = sf.raw
             if sf.kotlin:
                 pat = re.compile(r'(?<![\w.])(?:const\s+)?val\s+([A-Za-z_]\w*)\s*(?::\s*String\s*)?=')
             else:
@@ -1408,7 +1404,7 @@ class Project:
         if len(cands) > 1 and sf is not None:
             same = [c for c in cands if c[2] is sf]
             cands = same or cands
-        expr, d, csf = cands[0]
+        expr, _, csf = cands[0]
         val, ok = eval_string_expr(self, expr, csf, depth + 1)
         return val if ok else None
 
@@ -1515,11 +1511,6 @@ class Diagram:
         self.code = code              # Mermaid のコード（API の表だけのときは None）
         self.notes = notes or []
         self.table = table            # {"headers": [...], "rows": [[...]]}
-
-    def edge_count(self):
-        if not self.code:
-            return 0
-        return len(re.findall(r"--|\.\.|==>|-\.-", self.code))
 
 
 class IdMaker:
@@ -1744,7 +1735,6 @@ def render_class_diagram(project, fqns, full_fqns, edges, opts, title):
             lines.append("  }")
         else:
             lines.append(head)
-    count = 0
     for (a, b), (kind, label, mult) in sorted(edges.items()):
         if a not in fqns or b not in fqns:
             continue
@@ -1760,7 +1750,6 @@ def render_class_diagram(project, fqns, full_fqns, edges, opts, title):
             lines.append("  %s ..> %s%s" % (ia, ib, lab or " : DI"))
         else:
             lines.append("  %s ..> %s" % (ia, ib))
-        count += 1
     if ext_ids:
         lines.append("  classDef ext fill:#f3f3f3,stroke:#999,stroke-dasharray:4 3,color:#555")
         lines.append("  cssClass \"%s\" ext" % ",".join(ext_ids))
@@ -1877,7 +1866,6 @@ class Site:
 
 def parse_manifests(project, manifests):
     """{fqn: {"launcher": bool, "actions": set, "exported":, "module":}}, 警告"""
-    import xml.etree.ElementTree as ET
     acts = OrderedDict()
     for path, mod, set_name in manifests:
         try:
@@ -2011,12 +1999,11 @@ def implicit_sites(project, acts):
     return out
 
 
-def navigation_edges(project, res_dirs, screens, proj_root):
+def navigation_edges(project, res_dirs):
     """res/navigation/*.xml の遷移 [(from, to, kind, how, 場所)] と、NavHost のレイアウト → 開始画面。"""
-    import xml.etree.ElementTree as ET
     graphs = {}
     edges = []
-    for d, mod, set_name in res_dirs:
+    for d, _, _ in res_dirs:
         nav = os.path.join(d, "navigation")
         if not os.path.isdir(nav):
             continue
@@ -2053,7 +2040,7 @@ def navigation_edges(project, res_dirs, screens, proj_root):
 
     starts = {}
     for gname, (root, path) in graphs.items():
-        rel = os.path.relpath(path, proj_root).replace(os.sep, "/")
+        rel = os.path.relpath(path, project.root).replace(os.sep, "/")
         all_dests = {}
 
         def walk(el):
@@ -2068,7 +2055,7 @@ def navigation_edges(project, res_dirs, screens, proj_root):
         if sc:
             starts[gname] = sc
 
-        def handle(el, graph_el):
+        def handle(el):
             for c in el:
                 if c.tag in ("fragment", "activity", "dialog"):
                     src = dest_class(c, gname)
@@ -2085,11 +2072,11 @@ def navigation_edges(project, res_dirs, screens, proj_root):
                         edges.append(("@graph:" + gname, dst, "navigation",
                                       "global action %s" % rid(c.get(ANDROID_NS + "id")), rel))
                 elif c.tag == "navigation":
-                    handle(c, c)
-        handle(root, root)
+                    handle(c)
+        handle(root)
     # NavHost を置いたレイアウト → グラフ
     layout_graph = {}
-    for d, mod, set_name in res_dirs:
+    for d, _, _ in res_dirs:
         for sub in os.listdir(d) if os.path.isdir(d) else []:
             if not sub.startswith("layout"):
                 continue
@@ -2107,7 +2094,7 @@ def navigation_edges(project, res_dirs, screens, proj_root):
     return edges, starts, layout_graph
 
 
-def screen_diagram(project, acts, res_dirs, opts):
+def screen_diagram(project, acts, res_dirs):
     # 画面クラスの判定
     screens = OrderedDict()
     for fq, d in project.classes.items():
@@ -2209,7 +2196,7 @@ def screen_diagram(project, acts, res_dirs, opts):
                                     ("%s.%s() → " % (cdecl.name, cfun.name) if cfun else cdecl.name + " → ") + vvia,
                                     depth + 1))
     # Navigation
-    nav_edges, nav_starts, layout_graph = navigation_edges(project, res_dirs, screens, project.root)
+    nav_edges, nav_starts, layout_graph = navigation_edges(project, res_dirs)
     for src, dst, kind, how, rel in nav_edges:
         for fq in (src, dst):
             if fq not in screens and not fq.startswith("@graph:"):
@@ -2568,7 +2555,6 @@ def realm_diagrams(project):
 # ---------------------------------------------------------------------------
 # ER 図: SQLiteOpenHelper の CREATE TABLE
 # ---------------------------------------------------------------------------
-CREATE_RE = re.compile(r"CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE", re.I)
 
 
 def sql_statements(project):
@@ -2703,7 +2689,7 @@ def sql_diagrams(project):
                                      "%s:%d" % (sf.rel, line)))
     out = []
     for gname, db in dbs.items():
-        for t, c, typ, src in db["alters"]:
+        for t, c, typ, _ in db["alters"]:
             if t in db["tables"] and not any(x["name"] == c for x in db["tables"][t]["cols"]):
                 db["tables"][t]["cols"].append({"name": c, "type": typ, "pk": False, "flags": ["ALTER で追加"],
                                                 "notnull": False})
@@ -2740,7 +2726,7 @@ def sql_diagrams(project):
             if not info["cols"]:
                 lines.append('    _ _ "列を読み取れませんでした"')
             lines.append("  }")
-        for t, col, rt, rc, declared in db["fks"]:
+        for t, col, rt, _, _ in db["fks"]:
             if rt not in tables:
                 tables_lower = {x.lower(): x for x in tables}
                 rt = tables_lower.get(rt.lower(), rt)
@@ -2839,7 +2825,7 @@ class SchemaBuilder:
         if simple in MAPS:
             return {"type": "object",
                     "additionalProperties": self.schema(args[1], sf, ctx, bindings) if len(args) > 1 else {}}
-        fq, used = self.project.resolve_chain(sf, ctx, name.split("."))
+        fq, _ = self.project.resolve_chain(sf, ctx, name.split("."))
         if fq and fq in self.project.classes:
             d = self.project.classes[fq]
             arg_schemas = [self.schema(a, sf, ctx, bindings) for a in args]
@@ -2914,7 +2900,7 @@ def api_docs(project, title, variant):
     rows = []
     tags = []
     conflicts = []
-    for fq, d in project.classes.items():
+    for d in project.classes.values():
         if d.kind != "interface":
             continue
         sf = d.file
@@ -2922,7 +2908,7 @@ def api_docs(project, title, variant):
         for mem in d.members:
             if mem.kind != "fun":
                 continue
-            method, path_expr, has_body = None, None, None
+            method, path_expr = None, None
             for an, args in mem.annotations:
                 if an in HTTP_METHODS:
                     method, path_expr = an, args
@@ -3150,7 +3136,7 @@ def md_table(t):
     return "\n".join(out) + "\n"
 
 
-def write_outputs(out_dir, diagrams, openapi, meta, html, quiet):
+def write_outputs(out_dir, diagrams, openapi, meta, html):
     os.makedirs(os.path.join(out_dir, "mmd"), exist_ok=True)
     written = []
     for d in diagrams:
@@ -3287,7 +3273,7 @@ def analyze(root, opts):
     if "class" in kinds:
         diagrams += class_diagrams(project, opts)
     if "screen" in kinds:
-        diagrams += screen_diagram(project, acts, res_dirs, opts)
+        diagrams += screen_diagram(project, acts, res_dirs)
     if "er" in kinds:
         diagrams += realm_diagrams(project)
         diagrams += sql_diagrams(project)
@@ -3342,14 +3328,13 @@ def parse_args(argv):
 
 
 def main(argv=None):
-    import datetime
     opts = parse_args(sys.argv[1:] if argv is None else argv)
     root = os.path.abspath(opts.root)
     if not os.path.isdir(root):
         raise SystemExit("ディレクトリが見つかりません: %s" % opts.root)
     if opts.list_variants:
         modules = find_modules(root, opts.exclude)
-        for rel, mod in sorted(modules.items()):
+        for _, mod in sorted(modules.items()):
             if not mod.has_android:
                 continue
             vs = [v for v, _, _ in mod.variants()]
@@ -3377,7 +3362,7 @@ def main(argv=None):
         for f in os.listdir(os.path.join(out_dir, "mmd")):
             if f.endswith(".mmd"):
                 os.remove(os.path.join(out_dir, "mmd", f))
-    written = write_outputs(out_dir, diagrams, openapi, meta, opts.html, opts.quiet)
+    written = write_outputs(out_dir, diagrams, openapi, meta, opts.html)
     for w in project.warnings:
         log("警告: " + w, opts.quiet)
     counts = OrderedDict()
