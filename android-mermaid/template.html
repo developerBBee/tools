@@ -44,7 +44,9 @@
   #tbl input { padding:5px 8px; border:1px solid var(--line); border-radius:6px; font-size:12px; width:260px; margin-bottom:8px; }
   table { border-collapse:collapse; font-size:12px; width:100%; }
   th, td { border:1px solid var(--line); padding:4px 8px; text-align:left; vertical-align:top; }
-  th { background:#f6f8fa; cursor:pointer; user-select:none; white-space:nowrap; }
+  th { background:#f6f8fa; white-space:nowrap; padding:0; }
+  th button { all:unset; box-sizing:border-box; display:block; width:100%; padding:4px 8px; cursor:pointer; user-select:none; }
+  th button:focus-visible { outline:2px solid #0969da; outline-offset:-2px; }
   td.mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
   #warns { margin:0; padding:10px 18px; color:#bc4c00; font-size:12px; }
   .loading { color:var(--muted); padding:20px; }
@@ -175,16 +177,25 @@ __MERMAID__
       var f = ($("tf") ? $("tf").value : "").toLowerCase();
       var rows = t.rows.filter(function (r) { return !f || r.join(" ").toLowerCase().indexOf(f) >= 0; });
       if (sortCol >= 0) rows = rows.slice().sort(function (a, b) { var x = String(a[sortCol]), y = String(b[sortCol]); return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
-      var h = "<table><thead><tr>" + t.headers.map(function (x, i) { return '<th data-c="' + i + '">' + esc(x) + (i === sortCol ? (asc ? " ▲" : " ▼") : "") + "</th>"; }).join("") + "</tr></thead><tbody>";
+      var h = "<table><thead><tr>" + t.headers.map(function (x, i) {
+        var sorted = i === sortCol;
+        return '<th scope="col" aria-sort="' + (sorted ? (asc ? "ascending" : "descending") : "none") + '">' +
+          '<button type="button" data-c="' + i + '">' + esc(x) + (sorted ? (asc ? " ▲" : " ▼") : "") + "</button></th>";
+      }).join("") + "</tr></thead><tbody>";
       rows.forEach(function (r) { h += "<tr>" + r.map(function (c, i) { return '<td' + (i === r.length - 1 ? ' class="mono"' : "") + ">" + esc(c) + "</td>"; }).join("") + "</tr>"; });
+      var focused = document.activeElement && document.activeElement.getAttribute("data-c");
       $("tbody").innerHTML = h + "</tbody></table>";
+      if (focused !== null && focused !== undefined) {
+        var btn = $("tbody").querySelector('button[data-c="' + focused + '"]');
+        if (btn) btn.focus();
+      }
       $("tcount").textContent = rows.length + " / " + t.rows.length + " 件";
     }
     $("tbl").innerHTML = '<input id="tf" type="search" placeholder="表を絞り込む"> <span id="tcount" style="color:#656d76;font-size:12px"></span><div id="tbody"></div>';
     $("tf").addEventListener("input", render);
     $("tbody").addEventListener("click", function (e) {
-      var th = e.target.closest("th"); if (!th) return;
-      var c = +th.getAttribute("data-c"); if (c === sortCol) asc = !asc; else { sortCol = c; asc = true; }
+      var btn = e.target.closest("th button"); if (!btn) return;
+      var c = +btn.getAttribute("data-c"); if (c === sortCol) asc = !asc; else { sortCol = c; asc = true; }
       render();
     });
     render();

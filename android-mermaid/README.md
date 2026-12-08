@@ -39,7 +39,7 @@ python3 mermaid_diagrams.py /path/to/AndroidProject --only class --focus MainAct
 | `--members` | クラス図に表示するメンバー: `nonprivate`（private 以外。既定）/ `all` / `none` |
 | `--max-members` | 1 クラスに表示するメンバーの上限（既定: 15） |
 | `--src-dir` | 解析に加えるソースディレクトリ（ルートからの相対パス）。複数指定できます |
-| `--exclude` | 除外するパス（ルートからの相対パスの glob）。複数指定できます（例: `--exclude 'legacy-module/*'`） |
+| `--exclude` | 除外するパス（ルートからの相対パスの glob）。ソースのほか、マニフェストやナビゲーション・レイアウトの XML にも効きます。複数指定できます（例: `--exclude 'legacy-module/*'`） |
 | `--html` | mermaid.js を埋め込んだ単一 HTML（`diagrams.html`）も出力します |
 | `--title` | 出力に表示するタイトル（既定: ルートディレクトリ名） |
 | `-y, --yes` | 出力先に既存のファイルがあっても、確認せずに上書きします |
@@ -82,13 +82,13 @@ Mermaid は、既定では 50,000 文字または 500 本の矢印を超える�
 
 - `flavorDimensions`、`productFlavors`、`buildTypes`（Groovy の `free { … }`、KTS の `create("free") { … }` / `getByName("release") { … }` など）
 - `sourceSets` の `java` / `kotlin` / `res` の `srcDirs`、`srcDir`、`setSrcDirs` と `manifest.srcFile`。`=` は置き換え、`+=` や `srcDir(...)` は追加として扱います
-- `buildConfigField`（`BuildConfig.API_URL` などの値を、API の `servers` や定数の解決に使います）
+- `buildConfigField`（`BuildConfig.API_URL` などの値を、API の `servers` や定数の解決に使います。どのモジュールの `BuildConfig` かは、参照元の `import` とパッケージから決めます）
 
 指定したバリアントについて、次のソースセットを解析します（Android Gradle プラグインと同じ組み合わせです。[ビルドバリアントを設定する](https://developer.android.com/build/build-variants#sourcesets)）。
 
 `main`、各フレーバー（`free`、`prod`）、フレーバーの組み合わせ（`freeProd`）、ビルドタイプ（`debug`）、バリアント（`freeProdDebug`）
 
-`test` / `androidTest` のソースセットや、`build/` などの生成物は解析しません。`buildConfigField` の値は、ビルドタイプ ＞ 1 つ目の次元のフレーバー ＞ … ＞ `defaultConfig` の順に優先します。Gradle のファイルがない Eclipse ADT の構成（ルートの `src/`、`res/`、`AndroidManifest.xml`）にも対応しています。
+`test` / `androidTest` のソースセットや、`build/` などの生成物は解析しません。ソースセットの優先度は、バリアント ＞ ビルドタイプ ＞ フレーバーの組み合わせ ＞ 1 つ目の次元のフレーバー ＞ … ＞ `main` です。同じ名前のナビゲーションのグラフや、`buildConfigField` の値は、優先度の高いほうを使います。マニフェストの `tools:node="remove"` で取り除いた Activity は、画面として扱いません。Gradle のファイルがない Eclipse ADT の構成（ルートの `src/`、`res/`、`AndroidManifest.xml`）にも対応しています。
 
 ソースファイルの文字コードは、UTF-8（BOM 付きも含む）として読めなければ Shift_JIS（CP932）として読みます。CP932 として読んだファイルの数は、`README.md` の概要と警告に表示します。
 
@@ -149,7 +149,7 @@ Mermaid は、既定では 50,000 文字または 500 本の矢印を超える�
 - `Call<T>`、`Response<T>`、`Single<T>`、`Observable<T>`、`Deferred<T>`、`suspend fun` などから、レスポンスの型を取り出します
 - DTO のクラスから `components.schemas` を作ります。ジェネリクスのラッパー型（`BaseResponse<List<ProductDto>>`）は、型引数ごとに別のスキーマ（`BaseResponse_ListProductDto`）にします
 - フィールド名は Gson の `@SerializedName`、Moshi の `@Json`、kotlinx.serialization の `@SerialName`、Jackson の `@JsonProperty` を使います。enum の値も同じです。`transient` と `static` のフィールドは除外します
-- Kotlin で、null 非許容で既定値のないプロパティを `required` にします
+- Kotlin で、null 非許容で既定値のないプロパティを `required` にします。null 許容の型（`String?`、`List<String?>`、`AddressDto?`）には `nullable: true` を付けます（参照は `allOf` で包みます）
 - `Retrofit.Builder().baseUrl(...)` の値（`BuildConfig` の定数も解決します）を `servers` にします
 
 ## 制限事項（ビルドせずに解析するため）

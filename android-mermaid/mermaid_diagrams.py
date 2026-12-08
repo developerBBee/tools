@@ -383,7 +383,8 @@ class Module:
         """バリアントに含まれるソースセット（優先度の低い順）。"""
         cap = lambda x: x[:1].upper() + x[1:]
         combined = (flavors[0] + "".join(cap(f) for f in flavors[1:])) if flavors else ""
-        names = ["main"] + list(flavors)
+        # 1 つ目の次元のフレーバーほど優先度が高い（後ろに置く）
+        names = ["main"] + list(reversed(flavors))
         if len(flavors) > 1:
             names.append(combined)
         if build_type:
@@ -400,14 +401,13 @@ class Module:
         """ソースセットの java/kotlin, res のディレクトリ（モジュールからの相対パス）。"""
         conf = self.source_sets.get(set_name, {})
         if kind == "java":
-            default = ["src/%s/java" % set_name, "src/%s/kotlin" % set_name]
-            dirs = list(default)
+            dirs = []
             for k in ("java", "kotlin"):
+                own = ["src/%s/%s" % (set_name, k)]
                 if k in conf:
                     replace, vals = conf[k]
-                    if replace:
-                        dirs = [d for d in dirs if d.endswith("/" + ("kotlin" if k == "java" else "java"))]
-                    dirs += vals
+                    own = list(vals) if replace else own + list(vals)
+                dirs += [d for d in own if d not in dirs]
             return dirs
         if kind == "res":
             dirs = ["src/%s/res" % set_name]
@@ -574,6 +574,12 @@ def choose_variant(modules, requested, quiet):
     return chosen, all_variants, per_module
 
 
+def is_excluded(root, path, excludes):
+    """--exclude の glob（ルートからの相対パス）に一致するか。"""
+    rel = os.path.relpath(path, root).replace(os.sep, "/")
+    return any(fnmatch.fnmatch(rel, p) for p in excludes)
+
+
 def collect_sources(root, modules, per_module, extra_dirs, excludes):
     """[(絶対パス, 相対パス, モジュール, ソースセット)]、マニフェスト、res ディレクトリ。"""
     sources, manifests, res_dirs = [], [], []
@@ -602,11 +608,11 @@ def collect_sources(root, modules, per_module, extra_dirs, excludes):
                     walk(p, mod, set_name)
             for d in mod.dirs_for(set_name, "res"):
                 p = os.path.normpath(os.path.join(base, d))
-                if os.path.isdir(p):
+                if os.path.isdir(p) and not is_excluded(root, p, excludes):
                     res_dirs.append((p, mod, set_name))
             for d in mod.dirs_for(set_name, "manifest"):
                 p = os.path.normpath(os.path.join(base, d))
-                if os.path.isfile(p):
+                if os.path.isfile(p) and not is_excluded(root, p, excludes):
                     manifests.append((p, mod, set_name))
     for d in extra_dirs:
         p = os.path.normpath(os.path.join(root, d))
@@ -962,9 +968,11 @@ def parse_header(sf, d):
         i += 1
     if i < h1 and text[i] == "<":
         j = match_paren(text, i, "<", ">")
-        d.type_params = [re.split(r"[\s:]", p.strip())[0] for p in split_top(text[i + 1:j]) if p.strip()]
-        d.type_params = [p for p in d.type_params if p not in ("in", "out", "reified")] or \
-            [p.split()[-1] for p in split_top(text[i + 1:j]) if p.strip()]
+        d.type_params = []
+        for p in split_top(text[i + 1:j]):
+            p = re.sub(r"^(?:@\S+\s+)*(?:(?:in|out|reified)\s+)*", "", p.strip())
+            if p:
+                d.type_params.append(re.split(r"[\s:]", p)[0])
         i = j + 1
     if sf.kotlin:
         m = re.compile(r"\s*((?:@[\w.]+(?:\s*\([^)]*\))?\s*|(?:private|protected|internal|public)\s+)*)"
@@ -1266,8 +1274,12 @@ class Project:
         self.by_pkg = defaultdict(dict)
         self.by_simple = defaultdict(list)
         self.string_consts = defaultdict(list)   # 名前 -> [(値, Decl or None, SourceFile)]
-        self.build_fields = {}
+        self.build_fields = {}    # すべてのモジュールの buildConfigField（最初に見つけた値）
+        self.module_fields = {}   # Module -> そのモジュールの buildConfigField
+        self.ns_fields = {}       # BuildConfig の完全修飾名 -> buildConfigField
         self.warnings = []
+        self.root = ""
+        self.excludes = []
 
     def add(self, sf):
         self.files.append(sf)
@@ -1394,16 +1406,46 @@ class Project:
                 expr = read_expression(sf, m.end())
                 self.string_consts[m.group(1)].append((expr, d.owner if d else None, sf))
 
-    def const_value(self, name, sf=None, depth=0):
-        """定数の値（文字列）。解決できなければ None。"""
+    def build_config_value(self, name, sf, qual):
+        """BuildConfig.NAME の値。参照元の import とモジュールから、どの BuildConfig かを決める。"""
+        fq = None
+        if qual and "." in qual:
+            fq = qual
+        elif sf is not None and "BuildConfig" in sf.imports:
+            fq = sf.imports["BuildConfig"]
+        elif sf is not None and sf.pkg:
+            fq = sf.pkg + ".BuildConfig"
+        if fq in self.ns_fields:
+            return self.ns_fields[fq].get(name)
+        if sf is not None and sf.module in self.module_fields:
+            return self.module_fields[sf.module].get(name)
+        return self.build_fields.get(name)
+
+    def const_value(self, name, sf=None, depth=0, qual=None):
+        """定数の値（文字列）。qual は Foo.NAME の Foo。解決できなければ None。"""
+        if qual and qual.split(".")[-1] == "BuildConfig":
+            return self.build_config_value(name, sf, qual)
         cands = self.string_consts.get(name)
         if not cands:
-            return self.build_fields.get(name)
+            return self.build_config_value(name, sf, None) if not qual else None
         if depth > 8:
             return None
-        if len(cands) > 1 and sf is not None:
-            same = [c for c in cands if c[2] is sf]
-            cands = same or cands
+        if qual:
+            # 宣言したクラスで絞り込む（Users.TABLE_NAME と Orders.TABLE_NAME を区別する）
+            fq, used = self.resolve_chain(sf, None, qual.split(".")) if sf is not None else (None, 0)
+            if fq and used == len(qual.split(".")):
+                hit = [c for c in cands if c[1] is not None and c[1].fqn == fq]
+            else:
+                last = qual.split(".")[-1]
+                hit = [c for c in cands if c[1] is not None and c[1].name == last]
+            if not hit:
+                return None
+            cands = hit
+        elif len(cands) > 1 and sf is not None:
+            imported = sf.imports.get(name, "")
+            cands = ([c for c in cands if c[2] is sf] or
+                     [c for c in cands if c[1] is not None and imported == c[1].fqn + "." + name] or
+                     [c for c in cands if c[2].pkg == sf.pkg] or cands)
         expr, _, csf = cands[0]
         val, ok = eval_string_expr(self, expr, csf, depth + 1)
         return val if ok else None
@@ -1429,11 +1471,12 @@ def read_expression(sf, i):
         elif depth == 0 and c in ";,":
             break
         elif depth == 0 and c == "\n":
+            # 文字列リテラルは text では空白なので、空かどうかは raw で判定する
             before = text[i:j].rstrip()
             k = j + 1
             while k < n and text[k] in " \t\n":
                 k += 1
-            if not before or before.endswith("+") or before.endswith("(") or text[k:k + 1] in ("+", "."):
+            if not raw[i:j].strip() or before.endswith("+") or before.endswith("(") or text[k:k + 1] in ("+", "."):
                 j = k
                 continue
             break
@@ -1453,8 +1496,9 @@ def eval_string_expr(project, expr, sf, depth=0):
             lit = m.group(1) if m.group(1) is not None else unescape(m.group(2))
             if sf is not None and sf.kotlin:
                 def sub(mm):
-                    nm = (mm.group(1) or mm.group(2)).split(".")[-1]
-                    v = project.const_value(nm, sf, depth)
+                    segs = (mm.group(1) or mm.group(2)).split(".")
+                    nm = segs[-1]
+                    v = project.const_value(nm, sf, depth, ".".join(segs[:-1]) or None)
                     return v if v is not None else "{" + nm + "}"
                 lit2 = re.sub(r"\$\{\s*([\w.]+)\s*\}|\$([A-Za-z_]\w*)", sub, lit)
                 if "{" in lit2 and lit2 != lit:
@@ -1473,7 +1517,7 @@ def eval_string_expr(project, expr, sf, depth=0):
                 continue
             if last in ("trimIndent", "trimMargin", "trim"):
                 continue
-            v = project.const_value(last, sf, depth)
+            v = project.const_value(last, sf, depth, ".".join(name.split(".")[:-1]) or None)
             if v is None:
                 ok = False
                 out.append("{" + last + "}")
@@ -1791,7 +1835,9 @@ def class_diagrams(project, opts):
     for f, d in classes.items():
         pkgs[d.pkg or "(default)"].append(f)
     pedges = defaultdict(int)
-    for (a, b) in edges:
+    for (a, b), (kind, _, _) in edges.items():
+        if kind in ("extends", "implements"):
+            a, b = b, a           # 継承の辺は 親 → 子 で持っているので、子 → 親 の依存にする
         pa, pb = classes[a].pkg or "(default)", classes[b].pkg or "(default)"
         if pa != pb:
             pedges[(pa, pb)] += 1
@@ -1865,8 +1911,8 @@ class Site:
 
 
 def parse_manifests(project, manifests):
-    """{fqn: {"launcher": bool, "actions": set, "exported":, "module":}}, 警告"""
-    acts = OrderedDict()
+    """{fqn: {"launcher": bool, "actions": set, "deeplinks": list, "module":, "set":}}"""
+    comps = OrderedDict()     # (タグ, 名前) -> 情報。後のマニフェストほど優先度が高い
     for path, mod, set_name in manifests:
         try:
             tree = ET.parse(path)
@@ -1878,24 +1924,27 @@ def parse_manifests(project, manifests):
         app = root.find("application")
         if app is None:
             continue
+        def full(name):
+            if name.startswith("."):
+                name = pkg + name
+            elif "." not in name:
+                name = pkg + "." + name
+            return name.replace("$", ".")
+
         for el in list(app):
             if el.tag not in ("activity", "activity-alias"):
                 continue
+            own = el.get(ANDROID_NS + "name") or ""
+            if not own:
+                continue
+            key = (el.tag, full(own))
             if el.get(TOOLS_NS + "node") == "remove":
+                # 優先度の低いマニフェスト（main など）で宣言したものを取り除く
+                comps.pop(key, None)
                 continue
-            name = el.get(ANDROID_NS + "targetActivity") if el.tag == "activity-alias" else None
-            name = name or el.get(ANDROID_NS + "name") or ""
-            if not name:
-                continue
-            if name.startswith("."):
-                fq = pkg + name
-            elif "." not in name:
-                fq = pkg + "." + name
-            else:
-                fq = name
-            fq = fq.replace("$", ".")
-            info = acts.setdefault(fq, {"launcher": False, "actions": set(), "deeplinks": [],
-                                        "module": mod.name if mod else "", "set": set_name})
+            target = el.get(ANDROID_NS + "targetActivity") if el.tag == "activity-alias" else None
+            info = comps.setdefault(key, {"target": full(target or own), "launcher": False, "actions": set(),
+                                          "deeplinks": [], "module": mod.name if mod else "", "set": set_name})
             for f in el.findall("intent-filter"):
                 actions = {a.get(ANDROID_NS + "name") for a in f.findall("action")}
                 cats = {c.get(ANDROID_NS + "name") for c in f.findall("category")}
@@ -1908,6 +1957,14 @@ def parse_manifests(project, manifests):
                     if sch:
                         info["deeplinks"].append("%s://%s%s" % (sch, host or "", dt.get(ANDROID_NS + "path") or
                                                                 dt.get(ANDROID_NS + "pathPrefix") or ""))
+    # activity-alias は、その対象の Activity にまとめる
+    acts = OrderedDict()
+    for c in comps.values():
+        info = acts.setdefault(c["target"], {"launcher": False, "actions": set(), "deeplinks": [],
+                                             "module": c["module"], "set": c["set"]})
+        info["launcher"] = info["launcher"] or c["launcher"]
+        info["actions"] |= c["actions"]
+        info["deeplinks"] += c["deeplinks"]
     return acts
 
 
@@ -2008,9 +2065,9 @@ def navigation_edges(project, res_dirs):
         if not os.path.isdir(nav):
             continue
         for f in sorted(os.listdir(nav)):
-            if not f.endswith(".xml"):
-                continue
             path = os.path.join(nav, f)
+            if not f.endswith(".xml") or is_excluded(project.root, path, project.excludes):
+                continue
             try:
                 root = ET.parse(path).getroot()
             except (ET.ParseError, OSError) as e:
@@ -2081,8 +2138,8 @@ def navigation_edges(project, res_dirs):
             if not sub.startswith("layout"):
                 continue
             ld = os.path.join(d, sub)
-            for f in os.listdir(ld):
-                if not f.endswith(".xml"):
+            for f in sorted(os.listdir(ld)):
+                if not f.endswith(".xml") or is_excluded(project.root, os.path.join(ld, f), project.excludes):
                     continue
                 try:
                     txt, _ = read_text(os.path.join(ld, f))
@@ -2204,7 +2261,7 @@ def screen_diagram(project, acts, res_dirs):
                                "manifest": False, "external": True}
         add_edge(src, dst, kind, True, how, None, rel)
     if layout_graph:
-        for fq, info in screens.items():
+        for fq, info in list(screens.items()):
             d = info.get("decl")
             if d is None:
                 continue
@@ -2811,7 +2868,13 @@ class SchemaBuilder:
         self.names = {}
 
     def schema(self, pt, sf, ctx, bindings=None):
-        bindings = bindings or {}
+        sc = self._schema(pt, sf, ctx, bindings or {})
+        if pt[2]:
+            # OpenAPI 3.0 では $ref の隣の nullable は無視されるので、allOf で包む
+            sc = {"allOf": [sc], "nullable": True} if "$ref" in sc else dict(sc, nullable=True)
+        return sc
+
+    def _schema(self, pt, sf, ctx, bindings):
         name, args, _ = pt
         simple = name.split(".")[-1]
         if name in bindings:
@@ -2829,21 +2892,41 @@ class SchemaBuilder:
         if fq and fq in self.project.classes:
             d = self.project.classes[fq]
             arg_schemas = [self.schema(a, sf, ctx, bindings) for a in args]
-            ref_name = self.ensure(d, arg_schemas, [type_str(a) for a in args])
+            ref_name = self.ensure(d, arg_schemas)
             return {"$ref": "#/components/schemas/" + ref_name}
         if simple in PRIMITIVES:
             return dict(PRIMITIVES[simple])
         return {"description": "プロジェクト外の型: %s" % type_str(pt)}
 
-    def ensure(self, d, arg_schemas, arg_names):
-        key = (d.fqn, tuple(arg_names))
+    @staticmethod
+    def label(sc):
+        """型引数のスキーマから、コンポーネント名に使う短い名前を作る。"""
+        if "$ref" in sc:
+            return sc["$ref"].rsplit("/", 1)[-1]
+        if "allOf" in sc:
+            return SchemaBuilder.label(sc["allOf"][0])
+        t = sc.get("type")
+        if t == "array":
+            return "List" + SchemaBuilder.label(sc.get("items") or {})
+        if t == "object":
+            return "Map" + SchemaBuilder.label(sc.get("additionalProperties") or {})
+        named = {"int32": "Int", "int64": "Long", "float": "Float", "double": "Double"}
+        if sc.get("format") in named:
+            return named[sc["format"]]
+        return (t or "Any").capitalize()
+
+    def ensure(self, d, arg_schemas):
+        # 書かれた型名（T など）ではなく、解決したスキーマで区別する
+        key = (d.fqn, json.dumps(arg_schemas, sort_keys=True))
         if key in self.names:
             return self.names[key]
-        base = d.simple.replace(".", "_")
-        name = base + "".join("_" + re.sub(r"\W", "", a) for a in arg_names)
+        base = d.simple.replace(".", "_") + "".join("_" + re.sub(r"\W", "", self.label(a)) for a in arg_schemas)
         used = set(self.names.values())
+        name, n = base, 2
         if name in used:
-            name = d.fqn.replace(".", "_") + "".join("_" + re.sub(r"\W", "", a) for a in arg_names)
+            name = d.fqn.replace(".", "_") + base[len(d.simple):]
+        while name in used:
+            name, n = "%s_%d" % (base, n), n + 1
         self.names[key] = name
         self.schemas[name] = {}
         bindings = dict(zip(d.type_params, arg_schemas))
@@ -2879,11 +2962,7 @@ class SchemaBuilder:
                     if an in ("SerializedName", "Json", "SerialName", "JsonProperty"):
                         jn = ann_string(args) or jn
                 pt = parse_type(mem.type)
-                sc = self.schema(pt, c.file, c, bindings)
-                if pt[2] and "$ref" not in sc:
-                    sc = dict(sc)
-                    sc["nullable"] = True
-                props[jn] = sc
+                props[jn] = self.schema(pt, c.file, c, bindings)
                 if c.kotlin and not pt[2] and not mem.init:
                     required.append(jn)
         out = OrderedDict([("type", "object")])
@@ -3218,7 +3297,8 @@ def write_html(path, diagrams, meta):
             "warnings": meta["warnings"],
             "diagrams": [{"category": d.category, "key": d.key, "title": d.title, "code": d.code,
                           "notes": d.notes, "table": d.table, "big": d.big} for d in diagrams]}
-    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\!--")
+    # <script> の中に置くので、< を JSON として正しい \u003c にする（</script> や <!-- で途切れないように）
+    payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     js = re.sub(r"</(script)", r"<\\/\1", js, flags=re.I)
     out = tpl.replace("__TITLE__", meta["title"].replace("&", "&amp;").replace("<", "&lt;"))
     a, _, b = out.partition("__DATA__")
@@ -3235,6 +3315,7 @@ def analyze(root, opts):
     modules = find_modules(root, opts.exclude)
     project = Project()
     project.root = root
+    project.excludes = opts.exclude
     for mod in modules.values():
         project.warnings += mod.warnings
     chosen, all_variants, per_module = choose_variant(modules, opts.variant, quiet)
@@ -3262,7 +3343,12 @@ def analyze(root, opts):
     for rel_dir, mod in modules.items():
         fl, bt = per_module.get(rel_dir, ((), None))
         if mod.has_android:
-            for k, v in mod.fields_for(fl, bt).items():
+            fields = mod.fields_for(fl, bt)
+            project.module_fields[mod] = fields
+            ns = mod.namespace or mod.application_id
+            if ns:
+                project.ns_fields[ns + ".BuildConfig"] = fields
+            for k, v in fields.items():
                 project.build_fields.setdefault(k, v)
     project.resolve_supers()
     project.collect_refs()
@@ -3345,6 +3431,9 @@ def main(argv=None):
         log("注意: 出力先が解析対象のプロジェクトの中です: %s" % out_dir, opts.quiet)
     existing = [f for f in ("README.md", "classes.md", "screens.md", "er.md", "api.md", "openapi.yaml",
                             "diagrams.html") if os.path.exists(os.path.join(out_dir, f))]
+    mmd_dir = os.path.join(out_dir, "mmd")
+    if os.path.isdir(mmd_dir) and any(f.endswith(".mmd") for f in os.listdir(mmd_dir)):
+        existing.append("mmd/*.mmd")
     if existing and not opts.yes:
         if not sys.stdin.isatty():
             raise SystemExit("出力先に既存のファイルがあります（%s）。上書きする場合は -y を付けてください。"

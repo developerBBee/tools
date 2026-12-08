@@ -8,6 +8,7 @@ testdata/sample（ダミーの Android プロジェクト）を解析し、バ�
 クラス図・画面遷移図・ER 図・OpenAPI の内容が期待どおりかを確かめる。
 """
 import io
+import json
 import os
 import re
 import shutil
@@ -399,6 +400,247 @@ class OutputTest(unittest.TestCase):
     def test_bad_only(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             md.parse_args([SAMPLE, "--only", "module"])
+
+
+# ---------------------------------------------------------------------------
+# 小さなプロジェクトをその場で作って確かめるテスト（レビューで指摘された不具合の再発防止）
+# ---------------------------------------------------------------------------
+GRADLE_APP = """
+android {
+    namespace "com.example.app"
+    flavorDimensions "tier", "env"
+    productFlavors {
+        free { dimension "tier" }
+        prod { dimension "env" }
+    }
+}
+"""
+MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+  <application>%s</application>
+</manifest>
+"""
+LAUNCHER = """<activity android:name=".MainActivity"><intent-filter>
+  <action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/>
+</intent-filter></activity>"""
+NAV = """<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/nav" app:startDestination="@id/a">%s</navigation>
+"""
+
+
+class TempProjectTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def write(self, files):
+        for rel, content in files.items():
+            path = os.path.join(self.root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+
+    def analyze(self, files, *extra):
+        self.write(files)
+        opts = md.parse_args([self.root, "-q"] + list(extra))
+        with redirect_stderr(io.StringIO()):
+            project, diagrams, openapi, _, _, _, _ = md.analyze(self.root, opts)
+        return project, {d.key: d for d in diagrams}, openapi
+
+
+class ConstantTest(TempProjectTest):
+    def test_qualified_constants_keep_their_class(self):
+        _, ds, _ = self.analyze({
+            "src/com/ex/db/Users.java": "package com.ex.db;\npublic class Users {\n"
+                                        "  public static final String TABLE_NAME = \"users\";\n}\n",
+            "src/com/ex/db/Orders.java": "package com.ex.db;\npublic class Orders {\n"
+                                         "  public static final String TABLE_NAME = \"orders\";\n}\n",
+            "src/com/ex/db/Helper.java": "package com.ex.db;\npublic class Helper {\n  void onCreate(Object db) {\n"
+                                         "    exec(\"CREATE TABLE \" + Users.TABLE_NAME + \" (_id INTEGER PRIMARY KEY)\");\n"
+                                         "    exec(\"CREATE TABLE \" + Orders.TABLE_NAME + \" (_id INTEGER PRIMARY KEY)\");\n"
+                                         "  }\n}\n",
+        }, "--only", "er")
+        code = ds["er-sql-helper"].code
+        self.assertIn("users {", code)
+        self.assertIn("orders {", code)
+
+    def test_consecutive_kotlin_constants(self):
+        _, _, api = self.analyze({
+            "src/com/ex/Paths.kt": "package com.ex\n\nobject Paths {\n    const val USERS = \"users\"\n"
+                                   "    const val ORDERS = \"orders\"\n}\n",
+            "src/com/ex/Api.kt": "package com.ex\n\ninterface Api {\n    @GET(Paths.ORDERS)\n"
+                                 "    fun orders(): Call<String>\n"
+                                 "    @GET(Paths.USERS)\n    fun users(): Call<String>\n}\n",
+        }, "--only", "api")
+        self.assertIn("/orders", api["paths"])
+        self.assertIn("/users", api["paths"])   # 1 つ目の定数が 2 つ目まで読み込まないこと
+
+    def test_build_config_of_each_module(self):
+        gradle = 'android {\n  namespace "%s"\n  defaultConfig {\n' \
+                 '    buildConfigField "String", "API_URL", "\\"%s\\""\n  }\n}\n'
+        _, _, api = self.analyze({
+            "app/build.gradle": gradle % ("com.ex.app", "https://app.example.com/"),
+            "core/build.gradle": gradle % ("com.ex.core", "https://core.example.com/"),
+            "core/src/main/java/com/ex/core/Net.kt":
+                "package com.ex.core\n\nobject Net {\n"
+                "    val retrofit = Retrofit.Builder().baseUrl(BuildConfig.API_URL).build()\n}\n",
+            "core/src/main/java/com/ex/core/Api.kt":
+                "package com.ex.core\n\ninterface Api {\n    @GET(\"x\")\n    fun x(): Call<String>\n}\n",
+        }, "--only", "api")
+        self.assertEqual(api["servers"][0]["url"], "https://core.example.com")
+
+
+class SourceSetTest(TempProjectTest):
+    def test_first_dimension_has_priority(self):
+        nav = NAV % ('<fragment android:id="@+id/a" android:name="com.example.app.A">'
+                     '<action android:id="@+id/go" app:destination="@id/%s"/></fragment>'
+                     '<fragment android:id="@+id/b" android:name="com.example.app.B"/>'
+                     '<fragment android:id="@+id/c" android:name="com.example.app.C"/>')
+        _, ds, _ = self.analyze({
+            "app/build.gradle": GRADLE_APP,
+            "app/src/free/res/navigation/nav.xml": nav % "b",
+            "app/src/prod/res/navigation/nav.xml": nav % "c",
+        }, "--only", "screen", "--variant", "freeProdDebug")
+        code = ds["screens"].code
+        self.assertIn("A -->", code)
+        self.assertRegex(code, r"A -->\S* B")      # free（1 つ目の次元）が prod より優先
+        self.assertNotRegex(code, r"A -->\S* C")
+
+    def test_java_and_kotlin_replacements_are_separate(self):
+        project, _, _ = self.analyze({
+            "app/build.gradle": 'android {\n  namespace "com.ex"\n  sourceSets {\n    main {\n'
+                                "      java.srcDirs = ['javaSrc']\n      kotlin.srcDirs = ['kotlinSrc']\n"
+                                "    }\n  }\n}\n",
+            "app/javaSrc/com/ex/J.java": "package com.ex;\npublic class J {}\n",
+            "app/kotlinSrc/com/ex/K.kt": "package com.ex\nclass K\n",
+            "app/src/main/java/com/ex/Old.java": "package com.ex;\npublic class Old {}\n",
+        }, "--only", "class")
+        files = sorted(sf.rel for sf in project.files)
+        self.assertEqual(files, ["app/javaSrc/com/ex/J.java", "app/kotlinSrc/com/ex/K.kt"])
+
+    def test_exclude_applies_to_manifest_and_navigation(self):
+        _, ds, _ = self.analyze({
+            "AndroidManifest.xml": MANIFEST % LAUNCHER,
+            "res/navigation/nav.xml": NAV % '<fragment android:id="@+id/a" android:name="com.ex.A">'
+                                            '<action android:id="@+id/go" app:destination="@id/b"/></fragment>'
+                                            '<fragment android:id="@+id/b" android:name="com.ex.B"/>',
+            "src/com/ex/MainActivity.kt": "package com.ex\nclass MainActivity : Activity()\n",
+        }, "--only", "screen", "--exclude", "AndroidManifest.xml", "--exclude", "res/navigation/*")
+        code = ds["screens"].code
+        self.assertNotIn("start", code)
+        self.assertNotIn("Navigation", code)
+
+
+class ScreenRegressionTest(TempProjectTest):
+    def test_external_nav_host_start(self):
+        _, ds, _ = self.analyze({
+            "AndroidManifest.xml": MANIFEST % LAUNCHER,
+            "res/navigation/nav_main.xml": NAV % '<fragment android:id="@+id/a" android:name="com.lib.LibFragment"/>',
+            "res/layout/activity_main.xml": '<FrameLayout xmlns:app="http://schemas.android.com/apk/res-auto" '
+                                            'app:navGraph="@navigation/nav_main"/>\n',
+            "src/com/ex/MainActivity.kt": "package com.ex\nclass MainActivity : Activity() {\n"
+                                          "    fun f() { setContentView(R.layout.activity_main) }\n}\n",
+        }, "--only", "screen")
+        self.assertIn("LibFragment", ds["screens"].code)
+
+    def test_manifest_node_remove(self):
+        _, ds, _ = self.analyze({
+            "app/build.gradle": 'android {\n  namespace "com.ex"\n}\n',
+            "app/src/main/AndroidManifest.xml": MANIFEST % LAUNCHER,
+            "app/src/debug/AndroidManifest.xml": MANIFEST % '<activity android:name=".MainActivity" tools:node="remove"/>',
+            "app/src/main/java/com/ex/MainActivity.kt": "package com.ex\nclass MainActivity : Activity()\n",
+        }, "--only", "screen", "--variant", "debug")
+        self.assertNotIn("start", ds["screens"].code)
+
+    def test_activity_alias_is_merged_into_target(self):
+        alias = ('<activity android:name=".MainActivity"/>'
+                 '<activity-alias android:name=".Launcher" android:targetActivity=".MainActivity">'
+                 '<intent-filter><action android:name="android.intent.action.MAIN"/>'
+                 '<category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>')
+        _, ds, _ = self.analyze({
+            "AndroidManifest.xml": MANIFEST % alias,
+            "src/com/ex/MainActivity.kt": "package com.ex\nclass MainActivity : Activity()\n",
+        }, "--only", "screen")
+        self.assertIn("start --> MainActivity", ds["screens"].code)
+
+
+class ClassRegressionTest(TempProjectTest):
+    def test_package_overview_direction_for_inheritance(self):
+        _, ds, _ = self.analyze({
+            "src/com/ex/core/Base.kt": "package com.ex.core\nopen class Base\n",
+            "src/com/ex/app/Child.kt": "package com.ex.app\nimport com.ex.core.Base\nclass Child : Base()\n",
+        }, "--only", "class")
+        code = ds["class-packages"].code
+        self.assertRegex(code, r"p_com_ex_app -->.* p_com_ex_core")
+        self.assertNotRegex(code, r"p_com_ex_core -->.* p_com_ex_app")
+
+
+class SchemaRegressionTest(TempProjectTest):
+    DTO = ("package com.ex\n\n"
+           "data class ProductDto(val id: Long)\n"
+           "data class UserDto(val name: String)\n"
+           "data class Box<T>(val value: T)\n"
+           "data class Page<T>(val box: Box<T>)\n"
+           "data class Pair2<out T, U>(val a: T, val b: U)\n"
+           "data class AddressDto(val city: String)\n"
+           "data class Profile(val address: AddressDto?, val tags: List<String?>)\n")
+    API = ("package com.ex\n\ninterface Api {\n"
+           "    @GET(\"p\") fun products(): Call<Page<ProductDto>>\n"
+           "    @GET(\"u\") fun users(): Call<Page<UserDto>>\n"
+           "    @GET(\"pair\") fun pair(): Call<Pair2<String, Int>>\n"
+           "    @GET(\"profile\") fun profile(): Call<Profile>\n}\n")
+
+    def setUp(self):
+        super().setUp()
+        _, _, api = self.analyze({"src/com/ex/Dto.kt": self.DTO, "src/com/ex/Api.kt": self.API}, "--only", "api")
+        self.schemas = api["components"]["schemas"]
+
+    def test_nested_generic_specializations_are_distinct(self):
+        self.assertIn("Box_ProductDto", self.schemas)
+        self.assertIn("Box_UserDto", self.schemas)
+        self.assertTrue(self.schemas["Page_UserDto"]["properties"]["box"]["$ref"].endswith("/Box_UserDto"))
+        self.assertTrue(self.schemas["Box_UserDto"]["properties"]["value"]["$ref"].endswith("/UserDto"))
+
+    def test_variance_keeps_type_parameter_positions(self):
+        props = self.schemas["Pair2_String_Int"]["properties"]
+        self.assertEqual(props["a"]["type"], "string")
+        self.assertEqual(props["b"]["type"], "integer")
+
+    def test_nullable_reference_and_items(self):
+        props = self.schemas["Profile"]["properties"]
+        self.assertEqual(props["address"]["nullable"], True)
+        self.assertTrue(props["address"]["allOf"][0]["$ref"].endswith("/AddressDto"))
+        self.assertTrue(props["tags"]["items"]["nullable"])
+        self.assertNotIn("nullable", self.schemas["AddressDto"])
+        self.assertEqual(self.schemas["Profile"]["required"], ["tags"])  # null 許容は必須にしない
+
+
+class HtmlRegressionTest(TempProjectTest):
+    def test_payload_is_valid_json_with_html_like_text(self):
+        out = os.path.join(self.root, "out")
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            md.main([SAMPLE, "-o", out, "-q", "--html", "--only", "screen", "--title", "a<!--b</script>c"])
+        with open(os.path.join(out, "diagrams.html"), encoding="utf-8") as f:
+            html = f.read()
+        m = re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S)
+        self.assertEqual(json.loads(m.group(1))["title"], "a<!--b</script>c")
+
+    def test_existing_mmd_needs_yes(self):
+        out = os.path.join(self.root, "out")
+        os.makedirs(os.path.join(out, "mmd"))
+        keep = os.path.join(out, "mmd", "mine.mmd")
+        open(keep, "w").close()
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            md.main([SAMPLE, "-o", out, "-q", "--only", "screen"])
+        self.assertTrue(os.path.exists(keep))
+
+    def test_table_sort_is_keyboard_accessible(self):
+        with open(os.path.join(HERE, "template.html"), encoding="utf-8") as f:
+            tpl = f.read()
+        self.assertIn("aria-sort", tpl)
+        self.assertIn('<button type="button" data-c=', tpl)
 
 
 if __name__ == "__main__":
