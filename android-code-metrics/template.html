@@ -88,6 +88,7 @@
          background: #eee; color: var(--text2); vertical-align: 1px; }
   .tag.kt { background: var(--kt); color: #2d1a66; } .tag.java { background: var(--java); color: #5c3100; }
   .tag.test { background: #dfeefc; color: #134a85; }
+  .tag.compose { background: #d9f2e3; color: #14532d; }
   .bar { display: flex; height: 9px; border-radius: 2px; overflow: hidden; min-width: 90px; background: #f1f1f1; }
   .bar i { display: block; height: 100%; }
   .ccbar { display: inline-block; height: 8px; border-radius: 2px; vertical-align: middle; min-width: 2px; }
@@ -160,7 +161,7 @@
 
   <h2>閾値（これを超えると要注意）</h2>
   <div class="limits" id="limits"></div>
-  <div class="hint" style="margin-top:4px">既定値は detekt の既定値に合わせています。</div>
+  <div class="hint" style="margin-top:4px">既定値は detekt の既定値に合わせています。@Composable 関数のネストと引数の数は、Compose 用の閾値で判定します。</div>
 
   <h2>複雑度の色</h2>
   <div class="legend" id="ccLegend"></div>
@@ -194,9 +195,15 @@ const D = /*__METRICS_DATA__*/null;
 // データの準備
 // ---------------------------------------------------------------------------
 const L = D.limits;
+// @Composable 関数のネストと引数の数は、Compose 用の閾値で判定する
+const COMPOSE_LIMIT = { nesting: "composeNesting", params: "composeParams" };
+function limitOf(fn, k) { return fn.compose && COMPOSE_LIMIT[k] ? L[COMPOSE_LIMIT[k]] : L[k]; }
+const HAS_COMPOSE = D.functions.some(a => a[9]);
+// 閾値の表示（Compose 用の閾値があれば併記する）
+function limitText(k) { return L[k] + (HAS_COMPOSE && COMPOSE_LIMIT[k] ? "（Compose " + L[COMPOSE_LIMIT[k]] + "）" : ""); }
 const FILES = D.files.map((f, i) => Object.assign({ i, fns: [], cls: [], maxcc: 0, sumcc: 0, over: 0 }, f));
 const FNS = D.functions.map((a, i) => {
-  const fn = { i, f: a[0], cls: a[1], name: a[2], line: a[3], end: a[4], lines: a[5], cc: a[6], nest: a[7], params: a[8] };
+  const fn = { i, f: a[0], cls: a[1], name: a[2], line: a[3], end: a[4], lines: a[5], cc: a[6], nest: a[7], params: a[8], compose: !!a[9] };
   fn.full = fn.cls ? fn.cls + "." + fn.name : fn.name;
   fn.ov = overKeys(fn);
   const file = FILES[fn.f];
@@ -218,13 +225,13 @@ function overKeys(fn) {
   const o = [];
   if (fn.cc > L.complexity) o.push("complexity");
   if (fn.lines > L.functionLines) o.push("functionLines");
-  if (fn.nest > L.nesting) o.push("nesting");
-  if (fn.params > L.params) o.push("params");
+  if (fn.nest > limitOf(fn, "nesting")) o.push("nesting");
+  if (fn.params > limitOf(fn, "params")) o.push("params");
   return o;
 }
 
 const LIMIT_LABEL = { complexity: "複雑度", functionLines: "関数の行数", nesting: "ネストの深さ", params: "引数の数",
-                      classLines: "クラスの行数" };
+                      classLines: "クラスの行数", composeNesting: "ネストの深さ（Compose）", composeParams: "引数の数（Compose）" };
 const CC_BUCKETS = [
   { lo: 1, hi: 5, color: "var(--cc0)", label: "1〜5" },
   { lo: 6, hi: L.complexity, color: "var(--cc1)", label: "6〜" + L.complexity },
@@ -287,7 +294,7 @@ function initSide() {
   $("fMod").innerHTML = '<option value="">すべて</option>' + D.modules.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join("");
   $("fSs").innerHTML = '<option value="prod">テスト以外</option><option value="all">すべて</option><option value="test">テストだけ</option>' +
     SOURCE_SETS.map(s => `<option value="ss:${esc(s)}">${esc(s || "(なし)")}</option>`).join("");
-  $("limits").innerHTML = Object.keys(LIMIT_LABEL).map(k => `<div>${LIMIT_LABEL[k]}</div><div>&gt; ${L[k]}</div>`).join("");
+  $("limits").innerHTML = Object.keys(LIMIT_LABEL).filter(k => L[k] !== undefined).map(k => `<div>${LIMIT_LABEL[k]}</div><div>&gt; ${L[k]}</div>`).join("");
   $("ccLegend").innerHTML = CC_BUCKETS.map(b => `<span class="sw" style="background:${b.color}"></span><span>${esc(b.label)}</span>`).join("") +
     '<span class="sw" style="background:var(--none)"></span><span>関数なし</span>';
 
@@ -311,7 +318,8 @@ function initSide() {
 function totalsOf(files, fns, cls) {
   const t = { files: files.length, code: 0, kt: 0, java: 0, functions: fns.length, sumcc: 0 };
   files.forEach(f => { t.code += f.c; if (f.k === "kt") t.kt += f.c; else t.java += f.c; });
-  fns.forEach(fn => { t.sumcc += fn.cc; });
+  t.compose = 0;
+  fns.forEach(fn => { t.sumcc += fn.cc; if (fn.compose) t.compose++; });
   t.avg = fns.length ? t.sumcc / fns.length : 0;
   t.overComplexity = fns.filter(f => f.ov.includes("complexity")).length;
   t.overFunctionLines = fns.filter(f => f.ov.includes("functionLines")).length;
@@ -331,7 +339,8 @@ function deltaHtml(cur, prev, digits, neutral) {
 function renderCards() {
   const t = totalsOf(visFiles(), visFns(), visCls());
   const b = D.baseline && isDefaultFilter() ? D.baseline.totals : {};
-  const sameLimits = D.baseline && JSON.stringify(D.baseline.limits) === JSON.stringify(L);
+  // 前回の JSON にない閾値（古い版で出力したもの）は比べない
+  const sameLimits = D.baseline && Object.keys(D.baseline.limits || {}).every(k => L[k] === undefined || D.baseline.limits[k] === L[k]);
   const ob = sameLimits ? b : {};
   const langBar = `<div class="bar" style="margin-top:3px" title="Kotlin ${pct(t.kt, t.code)}% / Java ${pct(t.java, t.code)}%">` +
     `<i style="width:${pct(t.kt, t.code)}%;background:var(--kt)"></i><i style="width:${100 - pct(t.kt, t.code)}%;background:var(--java)"></i></div>`;
@@ -341,7 +350,8 @@ function renderCards() {
       (b.javaCodeLines !== undefined ? ` （Java ${deltaHtml(t.java, b.javaCodeLines)}）` : "") + `</div>${langBar}</div>`,
     `<div class="card"><div class="num">${fmt(t.files)}${deltaHtml(t.files, b.files, 0, true)}</div><div class="lbl">ファイル</div></div>`,
     `<div class="card"><div class="num">${fmt(t.functions)}</div><div class="lbl">関数</div>` +
-      `<div class="sub">平均の複雑度 ${t.avg.toFixed(1)}${deltaHtml(t.avg, b.avgComplexity, 2)}</div></div>`,
+      `<div class="sub">平均の複雑度 ${t.avg.toFixed(1)}${deltaHtml(t.avg, b.avgComplexity, 2)}</div>` +
+      (HAS_COMPOSE ? `<div class="sub">うち @Composable ${fmt(t.compose)}</div>` : "") + `</div>`,
   ];
   const warn = [
     ["complexity", "overComplexity", "複雑度"], ["functionLines", "overFunctionLines", "関数の行数"],
@@ -349,7 +359,7 @@ function renderCards() {
   ];
   cards.push('<div class="card warnbox"><div class="lbl">閾値を超えるもの（クリックで一覧を表示）</div><div class="ws">' +
     warn.map(([k, tk, label]) => `<button data-over="${k}" class="${t[tk] ? "hot" : ""}">` +
-      `<div class="num">${fmt(t[tk])}${deltaHtml(t[tk], ob[tk])}</div><div class="lbl">${label} &gt; ${L[k]}</div></button>`).join("") +
+      `<div class="num">${fmt(t[tk])}${deltaHtml(t[tk], ob[tk])}</div><div class="lbl">${label} &gt; ${limitText(k)}</div></button>`).join("") +
     "</div></div>");
   $("cards").innerHTML = cards.join("");
   $("cards").querySelectorAll("[data-over]").forEach(el => el.addEventListener("click", () => {
@@ -417,15 +427,16 @@ function fileCell(f, line) {
 function shortFileCell(f, line) {
   return `<span class="path nowrap" title="${esc(f.p)}">${esc(base(f.p))}:${line}</span>${f.t ? '<span class="tag test">test</span>' : ""}`;
 }
+function composeTag(fn) { return fn.compose ? '<span class="tag compose" title="@Composable（ネストと引数の数は Compose 用の閾値で判定）">Compose</span>' : ""; }
 function langTag(f) { return `<span class="tag ${f.k}">${f.k === "kt" ? "Kotlin" : "Java"}</span>`; }
 
 const FN_COLS = [
   { key: "cc", label: "複雑度", num: true, val: r => r.cc, over: r => r.cc > L.complexity,
     html: r => `<span class="ccbar" style="width:${Math.min(60, r.cc * 2)}px;background:${ccColor(r.cc)}"></span> ${r.cc}` },
   { key: "lines", label: "行数", num: true, val: r => r.lines, over: r => r.lines > L.functionLines },
-  { key: "nest", label: "ネスト", num: true, val: r => r.nest, over: r => r.nest > L.nesting },
-  { key: "params", label: "引数", num: true, val: r => r.params, over: r => r.params > L.params },
-  { key: "name", label: "関数", val: r => r.full, html: r => `<span class="name">${r.cls ? `<span class="dim">${esc(r.cls)}.</span>` : ""}${esc(r.name)}</span>` },
+  { key: "nest", label: "ネスト", num: true, val: r => r.nest, over: r => r.nest > limitOf(r, "nesting") },
+  { key: "params", label: "引数", num: true, val: r => r.params, over: r => r.params > limitOf(r, "params") },
+  { key: "name", label: "関数", val: r => r.full, html: r => `<span class="name">${r.cls ? `<span class="dim">${esc(r.cls)}.</span>` : ""}${esc(r.name)}</span>` + composeTag(r) },
   { key: "file", label: "ファイル", val: r => FILES[r.f].p, html: r => shortFileCell(FILES[r.f], r.line) },
   { key: "mod", label: "モジュール", val: r => D.modules[FILES[r.f].m] },
 ];
@@ -454,7 +465,7 @@ function renderFns(view) {
     matchQ(fn.full, FILES[fn.f].p));
   const t = table("fns", FN_COLS, rows, fn => showFn(fn));
   const opts = [["", "すべて"], ["any", "いずれかの閾値を超える"]].concat(
-    ["complexity", "functionLines", "nesting", "params"].map(k => [k, LIMIT_LABEL[k] + " > " + L[k]]));
+    ["complexity", "functionLines", "nesting", "params"].map(k => [k, LIMIT_LABEL[k] + " > " + limitText(k)]));
   view.innerHTML = `<div class="toolbar"><label>表示: <select class="inline" id="fnOver">${opts.map(([v, l]) =>
     `<option value="${v}"${S.fnOver === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` +
     `<span class="dim">${fmt(rows.length)} 件</span></div>` + t.html;
@@ -781,11 +792,11 @@ function showFn(fn) {
     (lim !== undefined ? ` <span class="dim">（閾値 ${lim}）</span>` : "") + "</div>";
   openDetail(
     `<h3 class="name">${fn.cls ? `<span class="dim">${esc(fn.cls)}.</span>` : ""}${esc(fn.name)}</h3>` +
-    `<div class="row"><button class="small" data-copy="${esc(f.p)}:${fn.line}">パス:行をコピー</button>${langTag(f)}</div>` +
+    `<div class="row"><button class="small" data-copy="${esc(f.p)}:${fn.line}">パス:行をコピー</button>${langTag(f)}${composeTag(fn)}</div>` +
     `<div class="kv"><div>ファイル</div><div><button class="link path" data-file="${f.i}">${esc(f.p)}</button></div>` +
     `<div>行</div><div>${fn.line}〜${fn.end}</div>` +
     row("複雑度", fn.cc, L.complexity) + row("コード行数", fn.lines, L.functionLines) +
-    row("ネストの深さ", fn.nest, L.nesting) + row("引数の数", fn.params, L.params) + "</div>" +
+    row("ネストの深さ", fn.nest, limitOf(fn, "nesting")) + row("引数の数", fn.params, limitOf(fn, "params")) + "</div>" +
     (fn.ov.length ? `<div class="hint" style="color:var(--bad)">閾値を超えています: ${fn.ov.map(k => LIMIT_LABEL[k]).join("、")}</div>` : "") +
     `<h2>同じファイルの関数</h2>` + fnList(f.fns));
 }
@@ -815,8 +826,8 @@ function downloadCsv() {
   let header, rows;
   if (S.tab === "fns" || S.tab === "map") {
     const list = S.tab === "fns" && CURRENT ? CURRENT.rows : visFns();
-    header = ["module", "sourceSet", "file", "class", "function", "line", "endLine", "lines", "complexity", "nesting", "params", "over"];
-    rows = list.map(fn => { const f = FILES[fn.f]; return [D.modules[f.m], f.s, f.p, fn.cls, fn.name, fn.line, fn.end, fn.lines, fn.cc, fn.nest, fn.params, fn.ov.map(k => LIMIT_LABEL[k]).join(" ")]; });
+    header = ["module", "sourceSet", "file", "class", "function", "line", "endLine", "lines", "complexity", "nesting", "params", "composable", "over"];
+    rows = list.map(fn => { const f = FILES[fn.f]; return [D.modules[f.m], f.s, f.p, fn.cls, fn.name, fn.line, fn.end, fn.lines, fn.cc, fn.nest, fn.params, fn.compose ? 1 : 0, fn.ov.map(k => LIMIT_LABEL[k]).join(" ")]; });
   } else if (S.tab === "cls") {
     header = ["module", "sourceSet", "file", "class", "kind", "line", "endLine", "lines", "functions", "complexity", "maxComplexity"];
     rows = CURRENT.rows.map(c => { const f = FILES[c.f]; return [D.modules[f.m], f.s, f.p, c.name, c.kind, c.line, c.end, c.lines, c.nfun, c.sumcc, c.maxcc]; });

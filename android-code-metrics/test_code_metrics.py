@@ -21,7 +21,7 @@ import code_metrics as cm
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE = os.path.join(HERE, "testdata", "sample")
 MARK_RE = re.compile(r"expect(-class)?: (.+?)((?:\s+\w+=\S+)*)\s*$")
-FN_KEYS = {"cc": "complexity", "nest": "nesting", "params": "params", "lines": "lines"}
+FN_KEYS = {"cc": "complexity", "nest": "nesting", "params": "params", "lines": "lines", "compose": "composable"}
 CLASS_KEYS = {"functions": "functions", "lines": "lines"}
 
 
@@ -116,9 +116,22 @@ class SampleTest(unittest.TestCase):
 
     def test_default_limits(self):
         t = self.data["totals"]
-        # 既定の閾値を超えるのは deep（ネスト 5 > 4、引数 6 > 5）と longSignature（引数 6 > 5）だけ
+        # 既定の閾値を超えるのは deep（ネスト 5 > 4、引数 6 > 5）、longSignature（引数 6 > 5）、
+        # DeepScreen（@Composable、ネスト 7 > 6）だけ。LoginForm（@Composable、ネスト 6・引数 7）は超えない
         self.assertEqual((t["overComplexity"], t["overFunctionLines"], t["overNesting"], t["overParams"]),
-                         (0, 0, 1, 2))
+                         (0, 0, 2, 2))
+        self.assertEqual(t["composableFunctions"], 3)
+
+    def test_compose_limits(self):
+        fns = {f["name"]: f for f in self.data["functions"]}
+        lim = self.data["limits"]
+        self.assertEqual(cm.over_flags(fns["LoginForm"], lim), [])
+        self.assertEqual(cm.over_flags(fns["DeepScreen"], lim), ["nesting"])
+        # Compose 用の閾値を通常と同じにすると、LoginForm も超える
+        strict = dict(lim, composeNesting=lim["nesting"], composeParams=lim["params"])
+        self.assertEqual(cm.over_flags(fns["LoginForm"], strict), ["nesting", "params"])
+        t = scan(limits=strict)["totals"]
+        self.assertEqual((t["overNesting"], t["overParams"]), (3, 3))
 
     def test_custom_limits(self):
         limits = dict(cm.DEFAULT_LIMITS, complexity=4, functionLines=10, classLines=50)
@@ -198,6 +211,8 @@ class OutputTest(unittest.TestCase):
             rows = list(csv.DictReader(f))
         deep = next(r for r in rows if r["function"] == "deep")
         self.assertEqual(deep["over"], "ネストの深さ 引数の数")
+        login = next(r for r in rows if r["function"] == "LoginForm")
+        self.assertEqual((login["composable"], login["over"]), ("1", ""))
         with open(filecsv, encoding="utf-8-sig") as f:
             rows = list(csv.DictReader(f))
         self.assertTrue(any(r["file"].endswith("Counts.kt") and r["code"] == "5" for r in rows))
@@ -214,7 +229,22 @@ class OutputTest(unittest.TestCase):
         code, err = self.run_main("-o", os.path.join(self.tmp, "b.html"), "--compare", js)
         self.assertEqual(code, 0)
         self.assertRegex(err, r"うち Java +\d+ \(-7\)")
-        self.assertRegex(err, r"ネストの深さ > 4 +1 \(\+1\)")
+        self.assertRegex(err, r"ネストの深さ > 4 \(Compose 6\) +2 \(\+2\)")
+
+    def test_compare_with_json_without_compose_limits(self):
+        # Compose 用の閾値がない（古い版の）JSON と比べても、閾値が異なるとは扱わない
+        js = os.path.join(self.tmp, "old.json")
+        self.run_main("-o", os.path.join(self.tmp, "a.html"), "--json", js)
+        with open(js, encoding="utf-8") as f:
+            prev = json.load(f)
+        for k in ("composeNesting", "composeParams"):
+            del prev["limits"][k]
+        with open(js, "w", encoding="utf-8") as f:
+            json.dump(prev, f)
+        _, err = self.run_main("-o", os.path.join(self.tmp, "b.html"), "--compare", js)
+        self.assertNotIn("閾値が異なる", err)
+        _, err = self.run_main("-o", os.path.join(self.tmp, "c.html"), "--compare", js, "--max-nesting", "3")
+        self.assertIn("閾値が異なる", err)
 
     def test_compare_rejects_other_json(self):
         bad = os.path.join(self.tmp, "bad.json")

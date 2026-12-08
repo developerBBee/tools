@@ -8,6 +8,7 @@ android-code-metrics: Android プロジェクトの Kotlin / Java コードの�
 - 関数ごと: コード行数・循環的複雑度（McCabe の簡易版）・ネストの深さ・引数の数
 - クラスごと: コード行数・関数の数・複雑度の合計
 - 閾値の既定値は detekt の既定値に合わせている（--max-* で変更可）
+- @Composable 関数のネストと引数の数は、緩めた Compose 用の閾値で判定する
 - --compare で前回の --json と比べ、改善の進み具合を表示する
 
 使い方:
@@ -39,11 +40,19 @@ DEFAULT_LIMITS = OrderedDict([
     ("nesting", 4),         # NestedBlockDepth.allowedDepth
     ("params", 5),          # LongParameterList.allowedFunctionParameters
     ("classLines", 600),    # LargeClass.allowedLines
+    # @Composable 関数のネストと引数の数の閾値。レイアウトのラムダ（Column { Row { ... } }）で
+    # ネストが深くなりやすく、引数も多くなりやすい（detekt も Compose では LongParameterList の
+    # 閾値を上げることを推奨している）ため、通常の関数より緩める
+    ("composeNesting", 6),
+    ("composeParams", 8),
 ])
 LIMIT_LABELS = OrderedDict([
     ("complexity", "複雑度"), ("functionLines", "関数の行数"), ("nesting", "ネストの深さ"),
     ("params", "引数の数"), ("classLines", "クラスの行数"),
+    ("composeNesting", "ネストの深さ（Compose）"), ("composeParams", "引数の数（Compose）"),
 ])
+# 関数ごとの閾値の判定に使うキー（@Composable 関数では Compose 用の閾値に置き換える）
+COMPOSE_LIMIT_KEYS = {"nesting": "composeNesting", "params": "composeParams"}
 
 ALWAYS_SKIP_DIRS = {".git", ".gradle", ".idea", ".kotlin", ".cxx", ".externalNativeBuild",
                     "node_modules", ".svn", ".hg", "__pycache__"}
@@ -227,6 +236,10 @@ DECL_CONT_END = ":,<(=.&|"
 EXPR_CONT_START_RE = re.compile(
     r"\?\.|\?:|\.|&&|\|\||[+*/%]|-(?!>)|:|->|\)|]|==|!=|<=|>=|(?:else|as|is|in|to|and|or|until)\b")
 
+KT_MODIFIERS = {"private", "protected", "public", "internal", "inline", "override", "open", "final",
+                "abstract", "suspend", "tailrec", "operator", "infix", "external", "actual", "expect"}
+COMPOSABLE_ANNOTATIONS = {"Composable"}
+
 JAVA_NON_METHOD = {"if", "for", "while", "switch", "catch", "synchronized", "return", "new", "throw",
                    "else", "try", "do", "case", "assert", "super", "this", "yield", "default"}
 JAVA_NOT_TYPE_WORDS = {"new", "return", "throw", "else", "case", "yield", "assert", "instanceof"}
@@ -346,6 +359,34 @@ class Parser:
             i += 1
         return b
 
+    def kt_annotated(self, pos, names):
+        """pos の宣言の前にある注釈と修飾子をさかのぼり、names のどれかの注釈が付いているか。"""
+        c, i = self.clean, pos
+        for _ in range(50):
+            k = self.prev_nonws(i)
+            if k < 0:
+                return False
+            end = k + 1
+            if c[k] == ")":  # @Preview(...) のような引数付きの注釈
+                if k not in self.match:
+                    return False
+                end = self.prev_nonws(self.match[k]) + 1
+            j = end
+            while j > 0 and (c[j - 1].isalnum() or c[j - 1] in "_.$"):
+                j -= 1
+            word = c[j:end]
+            if not word:
+                return False
+            if j > 0 and c[j - 1] == "@":
+                if word.rsplit(".", 1)[-1] in names:
+                    return True
+                i = j - 1
+            elif c[k] != ")" and word in KT_MODIFIERS:
+                i = j
+            else:
+                return False
+        return False
+
     # --- 計測 ---
     def count_params(self, a, b):
         c = self.clean
@@ -409,7 +450,7 @@ class Parser:
                 d = max(0, d - 1)
         return mx
 
-    def add_function(self, name, stack, decl, body_kind, body_pos, end, params):
+    def add_function(self, name, stack, decl, body_kind, body_pos, end, params, composable=False):
         """decl: 宣言の開始位置、body_pos: '{' か '=' の位置、end: 本体の直後の位置。"""
         if body_kind == "block":
             a, b = body_pos + 1, max(body_pos + 1, end - 1)
@@ -419,7 +460,7 @@ class Parser:
         self.functions.append({
             "class": ".".join(stack), "name": name, "line": l1, "endLine": l2,
             "lines": self.code_lines(l1, l2), "complexity": self.complexity(a, b),
-            "nesting": self.max_depth(a, b), "params": params,
+            "nesting": self.max_depth(a, b), "params": params, "composable": composable,
         })
 
     def add_class(self, name, kind, stack, start, end):
@@ -526,7 +567,8 @@ class Parser:
                 name = sig.rsplit(".", 1)[-1] or "(無名)"
             close = self.close(j)
             params = self.count_params(j + 1, close)
-            return self.fun_body(name, stack, m.start(), close + 1, b, params, True)
+            composable = self.kt_annotated(m.start(), COMPOSABLE_ANNOTATIONS)
+            return self.fun_body(name, stack, m.start(), close + 1, b, params, True, composable)
 
         if m.group("init"):
             brace = m.end() - 1
@@ -552,12 +594,12 @@ class Parser:
                                  self.count_params(paren + 1, close), True)
         return m.end()
 
-    def fun_body(self, name, stack, decl, i, b, params, allow_expr):
+    def fun_body(self, name, stack, decl, i, b, params, allow_expr, composable=False):
         body_kind, pos = self.find_body(i, b, allow_expr)
         if body_kind is None:
             return pos  # 本体のない宣言（abstract・interface のメンバー）
         end = self.close(pos) + 1 if body_kind == "block" else self.expr_end(pos + 1, b)
-        self.add_function(name, stack, decl, body_kind, pos, end, params)
+        self.add_function(name, stack, decl, body_kind, pos, end, params, composable)
         return end
 
     def java_decl(self, m, b, stack):
@@ -700,18 +742,18 @@ def read_text(path):
     return raw.decode("utf-8", "replace")
 
 
+def fn_limit(fn, limits, key):
+    """関数に適用する閾値。@Composable 関数のネストと引数の数は Compose 用の閾値を使う。"""
+    if fn.get("composable") and key in COMPOSE_LIMIT_KEYS:
+        return limits[COMPOSE_LIMIT_KEYS[key]]
+    return limits[key]
+
+
 def over_flags(fn, limits):
     """関数が超えている閾値の名前のリスト。"""
-    out = []
-    if fn["complexity"] > limits["complexity"]:
-        out.append("complexity")
-    if fn["lines"] > limits["functionLines"]:
-        out.append("functionLines")
-    if fn["nesting"] > limits["nesting"]:
-        out.append("nesting")
-    if fn["params"] > limits["params"]:
-        out.append("params")
-    return out
+    return [key for key, field in (("complexity", "complexity"), ("functionLines", "lines"),
+                                   ("nesting", "nesting"), ("params", "params"))
+            if fn[field] > fn_limit(fn, limits, key)]
 
 
 def compute_totals(files, functions, classes, limits):
@@ -726,11 +768,13 @@ def compute_totals(files, functions, classes, limits):
     t["javaCodeLines"] = sum(f["code"] for f in files if f["language"] == "java")
     t["commentLines"] = sum(f["comment"] for f in files)
     t["functions"] = len(functions)
+    t["composableFunctions"] = sum(1 for f in functions if f.get("composable"))
     t["avgComplexity"] = round(sum(f["complexity"] for f in functions) / len(functions), 2) if functions else 0
-    t["overComplexity"] = sum(1 for f in functions if f["complexity"] > limits["complexity"])
-    t["overFunctionLines"] = sum(1 for f in functions if f["lines"] > limits["functionLines"])
-    t["overNesting"] = sum(1 for f in functions if f["nesting"] > limits["nesting"])
-    t["overParams"] = sum(1 for f in functions if f["params"] > limits["params"])
+    flags = Counter(k for f in functions for k in over_flags(f, limits))
+    t["overComplexity"] = flags["complexity"]
+    t["overFunctionLines"] = flags["functionLines"]
+    t["overNesting"] = flags["nesting"]
+    t["overParams"] = flags["params"]
     t["classes"] = len(classes)
     t["overClassLines"] = sum(1 for c in classes if c["lines"] > limits["classLines"])
     return t
@@ -831,7 +875,7 @@ def html_data(data):
               "k": "kt" if f["language"] == "kotlin" else "java", "pkg": f["package"],
               "n": f["lines"], "c": f["code"], "cm": f["comment"], "b": f["blank"]} for f in data["files"]]
     fns = [[f["file"], f["class"], f["name"], f["line"], f["endLine"], f["lines"], f["complexity"],
-            f["nesting"], f["params"]] for f in data["functions"]]
+            f["nesting"], f["params"], int(f["composable"])] for f in data["functions"]]
     clss = [[c["file"], c["name"], c["kind"], c["line"], c["endLine"], c["lines"], c["functions"],
              c["complexity"], c["maxComplexity"]] for c in data["classes"]]
     return {"meta": data["meta"], "limits": data["limits"], "modules": data["modules"],
@@ -859,7 +903,7 @@ def readable_functions(data):
             ("module", modules[f["module"]]), ("sourceSet", f["sourceSet"]), ("language", f["language"]),
             ("file", f["path"]), ("class", fn["class"]), ("function", fn["name"]), ("line", fn["line"]),
             ("endLine", fn["endLine"]), ("lines", fn["lines"]), ("complexity", fn["complexity"]),
-            ("nesting", fn["nesting"]), ("params", fn["params"]),
+            ("nesting", fn["nesting"]), ("params", fn["params"]), ("composable", int(fn["composable"])),
             ("over", " ".join(LIMIT_LABELS[k] for k in over_flags(fn, data["limits"]))),
         ])
 
@@ -933,6 +977,13 @@ def _pad(text, width):
     return text + " " * max(0, width - w)
 
 
+def same_limits(prev, cur):
+    """前回と閾値が同じか。前回の JSON にない閾値（古い版で出力したもの）は比べない。"""
+    if not prev:
+        return True
+    return all(prev[k] == cur[k] for k in prev if k in cur)
+
+
 def print_summary(data, out=None):
     out = out or sys.stderr
     t, lim = data["totals"], data["limits"]
@@ -941,7 +992,7 @@ def print_summary(data, out=None):
     code = t["codeLines"] or 1
 
     def row(label, value, extra=""):
-        print("  %s%8s%s" % (_pad(label, 22), value, extra), file=out)
+        print("  %s%8s%s" % (_pad(label, 28), value, extra), file=out)
 
     print("", file=out)
     print("== 規模（テストコードを除く） ==", file=out)
@@ -953,14 +1004,20 @@ def print_summary(data, out=None):
     row("  うち Java", t["javaCodeLines"], _fmt_delta(t["javaCodeLines"], bt.get("javaCodeLines")))
     row("テストのコード行", t["testCodeLines"])
     row("関数", t["functions"], _fmt_delta(t["functions"], bt.get("functions")))
+    if t["composableFunctions"]:
+        row("  うち @Composable", t["composableFunctions"],
+            _fmt_delta(t["composableFunctions"], bt.get("composableFunctions")))
     row("平均の複雑度", "%.2f" % t["avgComplexity"], _fmt_delta(t["avgComplexity"], bt.get("avgComplexity"), 2))
     print("== 閾値を超えるもの ==", file=out)
     for key, label, lk in (("overComplexity", "複雑度", "complexity"),
                            ("overFunctionLines", "関数の行数", "functionLines"),
                            ("overNesting", "ネストの深さ", "nesting"), ("overParams", "引数の数", "params"),
                            ("overClassLines", "クラスの行数", "classLines")):
-        row("%s > %d" % (label, lim[lk]), t[key], _fmt_delta(t[key], bt.get(key)))
-    if base and base.get("limits") and base["limits"] != lim:
+        label = "%s > %d" % (label, lim[lk])
+        if t["composableFunctions"] and lk in COMPOSE_LIMIT_KEYS:
+            label += " (Compose %d)" % lim[COMPOSE_LIMIT_KEYS[lk]]
+        row(label, t[key], _fmt_delta(t[key], bt.get(key)))
+    if base and not same_limits(base.get("limits"), lim):
         print("  ※ 前回と閾値が異なるため、閾値を超える数の増減は単純に比べられません", file=out)
 
     prod = [f for f in data["functions"] if not data["files"][f["file"]]["test"]]
@@ -998,7 +1055,9 @@ def main(argv=None):
     for key, opt, help_ in (
             ("complexity", "--max-complexity", "複雑度"), ("functionLines", "--max-function-lines", "関数のコード行数"),
             ("nesting", "--max-nesting", "ネストの深さ"), ("params", "--max-params", "引数の数"),
-            ("classLines", "--max-class-lines", "クラスのコード行数")):
+            ("classLines", "--max-class-lines", "クラスのコード行数"),
+            ("composeNesting", "--max-compose-nesting", "@Composable 関数のネストの深さ"),
+            ("composeParams", "--max-compose-params", "@Composable 関数の引数の数")):
         ap.add_argument(opt, dest=key, type=positive_int, default=DEFAULT_LIMITS[key], metavar="N",
                         help="%sの閾値。これを超えると要注意として数える（既定: %d）" % (help_, DEFAULT_LIMITS[key]))
     ap.add_argument("--title", help="HTML に表示するタイトル（既定: ルートディレクトリ名）")

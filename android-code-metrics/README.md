@@ -38,10 +38,22 @@ python3 code_metrics.py /path/to/AndroidProject -o metrics.html --json metrics-2
 | `--max-nesting N` | ネストの深さの閾値（既定: 4） |
 | `--max-params N` | 引数の数の閾値（既定: 5） |
 | `--max-class-lines N` | クラスのコード行数の閾値（既定: 600） |
+| `--max-compose-nesting N` | `@Composable` 関数のネストの深さの閾値（既定: 6） |
+| `--max-compose-params N` | `@Composable` 関数の引数の数の閾値（既定: 8） |
 | `--title` | HTML に表示するタイトル（既定: ルートディレクトリ名） |
 | `-q` | 進捗とサマリーの表示を抑制します |
 
 閾値は「この値を超えたら要注意」として数える値です。既定値は detekt の既定値（`CyclomaticComplexMethod`・`LongMethod`・`NestedBlockDepth`・`LongParameterList`・`LargeClass`）に合わせています。
+
+### `@Composable` 関数の閾値
+
+`@Composable` が付いた関数は、ネストの深さと引数の数だけ Compose 用の閾値（既定: ネスト 6、引数 8）で判定します。複雑度と行数の閾値は通常の関数と同じです。
+
+- ネスト: `Surface { Column { Row { Button(onClick = { ... }) { ... } } } }` のように、レイアウトのラムダがそのままネストに数えられるため、通常の関数より深くなりやすい
+- 引数: 状態とイベントのコールバック、`modifier` を受け取るため多くなりやすい。detekt のドキュメントでも、Compose では `LongParameterList` の閾値を上げることを推奨しています
+- 既定値の 6 / 8 は detekt の既定値ではなく、このツールで決めた目安です。チームの基準に合わせて `--max-compose-nesting` / `--max-compose-params` で変えてください。通常の関数と同じ基準にする場合は `--max-compose-nesting 4 --max-compose-params 5` を指定します
+
+HTML の一覧では `@Composable` 関数に「Compose」の印を付け、CSV / JSON には `composable` の列（1 / 0）を出力します。
 
 ## 解析対象
 
@@ -62,7 +74,7 @@ python3 code_metrics.py /path/to/AndroidProject -o metrics.html --json metrics-2
 | | | Kotlin: `if` `for` `while` `catch` `&&` `\|\|` `?:`、`when` の分岐（`else` 以外） |
 | | | Java: `if` `for` `while` `catch` `case` `&&` `\|\|`、三項演算子 `? :` |
 | 関数 | ネストの深さ | 関数の中の `{ }` の最大の深さ（ラムダ・`when` のブロックを含みます） |
-| 関数 | 引数の数 | 宣言の引数の数 |
+| 関数 | 引数の数 | 宣言の引数の数（既定値のある引数も数えます） |
 | クラス | コード行数・関数の数・複雑度の合計 | ネストしたクラスは `Outer.Inner` として別に数えます |
 
 関数として数えるもの:
@@ -100,6 +112,8 @@ python3 code_metrics.py /path/to/AndroidProject -o metrics.html --json metrics-2
 - Java のメソッドは `名前(...) {` の形から判定します。コンストラクタは、名前がクラス名と同じときだけ判定します
 - Java の `{ }` のない `if` / `for` はネストの深さに数えません
 - `src/` の中にチェックインされた自動生成のコードは計測されます。`--exclude` で除外してください
+- `@Composable` 関数は、`fun` の直前の注釈（`@Composable` か `@androidx.compose.runtime.Composable`）と修飾子から判定します。`typealias` などで別名を付けた注釈や、プロパティの getter に付けた `@Composable` は判定しません
+- `--compare` で、Compose 用の閾値がない古い版の JSON と比べる場合、Compose 用の閾値の違いは無視します
 - 文字コードは UTF-8 として読み、読めない場合は Shift_JIS（cp932）として読みます
 
 ## 開発
