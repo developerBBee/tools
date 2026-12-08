@@ -477,6 +477,16 @@ class ConstantTest(TempProjectTest):
         self.assertIn("/orders", api["paths"])
         self.assertIn("/users", api["paths"])   # 1 つ目の定数が 2 つ目まで読み込まないこと
 
+    def test_multiline_raw_string_without_trim_indent(self):
+        project, ds, _ = self.analyze({
+            "src/com/ex/Db.kt": 'package com.ex\n\nobject Db {\n    const val CREATE = """\n'
+                                'CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT)\n"""\n'
+                                '    const val OTHER = "x"\n}\n',
+        }, "--only", "er")
+        self.assertEqual(project.const_value("CREATE").strip(),
+                         "CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT)")
+        self.assertIn("TEXT body", ds["er-sql-db"].code)
+
     def test_build_config_of_each_module(self):
         gradle = 'android {\n  namespace "%s"\n  defaultConfig {\n' \
                  '    buildConfigField "String", "API_URL", "\\"%s\\""\n  }\n}\n'

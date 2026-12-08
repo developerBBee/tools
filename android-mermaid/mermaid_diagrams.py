@@ -1471,6 +1471,9 @@ def read_expression(sf, i):
         elif depth == 0 and c in ";,":
             break
         elif depth == 0 and c == "\n":
+            if raw[i:j].count('"""') % 2 == 1:
+                j += 1            # 三重引用符のリテラルの中の改行は、式の終わりではない
+                continue
             # 文字列リテラルは text では空白なので、空かどうかは raw で判定する
             before = text[i:j].rstrip()
             k = j + 1
