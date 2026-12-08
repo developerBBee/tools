@@ -121,7 +121,7 @@ Mermaid は、既定では 50,000 文字または 500 本の矢印を超える�
 | Fragment / ダイアログ | Fragment のインスタンスの生成、`DialogFragment.show()` |
 | ViewPager / タブ | Adapter が作る Fragment を、Adapter を使っている画面から線でつなぎます |
 | 暗黙的 Intent | `Intent("com.example.ACTION")` を、マニフェストの `<intent-filter>` の action と照合します |
-| Navigation コンポーネント | `res/navigation/*.xml` の `<action>`、レイアウトの `app:navGraph` |
+| Navigation コンポーネント | `res/navigation/*.xml` の `<action>`、レイアウトの `app:navGraph`。同じ名前のグラフやレイアウトがモジュールをまたいである場合は、画面と同じモジュールのものを使います |
 
 - 実線は直接の遷移、点線はヘルパーや暗黙的 Intent をたどって推定した遷移です
 - 抽象クラスの基底 Activity に書いた遷移（オプションメニューなど）は、すべての子クラスに線を引く代わりに、基底クラスのノードから 1 本だけ引きます

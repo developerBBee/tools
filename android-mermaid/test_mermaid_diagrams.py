@@ -582,6 +582,33 @@ class ScreenRegressionTest(TempProjectTest):
         }, "--only", "screen", "--variant", "debug")
         self.assertNotIn("NavHost", ds["screens"].code)
 
+    def test_same_named_graph_and_layout_in_other_module(self):
+        layout = ('<FrameLayout xmlns:app="http://schemas.android.com/apk/res-auto" '
+                  'app:navGraph="@navigation/nav_main"/>\n')
+        _, ds, _ = self.analyze({
+            "app/build.gradle": 'android {\n  namespace "com.ex"\n}\n',
+            "core/build.gradle": 'android {\n  namespace "com.ex.core"\n}\n',
+            "app/src/main/AndroidManifest.xml": MANIFEST % LAUNCHER,
+            "app/src/main/res/navigation/nav_main.xml":
+                NAV % '<fragment android:id="@+id/a" android:name="com.ex.AppStart">'
+                      '<action android:id="@+id/go" app:destination="@id/b"/></fragment>'
+                      '<fragment android:id="@+id/b" android:name="com.ex.AppNext"/>',
+            "app/src/main/res/layout/activity_main.xml": layout,
+            "core/src/main/res/navigation/nav_main.xml":
+                NAV % '<fragment android:id="@+id/a" android:name="com.ex.core.CoreStart"/>',
+            "core/src/main/res/layout/activity_main.xml": '<FrameLayout/>\n',
+            "app/src/main/java/com/ex/MainActivity.kt": "package com.ex\nclass MainActivity : Activity() {\n"
+                                                        "    fun f() { setContentView(R.layout.activity_main) }\n}\n",
+            "core/src/main/java/com/ex/core/CoreActivity.kt":
+                "package com.ex.core\nclass CoreActivity : Activity() {\n"
+                "    fun f() { setContentView(R.layout.activity_main) }\n}\n",
+        }, "--only", "screen")
+        code = ds["screens"].code
+        self.assertRegex(code, r"MainActivity -->\S* AppStart")      # app のレイアウト → app のグラフ
+        self.assertRegex(code, r"AppStart -->\S* AppNext")           # app のグラフの action が残る
+        self.assertNotRegex(code, r"MainActivity -->\S* CoreStart")
+        self.assertNotRegex(code, r"CoreActivity -->")               # core のレイアウトには navGraph がない
+
     def test_external_nav_host_start(self):
         _, ds, _ = self.analyze({
             "AndroidManifest.xml": MANIFEST % LAUNCHER,

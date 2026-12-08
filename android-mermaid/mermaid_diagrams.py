@@ -2111,11 +2111,23 @@ def implicit_sites(project, acts):
     return out
 
 
+def pick_in_module(table, mod, name):
+    """{(モジュール, 名前): 値} から、同じモジュールのものを優先して値を選ぶ。なければほかのモジュールのもの。"""
+    if (mod, name) in table:
+        return table[(mod, name)]
+    for (_, n), v in table.items():
+        if n == name:
+            return v
+    return None
+
+
 def navigation_edges(project, res_dirs):
-    """res/navigation/*.xml の遷移 [(from, to, kind, how, 場所)] と、NavHost のレイアウト → 開始画面。"""
-    graphs = {}
+    """res/navigation/*.xml の遷移 [(from, to, kind, how, 場所)]、
+    {(モジュール, グラフ名): 開始画面}、{(モジュール, レイアウト名): (モジュール, グラフ名) or None}。
+    同じ名前のグラフやレイアウトがモジュールをまたいで上書きし合わないよう、モジュールごとに持つ。"""
+    graphs = OrderedDict()    # (モジュール, グラフ名) -> (XML のルート, パス)
     edges = []
-    for d, _, _ in res_dirs:
+    for d, mod, _ in res_dirs:
         nav = os.path.join(d, "navigation")
         if not os.path.isdir(nav):
             continue
@@ -2128,22 +2140,22 @@ def navigation_edges(project, res_dirs):
             except (ET.ParseError, OSError) as e:
                 project.warnings.append("ナビゲーションのグラフを読めません: %s (%s)" % (path, e))
                 continue
-            graphs[f[:-4]] = (root, path)
+            graphs[(mod, f[:-4])] = (root, path)
 
     def rid(v):
         return (v or "").split("/")[-1]
 
-    def dest_class(el, graph_name, depth=0):
+    def dest_class(el, gmod, depth=0):
         if el.tag in ("navigation",):
             start = rid(el.get(APP_NS + "startDestination"))
             for c in el:
                 if rid(c.get(ANDROID_NS + "id")) == start:
-                    return dest_class(c, graph_name, depth + 1)
+                    return dest_class(c, gmod, depth + 1)
             return None
         if el.tag == "include":
-            g = rid(el.get(APP_NS + "graph"))
-            if g in graphs and depth < 5:
-                return dest_class(graphs[g][0], g, depth + 1)
+            g = pick_in_module(graphs, gmod, rid(el.get(APP_NS + "graph")))
+            if g is not None and depth < 5:
+                return dest_class(g[0], gmod, depth + 1)
             return None
         name = el.get(ANDROID_NS + "name")
         if not name:
@@ -2151,7 +2163,7 @@ def navigation_edges(project, res_dirs):
         return name.replace("$", ".")
 
     starts = {}
-    for gname, (root, path) in graphs.items():
+    for (gmod, gname), (root, path) in graphs.items():
         rel = os.path.relpath(path, project.root).replace(os.sep, "/")
         all_dests = {}
 
@@ -2163,23 +2175,23 @@ def navigation_edges(project, res_dirs):
                 if c.tag == "navigation":
                     walk(c)
         walk(root)
-        sc = dest_class(root, gname)
+        sc = dest_class(root, gmod)
         if sc:
-            starts[gname] = sc
+            starts[(gmod, gname)] = sc
 
         def handle(el):
             for c in el:
                 if c.tag in ("fragment", "activity", "dialog"):
-                    src = dest_class(c, gname)
+                    src = dest_class(c, gmod)
                     for a in c.findall("action"):
                         dst_id = rid(a.get(APP_NS + "destination"))
-                        dst = dest_class(all_dests[dst_id], gname) if dst_id in all_dests else None
+                        dst = dest_class(all_dests[dst_id], gmod) if dst_id in all_dests else None
                         if src and dst:
                             edges.append((src, dst, "navigation", "action %s" % rid(a.get(ANDROID_NS + "id")),
                                           "%s" % rel))
                 elif c.tag == "action":
                     dst_id = rid(c.get(APP_NS + "destination"))
-                    dst = dest_class(all_dests[dst_id], gname) if dst_id in all_dests else None
+                    dst = dest_class(all_dests[dst_id], gmod) if dst_id in all_dests else None
                     if dst:
                         edges.append(("@graph:" + gname, dst, "navigation",
                                       "global action %s" % rid(c.get(ANDROID_NS + "id")), rel))
@@ -2189,7 +2201,7 @@ def navigation_edges(project, res_dirs):
     # NavHost を置いたレイアウト → グラフ
     # 同じ名前のレイアウトは、優先度の高いソースセットのもの（res_dirs の後ろ）で置き換えてから読む
     layouts = OrderedDict()
-    for d, _, _ in res_dirs:
+    for d, mod, _ in res_dirs:
         for sub in sorted(os.listdir(d)) if os.path.isdir(d) else []:
             if not sub.startswith("layout"):
                 continue
@@ -2197,16 +2209,19 @@ def navigation_edges(project, res_dirs):
             for f in sorted(os.listdir(ld)):
                 path = os.path.join(ld, f)
                 if f.endswith(".xml") and not is_excluded(project.root, path, project.excludes):
-                    layouts[(sub, f)] = path
-    layout_graph = {}
-    for (_, f), path in layouts.items():
+                    layouts[(mod, sub, f)] = path
+    layout_graph = OrderedDict()
+    for (mod, _, f), path in layouts.items():
         try:
             txt, _ = read_text(path)
         except OSError:
             continue
         m = re.search(r'navGraph\s*=\s*"@navigation/(\w+)"', txt)
+        # navGraph のないレイアウトも None として持つ（ほかのモジュールの同名レイアウトで補わない）。
+        # layout と layout-land など修飾子の違うものは、どれかに navGraph があれば使う
+        layout_graph.setdefault((mod, f[:-4]), None)
         if m:
-            layout_graph[f[:-4]] = m.group(1)
+            layout_graph[(mod, f[:-4])] = (mod, m.group(1))
     return edges, starts, layout_graph
 
 
@@ -2325,15 +2340,21 @@ def screen_diagram(project, acts, res_dirs):
             if d is None:
                 continue
             body = d.file.raw[d.kw_start:d.end + 1]
-            for lay, g in layout_graph.items():
+            mod = d.file.module
+            for lay in OrderedDict.fromkeys(n for _, n in layout_graph):
                 binding = "".join(w.capitalize() for w in lay.split("_")) + "Binding"
-                if ("R.layout." + lay) in body or re.search(r"\b%s\b" % binding, body):
-                    if g in nav_starts:
-                        add_edge(fq, nav_starts[g], "navstart", True, "@layout/%s の navGraph=%s" % (lay, g),
-                                 d.file, d.line)
-                        if nav_starts[g] not in screens:
-                            screens[nav_starts[g]] = {"role": "fragment", "abstract": False, "decl": None,
-                                                      "self_helpers": set(), "manifest": False, "external": True}
+                if ("R.layout." + lay) not in body and not re.search(r"\b%s\b" % binding, body):
+                    continue
+                ref = pick_in_module(layout_graph, mod, lay)
+                if ref is None:
+                    continue
+                start = pick_in_module(nav_starts, ref[0], ref[1])
+                if start:
+                    add_edge(fq, start, "navstart", True, "@layout/%s の navGraph=%s" % (lay, ref[1]),
+                             d.file, d.line)
+                    if start not in screens:
+                        screens[start] = {"role": "fragment", "abstract": False, "decl": None,
+                                          "self_helpers": set(), "manifest": False, "external": True}
 
     # --- Mermaid ---
     ids = IdMaker()
