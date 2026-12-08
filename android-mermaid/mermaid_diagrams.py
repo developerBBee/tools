@@ -34,6 +34,7 @@ ALWAYS_SKIP_DIRS = {".git", ".gradle", ".idea", ".kotlin", ".cxx", ".externalNat
 OUTSIDE_SRC_SKIP_DIRS = {"build", "out", "generated", "intermediates"}
 
 ALL_KINDS = ("class", "screen", "er", "api")
+REPORT_FILES = ("README.md", "classes.md", "screens.md", "er.md", "api.md", "openapi.yaml", "diagrams.html")
 # GitHub などの既定の Mermaid の上限（https://mermaid.js.org/config/schema-docs/config.html）
 MERMAID_MAX_TEXT = 50000
 MERMAID_MAX_EDGES = 500
@@ -669,6 +670,8 @@ class Decl:
         self.parent = None
         self.children = {}
         self.supers = []          # [(型名, コンストラクタ呼び出しか)]
+        self.super_args = {}      # 型名 -> 型引数の文字列のリスト（Envelope<ProductDto> の ProductDto）
+        self.super_args_fq = {}   # 親の fqn -> 型引数の文字列のリスト
         self.super_fqns = []
         self.ext_supers = []      # プロジェクト外の親（単純名）
         self.members = []
@@ -1005,9 +1008,13 @@ def parse_header(sf, d):
                 called = "(" in item
                 t = ANNOTATION_RE.sub(" ", item)
                 t = re.split(r"\bby\b", t)[0]
-                t = re.sub(r"<.*", "", re.sub(r"\(.*", "", t, flags=re.S), flags=re.S).strip()
+                t = re.sub(r"\(.*", "", t, flags=re.S).strip()
+                ga = re.match(r"^([\w.]+)\s*<(.*)>$", t, re.S)
+                t = re.sub(r"<.*", "", t, flags=re.S).strip()
                 if re.match(r"^[A-Za-z_][\w.]*$", t):
                     d.supers.append((t, called))
+                    if ga:
+                        d.super_args[t] = [a.strip() for a in split_top(ga.group(2))]
     else:
         rest = text[i:h1]
         rest_na = re.sub(r"<[^<>]*(?:<[^<>]*>[^<>]*)*>", "", rest)
@@ -1025,6 +1032,13 @@ def parse_header(sf, d):
                     t = ANNOTATION_RE.sub(" ", item).strip()
                     if re.match(r"^[A-Za-z_][\w.]*$", t):
                         d.supers.append((t, kw == "extends" and d.kind != "interface"))
+            # 型引数（rest_na では取り除いているので、元のテキストから読む）
+            mg = re.search(r"\b%s\b(.*?)(?=\bextends\b|\bimplements\b|\bpermits\b|$)" % kw, rest, re.S)
+            if mg:
+                for item in split_top(mg.group(1)):
+                    ga = re.match(r"^\s*([\w.]+)\s*<(.*)>\s*$", ANNOTATION_RE.sub(" ", item), re.S)
+                    if ga:
+                        d.super_args[ga.group(1)] = [a.strip() for a in split_top(ga.group(2))]
 
 
 def flatten_body(sf, d, bm):
@@ -1354,6 +1368,8 @@ class Project:
                 fq, _ = self.resolve_chain(sf, d.parent, name.split("."))
                 if fq and fq != d.fqn:
                     d.super_fqns.append(fq)
+                    if name in d.super_args:
+                        d.super_args_fq[fq] = d.super_args[name]
                 else:
                     d.ext_supers.append(name.split(".")[-1])
         for sf in self.files:
@@ -1487,6 +1503,41 @@ def read_expression(sf, i):
     return raw[i:j]
 
 
+def strip_expr_comments(expr):
+    """式から // と /* */ のコメントを取り除く（文字列リテラルの中は残す。Kotlin の入れ子のコメントにも対応）。"""
+    out, i, n = [], 0, len(expr)
+    while i < n:
+        if expr.startswith('"""', i):
+            e = expr.find('"""', i + 3)
+            e = n if e < 0 else e + 3
+            out.append(expr[i:e])
+            i = e
+        elif expr[i] in "\"'":
+            q, j = expr[i], i + 1
+            while j < n and expr[j] != q and expr[j] != "\n":
+                j += 2 if expr[j] == "\\" else 1
+            out.append(expr[i:j + 1])
+            i = j + 1
+        elif expr.startswith("//", i):
+            e = expr.find("\n", i)
+            i = n if e < 0 else e
+        elif expr.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if expr.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif expr.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            out.append(" ")
+            i = j
+        else:
+            out.append(expr[i])
+            i += 1
+    return "".join(out)
+
+
 STR_TOKEN_RE = re.compile(r'"""(.*?)"""|"((?:[^"\\\n]|\\.)*)"|([A-Za-z_][\w.]*)(\s*\([^()]*\))?|(\+)|(\S)', re.S)
 
 
@@ -1494,6 +1545,7 @@ def eval_string_expr(project, expr, sf, depth=0):
     """(値, 完全に解決できたか)。解決できない部分は {名前} として残す。"""
     out = []
     ok = True
+    expr = strip_expr_comments(expr)
     for m in STR_TOKEN_RE.finditer(expr):
         if m.group(1) is not None or m.group(2) is not None:
             lit = m.group(1) if m.group(1) is not None else unescape(m.group(2))
@@ -2135,22 +2187,26 @@ def navigation_edges(project, res_dirs):
                     handle(c)
         handle(root)
     # NavHost を置いたレイアウト → グラフ
-    layout_graph = {}
+    # 同じ名前のレイアウトは、優先度の高いソースセットのもの（res_dirs の後ろ）で置き換えてから読む
+    layouts = OrderedDict()
     for d, _, _ in res_dirs:
-        for sub in os.listdir(d) if os.path.isdir(d) else []:
+        for sub in sorted(os.listdir(d)) if os.path.isdir(d) else []:
             if not sub.startswith("layout"):
                 continue
             ld = os.path.join(d, sub)
             for f in sorted(os.listdir(ld)):
-                if not f.endswith(".xml") or is_excluded(project.root, os.path.join(ld, f), project.excludes):
-                    continue
-                try:
-                    txt, _ = read_text(os.path.join(ld, f))
-                except OSError:
-                    continue
-                m = re.search(r'navGraph\s*=\s*"@navigation/(\w+)"', txt)
-                if m:
-                    layout_graph[f[:-4]] = m.group(1)
+                path = os.path.join(ld, f)
+                if f.endswith(".xml") and not is_excluded(project.root, path, project.excludes):
+                    layouts[(sub, f)] = path
+    layout_graph = {}
+    for (_, f), path in layouts.items():
+        try:
+            txt, _ = read_text(path)
+        except OSError:
+            continue
+        m = re.search(r'navGraph\s*=\s*"@navigation/(\w+)"', txt)
+        if m:
+            layout_graph[f[:-4]] = m.group(1)
     return edges, starts, layout_graph
 
 
@@ -2643,6 +2699,31 @@ def sql_statements(project):
     return out
 
 
+def sql_split(s):
+    """SQL の列定義を、括弧と引用符（' " ` [ ]）の外のカンマで分割する。< > は括弧として扱わない。"""
+    out, cur, depth, quote = [], [], 0, None
+    for c in s:
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"`":
+            quote = c
+        elif c == "[":
+            quote = "]"
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth = max(0, depth - 1)
+        elif c == "," and depth == 0:
+            out.append("".join(cur))
+            cur = []
+            continue
+        cur.append(c)
+    if "".join(cur).strip():
+        out.append("".join(cur))
+    return out
+
+
 def parse_create(sql):
     """CREATE TABLE を解析して (テーブル名, [列], [(列, 参照先テーブル, 参照先列)])"""
     m = re.search(r"(?is)CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
@@ -2653,7 +2734,7 @@ def parse_create(sql):
     pe = match_paren(sql, m.end() - 1)
     body = sql[m.end():pe]
     cols, fks, pks = [], [], set()
-    for item in split_top(body):
+    for item in sql_split(body):
         it = " ".join(item.split())
         up = it.upper()
         if re.match(r"(CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY", up):
@@ -2936,6 +3017,19 @@ class SchemaBuilder:
         self.schemas[name] = self.build(d, bindings)
         return name
 
+    def inherited(self, d, bindings, seen):
+        """[(クラス, そのクラスの型パラメーターの束縛)]。d 自身から祖先へ、親に渡した型引数を順に解決する。"""
+        out = [(d, bindings)]
+        seen.add(d.fqn)
+        for fq in d.super_fqns:
+            sd = self.project.classes.get(fq)
+            if sd is None or fq in seen:
+                continue
+            args = d.super_args_fq.get(fq, [])
+            sb = {tp: self.schema(parse_type(a), d.file, d, bindings) for tp, a in zip(sd.type_params, args)}
+            out += self.inherited(sd, sb, seen)
+        return out
+
     def build(self, d, bindings):
         sf = d.file
         if d.kind == "enum":
@@ -2948,8 +3042,7 @@ class SchemaBuilder:
                 vals.append(v or n)
             return {"type": "string", "enum": vals, "x-source": "%s:%d" % (sf.rel, d.line)}
         props, required = OrderedDict(), []
-        chain = list(reversed(self.project.ancestors(d)[0])) + [d]
-        for c in chain:
+        for c, cb in reversed(self.inherited(d, bindings, set())):
             for mem in c.members:
                 if mem.kind != "prop" or mem.static or mem.getter or not mem.type:
                     continue
@@ -2965,7 +3058,7 @@ class SchemaBuilder:
                     if an in ("SerializedName", "Json", "SerialName", "JsonProperty"):
                         jn = ann_string(args) or jn
                 pt = parse_type(mem.type)
-                props[jn] = self.schema(pt, c.file, c, bindings)
+                props[jn] = self.schema(pt, c.file, c, cb)
                 if c.kotlin and not pt[2] and not mem.init:
                     required.append(jn)
         out = OrderedDict([("type", "object")])
@@ -2978,6 +3071,7 @@ class SchemaBuilder:
 
 def api_docs(project, title, variant):
     sb = SchemaBuilder(project)
+    abs_ops = []              # パスが / で始まる操作（baseUrl のパスの部分を置き換える）
     paths = OrderedDict()
     rows = []
     tags = []
@@ -3019,6 +3113,7 @@ def api_docs(project, title, variant):
             dynamic = False
             fixed_q = []
             server = None
+            absolute = path.startswith("/")
             if re.match(r"^https?://", path):
                 mm = re.match(r"^(https?://[^/]+)(.*)$", path)
                 server, path = mm.group(1), mm.group(2)
@@ -3095,6 +3190,8 @@ def api_docs(project, title, variant):
                     ("content", OrderedDict([("application/json", {"schema": sb.schema(inner, sf, d)})]))]))])
             if server:
                 op["servers"] = [{"url": server}]
+            elif absolute:
+                abs_ops.append(op)
             if notes:
                 op["description"] = "\n".join(notes)
             op["x-source"] = "%s:%d" % (sf.rel, mem.line)
@@ -3120,6 +3217,16 @@ def api_docs(project, title, variant):
             if val and re.match(r"^https?://", val) and val not in [s["url"] for s in servers]:
                 servers.append(OrderedDict([("url", val.rstrip("/")),
                                             ("description", "%s:%d" % (sf.rel, sf.line(m.start())))]))
+    # Retrofit では、/ で始まるパスは baseUrl のホストだけを使い、baseUrl のパスの部分を捨てる
+    origins = []
+    for sv in servers:
+        mm = re.match(r"^(https?://[^/]+)(/.*)?$", sv["url"])
+        if mm and mm.group(2) and mm.group(2) != "/" and mm.group(1) not in [o["url"] for o in origins]:
+            origins.append(OrderedDict([("url", mm.group(1)),
+                                        ("description", "パスが / で始まるため、baseUrl のパスの部分は使われません")]))
+    if origins:
+        for op in abs_ops:
+            op["servers"] = origins
     doc = OrderedDict()
     doc["openapi"] = "3.0.3"
     doc["info"] = OrderedDict([
@@ -3432,8 +3539,7 @@ def main(argv=None):
     out_dir = os.path.abspath(opts.output)
     if out_dir == root or out_dir.startswith(root + os.sep):
         log("注意: 出力先が解析対象のプロジェクトの中です: %s" % out_dir, opts.quiet)
-    existing = [f for f in ("README.md", "classes.md", "screens.md", "er.md", "api.md", "openapi.yaml",
-                            "diagrams.html") if os.path.exists(os.path.join(out_dir, f))]
+    existing = [f for f in REPORT_FILES if os.path.exists(os.path.join(out_dir, f))]
     mmd_dir = os.path.join(out_dir, "mmd")
     if os.path.isdir(mmd_dir) and any(f.endswith(".mmd") for f in os.listdir(mmd_dir)):
         existing.append("mmd/*.mmd")
@@ -3450,6 +3556,10 @@ def main(argv=None):
     meta = {"title": title, "variant": chosen,
             "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "summary": summary, "warnings": project.warnings}
+    # 前回の出力を消す（--only で一部だけ出すときに、古い図が残って食い違わないように）
+    for f in REPORT_FILES:
+        if os.path.isfile(os.path.join(out_dir, f)):
+            os.remove(os.path.join(out_dir, f))
     if os.path.isdir(os.path.join(out_dir, "mmd")):
         for f in os.listdir(os.path.join(out_dir, "mmd")):
             if f.endswith(".mmd"):

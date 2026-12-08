@@ -150,7 +150,7 @@ Mermaid は、既定では 50,000 文字または 500 本の矢印を超える�
 - DTO のクラスから `components.schemas` を作ります。ジェネリクスのラッパー型（`BaseResponse<List<ProductDto>>`）は、型引数ごとに別のスキーマ（`BaseResponse_ListProductDto`）にします
 - フィールド名は Gson の `@SerializedName`、Moshi の `@Json`、kotlinx.serialization の `@SerialName`、Jackson の `@JsonProperty` を使います。enum の値も同じです。`transient` と `static` のフィールドは除外します
 - Kotlin で、null 非許容で既定値のないプロパティを `required` にします。null 許容の型（`String?`、`List<String?>`、`AddressDto?`）には `nullable: true` を付けます（参照は `allOf` で包みます）
-- `Retrofit.Builder().baseUrl(...)` の値（`BuildConfig` の定数も解決します）を `servers` にします
+- `Retrofit.Builder().baseUrl(...)` の値（`BuildConfig` の定数も解決します）を `servers` にします。`/` で始まるパス（`@GET("/health")`）は、Retrofit と同じく baseUrl のパスの部分を使わないので、その操作にだけホストのみの `servers` を付けます（[Retrofit.Builder.baseUrl の説明](https://github.com/square/retrofit/blob/trunk/retrofit/src/main/java/retrofit2/Retrofit.java)）
 
 ## 制限事項（ビルドせずに解析するため）
 

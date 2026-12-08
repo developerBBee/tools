@@ -487,6 +487,29 @@ class ConstantTest(TempProjectTest):
                          "CREATE TABLE notes (_id INTEGER PRIMARY KEY, body TEXT)")
         self.assertIn("TEXT body", ds["er-sql-db"].code)
 
+    def test_trailing_comments_in_constants(self):
+        _, _, api = self.analyze({
+            "src/com/ex/Paths.kt": 'package com.ex\n\nobject Paths {\n    const val USERS = "users" // endpoint\n'
+                                   '    const val ITEMS = /* a /* nested */ b */ "items"\n'
+                                   '    const val URL = "http://x//y" // "//" in a string\n}\n',
+            "src/com/ex/Api.kt": "package com.ex\n\ninterface Api {\n    @GET(Paths.USERS)\n    fun u(): Call<String>\n"
+                                 "    @GET(Paths.ITEMS)\n    fun i(): Call<String>\n}\n",
+        }, "--only", "api")
+        self.assertIn("/users", api["paths"])
+        self.assertIn("/items", api["paths"])
+
+    def test_sql_columns_with_comparison_and_quoted_comma(self):
+        _, ds, _ = self.analyze({
+            "src/com/ex/Db.java": 'package com.ex;\npublic class Db {\n  void onCreate(Object db) {\n'
+                                  '    exec("CREATE TABLE items (amount INTEGER CHECK(amount < 100), '
+                                  "label TEXT DEFAULT 'a,b', name TEXT)\");\n  }\n}\n",
+        }, "--only", "er")
+        code = ds["er-sql-db"].code
+        self.assertIn("INTEGER amount", code)
+        self.assertIn("TEXT label", code)
+        self.assertIn("TEXT name", code)
+        self.assertNotIn(" b'", code)
+
     def test_build_config_of_each_module(self):
         gradle = 'android {\n  namespace "%s"\n  defaultConfig {\n' \
                  '    buildConfigField "String", "API_URL", "\\"%s\\""\n  }\n}\n'
@@ -544,6 +567,21 @@ class SourceSetTest(TempProjectTest):
 
 
 class ScreenRegressionTest(TempProjectTest):
+    def test_nav_host_removed_in_higher_priority_layout(self):
+        _, ds, _ = self.analyze({
+            "app/build.gradle": 'android {\n  namespace "com.ex"\n}\n',
+            "app/src/main/AndroidManifest.xml": MANIFEST % LAUNCHER,
+            "app/src/main/res/navigation/nav_main.xml":
+                NAV % '<fragment android:id="@+id/a" android:name="com.ex.StartFragment"/>',
+            "app/src/main/res/layout/activity_main.xml":
+                '<FrameLayout xmlns:app="http://schemas.android.com/apk/res-auto" app:navGraph="@navigation/nav_main"/>\n',
+            "app/src/debug/res/layout/activity_main.xml": '<FrameLayout/>\n',
+            "app/src/main/java/com/ex/MainActivity.kt": "package com.ex\nclass MainActivity : Activity() {\n"
+                                                        "    fun f() { setContentView(R.layout.activity_main) }\n}\n",
+            "app/src/main/java/com/ex/StartFragment.kt": "package com.ex\nclass StartFragment : Fragment()\n",
+        }, "--only", "screen", "--variant", "debug")
+        self.assertNotIn("NavHost", ds["screens"].code)
+
     def test_external_nav_host_start(self):
         _, ds, _ = self.analyze({
             "AndroidManifest.xml": MANIFEST % LAUNCHER,
@@ -595,12 +633,15 @@ class SchemaRegressionTest(TempProjectTest):
            "data class Page<T>(val box: Box<T>)\n"
            "data class Pair2<out T, U>(val a: T, val b: U)\n"
            "data class AddressDto(val city: String)\n"
-           "data class Profile(val address: AddressDto?, val tags: List<String?>)\n")
+           "data class Profile(val address: AddressDto?, val tags: List<String?>)\n"
+           "open class Envelope<T>(val data: T)\n"
+           "class ProductEnvelope(data: ProductDto) : Envelope<ProductDto>(data)\n")
     API = ("package com.ex\n\ninterface Api {\n"
            "    @GET(\"p\") fun products(): Call<Page<ProductDto>>\n"
            "    @GET(\"u\") fun users(): Call<Page<UserDto>>\n"
            "    @GET(\"pair\") fun pair(): Call<Pair2<String, Int>>\n"
-           "    @GET(\"profile\") fun profile(): Call<Profile>\n}\n")
+           "    @GET(\"profile\") fun profile(): Call<Profile>\n"
+           "    @GET(\"env\") fun env(): Call<ProductEnvelope>\n}\n")
 
     def setUp(self):
         super().setUp()
@@ -612,6 +653,10 @@ class SchemaRegressionTest(TempProjectTest):
         self.assertIn("Box_UserDto", self.schemas)
         self.assertTrue(self.schemas["Page_UserDto"]["properties"]["box"]["$ref"].endswith("/Box_UserDto"))
         self.assertTrue(self.schemas["Box_UserDto"]["properties"]["value"]["$ref"].endswith("/UserDto"))
+
+    def test_inherited_generic_property(self):
+        data = self.schemas["ProductEnvelope"]["properties"]["data"]
+        self.assertTrue(data["$ref"].endswith("/ProductDto"))
 
     def test_variance_keeps_type_parameter_positions(self):
         props = self.schemas["Pair2_String_Int"]["properties"]
@@ -625,6 +670,19 @@ class SchemaRegressionTest(TempProjectTest):
         self.assertTrue(props["tags"]["items"]["nullable"])
         self.assertNotIn("nullable", self.schemas["AddressDto"])
         self.assertEqual(self.schemas["Profile"]["required"], ["tags"])  # null 許容は必須にしない
+
+
+class ServerTest(TempProjectTest):
+    def test_leading_slash_path_ignores_base_url_path(self):
+        _, _, api = self.analyze({
+            "src/com/ex/Net.kt": 'package com.ex\n\nobject Net {\n'
+                                 '    val r = Retrofit.Builder().baseUrl("https://api.example.com/v1/").build()\n}\n',
+            "src/com/ex/Api.kt": 'package com.ex\n\ninterface Api {\n    @GET("/health") fun health(): Call<String>\n'
+                                 '    @GET("items") fun items(): Call<String>\n}\n',
+        }, "--only", "api")
+        self.assertEqual(api["servers"][0]["url"], "https://api.example.com/v1")
+        self.assertEqual(api["paths"]["/health"]["get"]["servers"][0]["url"], "https://api.example.com")
+        self.assertNotIn("servers", api["paths"]["/items"]["get"])
 
 
 class HtmlRegressionTest(TempProjectTest):
@@ -645,6 +703,13 @@ class HtmlRegressionTest(TempProjectTest):
         with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             md.main([SAMPLE, "-o", out, "-q", "--only", "screen"])
         self.assertTrue(os.path.exists(keep))
+
+    def test_stale_reports_are_removed(self):
+        out = os.path.join(self.root, "out")
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            md.main([SAMPLE, "-o", out, "-q", "--html"])
+            md.main([SAMPLE, "-o", out, "-q", "-y", "--only", "screen"])
+        self.assertEqual(sorted(os.listdir(out)), ["README.md", "mmd", "screens.md"])
 
     def test_table_sort_is_keyboard_accessible(self):
         with open(os.path.join(HERE, "template.html"), encoding="utf-8") as f:
