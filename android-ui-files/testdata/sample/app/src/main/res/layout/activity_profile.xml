@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- プロフィール画面 -->
+    <data class="ProfileScreenBinding">
+        <!-- 編集画面（data の中なので拾わない） -->
+        <variable name="user" type="String" />
+    </data>
+    <LinearLayout>
+        <!-- アイコン画面（ルート要素の中なので拾わない） -->
+        <com.example.lib.RoundButton />
+    </LinearLayout>
+</layout>

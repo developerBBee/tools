@@ -1,0 +1,153 @@
+{
+ "classes": {
+  "app.ui.legacy.LegacyActivity": {
+   "kind": "activity",
+   "screen": [
+    "旧お知らせ画面"
+   ]
+  },
+  "app.ui.login.LoginActivity": {
+   "kind": "activity",
+   "screen": [
+    "ログイン画面",
+    "パスワード再設定画面"
+   ]
+  },
+  "app.ui.main.MainActivity": {
+   "kind": "activity",
+   "screen": [
+    "メイン画面"
+   ]
+  },
+  "app.ui.profile.ProfileActivity": {
+   "kind": "activity",
+   "screen": []
+  },
+  "app.ui.main.ProgrammaticActivity": {
+   "kind": "activity",
+   "screen": []
+  },
+  "app.ui.settings.SettingsActivity": {
+   "kind": "activity",
+   "screen": [
+    "設定画面"
+   ]
+  },
+  "app.ui.home.BaseFragment": {
+   "kind": "fragment",
+   "screen": []
+  },
+  "app.ui.home.ConfirmDialogFragment": {
+   "kind": "fragment",
+   "screen": []
+  },
+  "app.ui.home.DetailFragment": {
+   "kind": "fragment",
+   "screen": [
+    "ユーザー詳細画面"
+   ]
+  },
+  "app.ui.home.HomeFragment": {
+   "kind": "fragment",
+   "screen": [
+    "ホーム画面"
+   ]
+  },
+  "app.ui.login.LoginFormFragment": {
+   "kind": "fragment",
+   "screen": [
+    "ログインフォーム画面"
+   ]
+  },
+  "app.ui.home.OrphanFragment": {
+   "kind": "fragment",
+   "screen": []
+  },
+  "app.ui.settings.LoadingDialog": {
+   "kind": "dialog",
+   "screen": []
+  },
+  "app.ui.common.BadgeView": {
+   "kind": "view",
+   "screen": []
+  },
+  "app.ui.common.HeaderView": {
+   "kind": "view",
+   "screen": []
+  },
+  "lib.RoundButton": {
+   "kind": "view",
+   "screen": []
+  },
+  "app.ui.home.UserAdapter": {
+   "kind": "adapter",
+   "screen": []
+  },
+  "app.ui.home.UserAdapter.ViewHolder": {
+   "kind": "viewholder",
+   "screen": []
+  },
+  "app.util.NotificationHelper": {
+   "kind": "other",
+   "screen": []
+  }
+ },
+ "layouts": {
+  "activity_legacy": [],
+  "activity_login": [
+   "ログイン画面"
+  ],
+  "activity_main": [],
+  "activity_profile": [
+   "プロフィール画面"
+  ],
+  "activity_settings": [],
+  "dialog_confirm": [],
+  "dialog_loading": [],
+  "fragment_detail": [],
+  "fragment_home": [
+   "ホーム画面",
+   "一覧画面"
+  ],
+  "fragment_login_form": [],
+  "item_user": [],
+  "layout_unused": [],
+  "nav_header": [],
+  "notification_custom": [],
+  "stub_advanced": [],
+  "view_header": [],
+  "view_header_content": []
+ },
+ "edges": [
+  "c:app.ui.common.HeaderView -> l:view_header_content : inflate",
+  "c:app.ui.home.ConfirmDialogFragment -> l:dialog_confirm : R.layout",
+  "c:app.ui.home.DetailFragment -> l:fragment_detail : inflate",
+  "c:app.ui.home.HomeFragment -> c:app.ui.home.ConfirmDialogFragment : コード",
+  "c:app.ui.home.HomeFragment -> c:app.ui.home.DetailFragment : コード",
+  "c:app.ui.home.HomeFragment -> c:app.ui.home.UserAdapter : コード",
+  "c:app.ui.home.HomeFragment -> l:fragment_home : ViewBinding",
+  "c:app.ui.home.UserAdapter -> c:app.ui.home.UserAdapter.ViewHolder : コード",
+  "c:app.ui.home.UserAdapter -> l:item_user : ViewBinding",
+  "c:app.ui.home.UserAdapter.ViewHolder -> l:item_user : ViewBinding",
+  "c:app.ui.legacy.LegacyActivity -> l:activity_legacy : setContentView,synthetics",
+  "c:app.ui.login.LoginActivity -> l:activity_login : setContentView,tools:context",
+  "c:app.ui.login.LoginFormFragment -> l:fragment_login_form : コンストラクタ",
+  "c:app.ui.main.MainActivity -> c:app.ui.home.HomeFragment : コード",
+  "c:app.ui.main.MainActivity -> l:activity_main : ViewBinding,tools:context",
+  "c:app.ui.profile.ProfileActivity -> l:activity_profile : DataBinding",
+  "c:app.ui.settings.LoadingDialog -> l:dialog_loading : setContentView",
+  "c:app.ui.settings.SettingsActivity -> c:app.ui.settings.LoadingDialog : コード",
+  "c:app.ui.settings.SettingsActivity -> l:activity_settings : setContentView",
+  "c:app.util.NotificationHelper -> l:notification_custom : R.layout",
+  "l:activity_login -> c:app.ui.login.LoginFormFragment : <fragment>",
+  "l:activity_login -> c:lib.RoundButton : カスタム View",
+  "l:activity_login -> l:view_header : include",
+  "l:activity_profile -> c:lib.RoundButton : カスタム View",
+  "l:activity_settings -> l:nav_header : headerLayout",
+  "l:activity_settings -> l:stub_advanced : layout",
+  "l:fragment_detail -> c:app.ui.common.BadgeView : <view>",
+  "l:fragment_home -> c:app.ui.common.HeaderView : カスタム View",
+  "l:fragment_home -> l:item_user : listitem",
+  "l:view_header -> c:app.ui.common.HeaderView : カスタム View"
+ ]
+}

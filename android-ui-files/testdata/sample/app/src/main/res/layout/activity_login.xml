@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ログイン画面（縦） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:orientation="vertical"
+    tools:context=".ui.login.LoginActivity">
+
+    <!-- エラー時はエラー画面を表示する（ルート要素の中なので拾わない） -->
+    <include layout="@layout/view_header" />
+
+    <fragment
+        android:id="@+id/form"
+        android:name="com.example.app.ui.login.LoginFormFragment"
+        tools:layout="@layout/fragment_login_form" />
+</LinearLayout>

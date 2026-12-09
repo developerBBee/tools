@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ホーム画面のレイアウト -->
+<!-- 画面遷移の図は docs を参照 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <com.example.app.ui.common.HeaderView android:id="@+id/header" />
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/list"
+        tools:listitem="@layout/item_user" />
+</LinearLayout>
+<!-- ルート要素の後ろ: 一覧画面 -->

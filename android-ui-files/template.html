@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI ファイル一覧</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3; --hover: #f3f6fb; --sel: #e6effa;
+    --text: #191919; --text2: #666666; --text3: #999999; --accent: #2370cd;
+    --k-activity: #2370cd; --k-fragment: #008a17; --k-dialog: #d96c00; --k-view: #6a4ce2;
+    --k-adapter: #b8336a; --k-viewholder: #8a6a00; --k-other: #7a7a7a; --k-layout: #3d3d3d;
+    --screen-bg: #fff4d6; --screen-fg: #6b4a00;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+         color: var(--text); background: var(--page); overflow: hidden; }
+  aside { background: var(--surface); overflow-y: auto; flex: none; }
+  #side { width: 260px; border-right: 1px solid var(--line); padding: 12px 14px 24px; }
+  #detail { width: 420px; border-left: 1px solid var(--line); padding: 12px 14px 24px; display: none; }
+  #detail.open { display: block; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  h1 { font-size: 16px; margin: 0 0 2px; word-break: break-all; }
+  h2 { font-size: 12px; margin: 16px 0 6px; color: var(--text2); font-weight: 600; }
+  h3 { font-size: 14px; margin: 6px 0 4px; word-break: break-all; }
+  .meta { color: var(--text2); font-size: 12px; word-break: break-all; }
+  .hint { color: var(--text2); font-size: 11px; }
+  label { cursor: pointer; user-select: none; }
+  input[type=search] { width: 100%; padding: 5px 7px; border: 1px solid #ccc; border-radius: 4px;
+       font: inherit; background: #fff; color: var(--text); }
+  button { font: inherit; padding: 3px 9px; border: 1px solid #ccc; border-radius: 4px; background: #fff;
+           cursor: pointer; color: var(--text); }
+  button:hover { background: #f1f1f1; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  .chk { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  .chk .n { margin-left: auto; color: var(--text2); font-variant-numeric: tabular-nums; font-size: 12px; }
+
+  .badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: #fff; border-radius: 3px;
+           padding: 0 5px; white-space: nowrap; flex: none; line-height: 17px; }
+  .badge.activity { background: var(--k-activity); } .badge.fragment { background: var(--k-fragment); }
+  .badge.dialog { background: var(--k-dialog); } .badge.view { background: var(--k-view); }
+  .badge.adapter { background: var(--k-adapter); } .badge.viewholder { background: var(--k-viewholder); }
+  .badge.other { background: var(--k-other); }
+  .badge.layout { background: #fff; color: var(--k-layout); border: 1px solid #aaa; line-height: 15px; }
+  .badge.launch { background: #fff; color: var(--k-activity); border: 1px solid var(--k-activity); line-height: 15px; }
+  .screen { display: inline-block; background: var(--screen-bg); color: var(--screen-fg); border-radius: 3px;
+            padding: 0 6px; font-size: 12px; white-space: nowrap; }
+  .via { display: inline-block; color: var(--text2); font-size: 11px; border: 1px solid var(--line);
+         border-radius: 3px; padding: 0 4px; white-space: nowrap; background: #fafafa; }
+  .via.code { border-style: dashed; }
+  .ext { color: var(--text3); font-size: 12px; }
+  .path { color: var(--text3); font-size: 11px; word-break: break-all; }
+  a.link { color: var(--accent); cursor: pointer; text-decoration: none; }
+  a.link:hover { text-decoration: underline; }
+  mark { background: #ffe066; color: inherit; padding: 0; }
+
+  #top { padding: 12px 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+  #cards { display: flex; gap: 8px; flex-wrap: wrap; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-width: 92px; background: #fff;
+          border-top: 3px solid var(--k-other); }
+  .card .num { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card .lbl { font-size: 11.5px; color: var(--text2); white-space: nowrap; }
+  #tabs { display: flex; gap: 2px; margin-top: 10px; }
+  #tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+                 padding: 6px 12px; color: var(--text2); }
+  #tabs button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  #tabs .n { font-size: 11px; color: var(--text2); margin-left: 3px; font-weight: 400; }
+  #toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 16px; background: var(--surface);
+             border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #toolbar:empty { display: none; }
+  #view { flex: 1; overflow: auto; padding: 10px 16px 40px; }
+
+  /* tree */
+  .sec { font-size: 12px; font-weight: 600; color: var(--text2); margin: 14px 0 4px; }
+  .sec:first-child { margin-top: 2px; }
+  .node > .r { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 4px; cursor: pointer;
+               min-height: 24px; flex-wrap: wrap; }
+  .node > .r:hover { background: var(--hover); }
+  .node > .r.sel { background: var(--sel); }
+  .node > .kids { margin-left: 11px; padding-left: 12px; border-left: 1px solid var(--line); }
+  .tg { width: 14px; flex: none; color: var(--text2); text-align: center; font-size: 10px; user-select: none; }
+  .nm { font-weight: 600; word-break: break-all; }
+  .nm.l { font-weight: 400; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .cyc { color: var(--text3); font-size: 11px; }
+  .dim > .r { opacity: .45; }
+  .empty { color: var(--text2); padding: 20px 0; }
+
+  /* tables */
+  table.grid { width: 100%; min-width: 980px; border-collapse: collapse; background: #fff; border: 1px solid var(--line); font-size: 12px; }
+  table.grid th { position: sticky; top: -10px; background: var(--page); text-align: left; font-weight: 600;
+                  padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; z-index: 1; }
+  table.grid th.sort { cursor: pointer; user-select: none; }
+  table.grid th.sort:hover { color: var(--accent); }
+  table.grid td { padding: 4px 8px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
+  table.grid tr:hover td { background: var(--hover); }
+  table.grid tr.sel td { background: var(--sel); }
+  table.grid tr { cursor: pointer; }
+  td .items { display: flex; flex-direction: column; gap: 1px; }
+  td.nm-cell { font-weight: 600; white-space: nowrap; }
+  td.path { min-width: 220px; }
+  .screen.sub { background: #fff; border: 1px dashed #e0b84a; }
+
+  /* detail */
+  .dl { display: grid; grid-template-columns: 84px 1fr; gap: 3px 8px; font-size: 12px; margin-top: 8px; }
+  .dl dt { color: var(--text2); } .dl dd { margin: 0; word-break: break-all; }
+  .ref { padding: 4px 0; border-bottom: 1px solid #f2f2f2; }
+  .ref .row { margin: 0; }
+  pre.cm { white-space: pre-wrap; background: #fafafa; border: 1px solid var(--line); border-radius: 4px;
+           padding: 6px 8px; margin: 4px 0 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .close { float: right; }
+</style>
+</head>
+<body>
+<aside id="side">
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+  <h2>検索</h2>
+  <input type="search" id="q" placeholder="クラス名・画面名・ファイル名">
+  <div class="hint" style="margin-top:4px">画面ツリーでは、一致するものを含む画面だけを表示します。</div>
+  <div id="filters">
+    <h2>種類（一覧の絞り込み）</h2>
+    <div id="kinds"></div>
+    <h2>その他</h2>
+    <label class="chk"><input type="checkbox" id="onlyScreen"> 画面名のコメントがあるものだけ</label>
+  </div>
+  <h2>凡例</h2>
+  <div class="hint">
+    <div class="row"><span class="screen">ログイン画面</span> コメントから拾った画面名</div>
+    <div class="row"><span class="screen sub">ログイン画面</span> レイアウトのコメント（クラス一覧）</div>
+    <div class="row"><span class="via">setContentView</span> 関連付けの根拠</div>
+    <div class="row"><span class="via code">コード</span> コードで生成・表示している</div>
+  </div>
+  <h2>画面名のキーワード</h2>
+  <div class="hint" id="kw"></div>
+  <div id="warn"></div>
+</aside>
+<main>
+  <div id="top">
+    <div id="cards"></div>
+    <div id="tabs"></div>
+  </div>
+  <div id="toolbar"></div>
+  <div id="view"></div>
+</main>
+<aside id="detail"></aside>
+
+<script>
+const DATA = /*__UI_DATA__*/null;
+(function () {
+  "use strict";
+  const meta = DATA.meta;
+  const KIND_LABEL = Object.fromEntries(meta.kinds.map(k => [k.id, k.label]));
+  const KIND_IDS = meta.kinds.map(k => k.id);
+  const nodes = {};
+  DATA.classes.forEach(c => { c.type = "class"; nodes[c.id] = c; });
+  DATA.layouts.forEach(l => { l.type = "layout"; nodes[l.id] = l; });
+  const outE = {}, inE = {};
+  DATA.edges.forEach(e => { (outE[e.f] = outE[e.f] || []).push(e); (inE[e.t] = inE[e.t] || []).push(e); });
+  const VIA_ORDER = ["setContentView", "コンストラクタ", "ViewBinding", "DataBinding", "synthetics", "inflate",
+    "R.layout", "tools:context", "include", "<fragment>", "FragmentContainerView", "<view>", "カスタム View", "コード"];
+  const viaRank = v => { const i = VIA_ORDER.indexOf(v); return i < 0 ? VIA_ORDER.length : i; };
+  const firstLine = e => (e.refs[0] || {}).line || 0;
+  // 子の並び: クラス → レイアウト → コードのクラス、の順。レイアウト → 子は、レイアウト内の行の順
+  function childEdges(id) {
+    const es = (outE[id] || []).slice();
+    if (id.startsWith("l:")) return es.sort((a, b) => firstLine(a) - firstLine(b));
+    return es.sort((a, b) => (a.t[0] === "l" ? 0 : 1) - (b.t[0] === "l" ? 0 : 1)
+      || viaRank(a.via[0]) - viaRank(b.via[0]) || label(a.t).localeCompare(label(b.t)));
+  }
+  const label = id => nodes[id] ? (nodes[id].type === "layout" ? nodes[id].name + ".xml" : nodes[id].name) : id;
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+  const state = { tab: "tree", q: "", kinds: new Set(KIND_IDS), onlyScreen: false, sel: null,
+                  showLayouts: true, sort: { classes: ["kind", 1], layouts: ["name", 1] } };
+
+  // ---------- 検索
+  function hay(n) {
+    const parts = [n.name, (n.screen || []).map(s => s.name).join(" ")];
+    if (n.type === "class") parts.push(n.fqn, n.file);
+    else parts.push(n.variants.map(v => v.path).join(" "));
+    return parts.join(" ").toLowerCase();
+  }
+  const HAY = {}; Object.values(nodes).forEach(n => { HAY[n.id] = hay(n); });
+  const terms = () => state.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (id, t) => t.length > 0 && t.every(x => HAY[id].includes(x));
+  function hl(text) {
+    const t = terms();
+    let s = esc(text);
+    if (!t.length) return s;
+    t.forEach(x => {
+      const re = new RegExp("(" + esc(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "ig");
+      s = s.replace(re, "<mark>$1</mark>");
+    });
+    return s;
+  }
+
+  // ---------- 共通部品
+  const badge = n => n.type === "layout" ? '<span class="badge layout">layout</span>'
+                                         : '<span class="badge ' + n.kind + '">' + esc(KIND_LABEL[n.kind]) + "</span>";
+  const screens = n => (n.screen || []).map(s => '<span class="screen" title="' + esc(s.text) + '">' + hl(s.name) + "</span>").join(" ");
+  // クラス自身に画面名がないときは、使っているレイアウトの画面名を補助として出す
+  const layoutScreens = c => {
+    if (c.screen.length) return "";
+    const seen = new Set();
+    return (outE[c.id] || []).filter(e => e.t.startsWith("l:")).flatMap(e => nodes[e.t].screen.map(s => [s, nodes[e.t]]))
+      .filter(([s]) => !seen.has(s.name) && seen.add(s.name))
+      .map(([s, l]) => '<span class="screen sub" title="' + esc(l.name + ".xml のコメント\n" + s.text) + '">' + hl(s.name) + "</span>").join(" ");
+  };
+  const vias = vs => vs.map(v => '<span class="via' + (v === "コード" ? " code" : "") + '">' + esc(v) + "</span>").join(" ");
+  const nameHtml = n => n.type === "layout" ? '<span class="nm l">' + hl(n.name + ".xml") + "</span>"
+                                            : '<span class="nm">' + hl(n.name) + "</span>";
+  function nodeLink(id) {
+    const n = nodes[id];
+    return '<a class="link" data-go="' + esc(id) + '">' + esc(label(id)) + "</a>";
+  }
+
+  // ---------- 上部
+  document.getElementById("title").textContent = meta.title;
+  document.title = "UI ファイル一覧 - " + meta.title;
+  document.getElementById("meta").innerHTML = esc(meta.root) + "<br>" + esc(meta.generated) +
+    " ／ Kotlin・Java " + meta.sourceFiles + " ファイル";
+  document.getElementById("kw").textContent = meta.keywords.map(k => "「〇〇" + k + "」").join("、");
+  if (meta.warnings.length) {
+    document.getElementById("warn").innerHTML = "<h2>警告</h2>" +
+      meta.warnings.map(w => '<div class="hint" style="margin-bottom:4px">' + esc(w) + "</div>").join("");
+  }
+  const cards = meta.kinds.filter(k => k.count).map(k =>
+    '<div class="card" style="border-top-color:var(--k-' + k.id + ')"><div class="num">' + k.count +
+    '</div><div class="lbl">' + esc(k.label) + "</div></div>");
+  cards.push('<div class="card" style="border-top-color:var(--k-layout)"><div class="num">' + DATA.layouts.length +
+    '</div><div class="lbl">レイアウト</div></div>');
+  const nScreen = Object.values(nodes).filter(n => n.screen.length).length;
+  cards.push('<div class="card" style="border-top-color:#e0a800"><div class="num">' + nScreen +
+    '</div><div class="lbl">画面名あり</div></div>');
+  document.getElementById("cards").innerHTML = cards.join("");
+
+  document.getElementById("kinds").innerHTML = meta.kinds.map(k =>
+    '<label class="chk"><input type="checkbox" data-kind="' + k.id + '" checked> <span class="badge ' + k.id + '">' +
+    esc(k.label) + '</span><span class="n">' + k.count + "</span></label>").join("") +
+    '<label class="chk"><input type="checkbox" data-kind="layout" checked> <span class="badge layout">layout</span>' +
+    '<span class="n">' + DATA.layouts.length + "</span></label>";
+  state.kinds.add("layout");
+
+  // 未関連付け
+  const hasLayout = id => (outE[id] || []).some(e => e.t.startsWith("l:"));
+  const noLayout = DATA.classes.filter(c => ["activity", "fragment", "dialog"].includes(c.kind) && !hasLayout(c.id));
+  const unusedLayouts = DATA.layouts.filter(l => !(inE[l.id] || []).length);
+  const unreached = DATA.classes.filter(c => c.kind !== "activity" && !c.reached);
+
+  const TABS = [["tree", "画面ツリー", DATA.roots.length], ["classes", "クラス一覧", DATA.classes.length],
+                ["layouts", "レイアウト一覧", DATA.layouts.length],
+                ["orphans", "未関連付け", noLayout.length + unusedLayouts.length + unreached.length]];
+  function renderTabs() {
+    document.getElementById("tabs").innerHTML = TABS.map(t =>
+      '<button data-tab="' + t[0] + '" class="' + (state.tab === t[0] ? "on" : "") + '">' + t[1] +
+      '<span class="n">' + t[2] + "</span></button>").join("");
+    document.getElementById("filters").style.display = state.tab === "tree" ? "none" : "";
+  }
+
+  // ---------- 画面ツリー
+  const reachCache = {};
+  function reach(id) {
+    if (reachCache[id]) return reachCache[id];
+    const seen = new Set([id]), stack = [id];
+    while (stack.length) (outE[stack.pop()] || []).forEach(e => { if (!seen.has(e.t)) { seen.add(e.t); stack.push(e.t); } });
+    return (reachCache[id] = seen);
+  }
+  // レイアウトを表示しない場合は、レイアウトの子をクラスの子として扱う
+  function kids(id, path) {
+    const out = [];
+    const walk = (from, viaPrefix, guard) => childEdges(from).forEach(e => {
+      if (!state.showLayouts && e.t.startsWith("l:")) {
+        if (guard.has(e.t)) return;
+        walk(e.t, viaPrefix.concat(e.via[0] + " " + label(e.t)), new Set([...guard, e.t]));
+      } else {
+        out.push({ id: e.t, via: viaPrefix.length ? [viaPrefix.join(" › ")].concat(e.via) : e.via, edge: e });
+      }
+    });
+    walk(id, [], new Set(path));
+    const seen = new Set();
+    return out.filter(k => !seen.has(k.id) && seen.add(k.id));
+  }
+
+  function nodeEl(id, via, path, depth, autoDepth) {
+    const n = nodes[id];
+    const el = document.createElement("div");
+    el.className = "node";
+    const cyc = path.has(id);
+    const ch = cyc ? [] : kids(id, path);
+    const r = document.createElement("div");
+    r.className = "r" + (state.sel === id ? " sel" : "");
+    r.dataset.id = id;
+    r.innerHTML = '<span class="tg">' + (ch.length ? "▶" : "") + "</span>" + badge(n) +
+      (n.launcher ? '<span class="badge launch" title="ランチャー">起動</span>' : "") + nameHtml(n) + screens(n) +
+      (via ? vias(via) : "") + (cyc ? '<span class="cyc">↻ 上位と同じ（循環）</span>' : "");
+    el.appendChild(r);
+    if (ch.length) {
+      const box = document.createElement("div");
+      box.className = "kids";
+      box.style.display = "none";
+      el.appendChild(box);
+      const tg = r.firstChild;
+      let built = false;
+      const open = (on, auto) => {
+        if (on && !built) {
+          const p2 = new Set(path); p2.add(id);
+          ch.forEach(k => box.appendChild(nodeEl(k.id, k.via, p2, depth + 1, auto)));
+          built = true;
+        }
+        box.style.display = on ? "" : "none";
+        tg.textContent = on ? "▼" : "▶";
+      };
+      el._open = open;
+      tg.addEventListener("click", ev => { ev.stopPropagation(); open(box.style.display === "none", 0); });
+      if (depth < autoDepth) open(true, autoDepth);
+    }
+    return el;
+  }
+
+  function renderTree(autoDepth) {
+    const tb = document.getElementById("toolbar");
+    tb.innerHTML = '<button id="exAll">すべて展開</button><button id="coAll">すべて折りたたむ</button>' +
+      '<label class="chk" style="margin-left:8px"><input type="checkbox" id="showLayouts"' + (state.showLayouts ? " checked" : "") +
+      "> レイアウトを表示</label>" +
+      '<span class="hint">▶ をクリックで開閉、名前をクリックで詳細を表示します</span>';
+    document.getElementById("exAll").onclick = () => renderTree(30);
+    document.getElementById("coAll").onclick = () => renderTree(0);
+    document.getElementById("showLayouts").onchange = ev => { state.showLayouts = ev.target.checked; renderTree(); };
+
+    const t = terms();
+    const searching = t.length > 0;
+    if (autoDepth === undefined) autoDepth = searching ? 30 : 3;
+    const v = document.getElementById("view");
+    v.innerHTML = "";
+    const sections = [["Activity", DATA.roots], ["Activity から到達しないもの", DATA.orphanRoots]];
+    let shown = 0;
+    sections.forEach(([title, roots]) => {
+      const rs = searching ? roots.filter(r => [...reach(r)].some(id => matches(id, t))) : roots;
+      if (!rs.length) return;
+      const h = document.createElement("div");
+      h.className = "sec";
+      h.textContent = title + "（" + rs.length + "）";
+      v.appendChild(h);
+      rs.forEach(r => v.appendChild(nodeEl(r, null, new Set(), 0, autoDepth)));
+      shown += rs.length;
+    });
+    if (searching) {
+      // 一致しない行を薄くする
+      v.querySelectorAll(".node").forEach(el => {
+        const id = el.firstChild.dataset.id;
+        if (!matches(id, t)) el.classList.add("dim");
+      });
+    }
+    if (!shown) v.innerHTML = '<div class="empty">該当するものがありません</div>';
+  }
+
+  // ---------- 一覧
+  function passes(n) {
+    if (!state.kinds.has(n.type === "layout" ? "layout" : n.kind)) return false;
+    if (state.onlyScreen && !n.screen.length) return false;
+    const t = terms();
+    return !t.length || matches(n.id, t);
+  }
+  function edgeList(es, key, withVia) {
+    if (!es.length) return "";
+    return '<div class="items">' + es.map(e => "<div>" + badgeMini(e[key]) + " " + hl(label(e[key])) +
+      (withVia ? " " + vias(e.via) : "") + "</div>").join("") + "</div>";
+  }
+  const badgeMini = id => { const n = nodes[id]; return n.type === "layout" ? '<span class="badge layout">L</span>'
+                                                  : '<span class="badge ' + n.kind + '" title="' + esc(KIND_LABEL[n.kind]) + '">' + MINI[n.kind] + "</span>"; };
+  const MINI = { activity: "A", fragment: "F", dialog: "D", view: "V", adapter: "Ad", viewholder: "VH", other: "他" };
+  function sortRows(rows, key, dir, getters) {
+    const g = getters[key];
+    return rows.sort((a, b) => { const x = g(a), y = g(b); return (x < y ? -1 : x > y ? 1 : 0) * dir || a.name.localeCompare(b.name); });
+  }
+  function th(tab, key, text) {
+    const s = state.sort[tab];
+    const arrow = s[0] === key ? (s[1] > 0 ? " ▲" : " ▼") : "";
+    return '<th class="sort" data-sort="' + tab + ":" + key + '">' + text + arrow + "</th>";
+  }
+
+  function renderClasses() {
+    document.getElementById("toolbar").innerHTML = '<span class="hint">行をクリックすると詳細を表示します。見出しをクリックすると並べ替えます。</span>';
+    const getters = { kind: c => KIND_IDS.indexOf(c.kind), name: c => c.name.toLowerCase(),
+                      screen: c => c.screen.length ? c.screen[0].name : "￿", module: c => c.module, file: c => c.file };
+    const rows = sortRows(DATA.classes.filter(passes), state.sort.classes[0], state.sort.classes[1], getters);
+    const v = document.getElementById("view");
+    if (!rows.length) { v.innerHTML = '<div class="empty">該当するクラスがありません</div>'; return; }
+    v.innerHTML = '<table class="grid"><thead><tr>' + th("classes", "kind", "種類") + th("classes", "name", "クラス") +
+      th("classes", "screen", "画面名") + "<th>レイアウト</th><th>子のクラス（コード）</th><th>使われている場所</th>" +
+      th("classes", "module", "モジュール") + th("classes", "file", "ファイル") + "</tr></thead><tbody>" +
+      rows.map(c => {
+        const outs = outE[c.id] || [];
+        return '<tr data-id="' + esc(c.id) + '" class="' + (state.sel === c.id ? "sel" : "") + '"><td>' + badge(c) +
+          (c.launcher ? ' <span class="badge launch">起動</span>' : "") + '</td><td class="nm-cell">' + hl(c.name) + "</td><td>" + screens(c) + layoutScreens(c) +
+          "</td><td>" + edgeList(outs.filter(e => e.t.startsWith("l:")), "t", true) +
+          "</td><td>" + edgeList(outs.filter(e => e.t.startsWith("c:")), "t", false) +
+          "</td><td>" + edgeList(inE[c.id] || [], "f", false) + "</td><td>" + esc(c.module) +
+          '</td><td class="path">' + hl(c.file) + ":" + c.line + "</td></tr>";
+      }).join("") + "</tbody></table>";
+  }
+
+  function renderLayouts() {
+    document.getElementById("toolbar").innerHTML = '<span class="hint">修飾子違い（layout-land など）の同名レイアウトは 1 行にまとめています。</span>';
+    const getters = { name: l => l.name, screen: l => l.screen.length ? l.screen[0].name : "￿",
+                      used: l => -(inE[l.id] || []).length, module: l => l.modules.join(",") };
+    const rows = sortRows(DATA.layouts.filter(passes), state.sort.layouts[0], state.sort.layouts[1], getters);
+    const v = document.getElementById("view");
+    if (!rows.length) { v.innerHTML = '<div class="empty">該当するレイアウトがありません</div>'; return; }
+    v.innerHTML = '<table class="grid"><thead><tr>' + th("layouts", "name", "レイアウト") + th("layouts", "screen", "画面名") +
+      "<th>使用しているクラス</th><th>含むレイアウト</th>" + th("layouts", "used", "使われている場所") +
+      "<th>バリアント</th>" + th("layouts", "module", "モジュール") + "</tr></thead><tbody>" +
+      rows.map(l => {
+        const outs = outE[l.id] || [];
+        return '<tr data-id="' + esc(l.id) + '" class="' + (state.sel === l.id ? "sel" : "") + '"><td class="nm-cell">' +
+          hl(l.name + ".xml") + (l.dataBinding ? ' <span class="via">DataBinding</span>' : "") + "</td><td>" + screens(l) + "</td><td>" +
+          edgeList(outs.filter(e => e.t.startsWith("c:")), "t", false) +
+          (l.external.length ? '<div class="ext">' + l.external.map(x => esc(x.split(".").pop())).join(", ") + "</div>" : "") +
+          "</td><td>" + edgeList(outs.filter(e => e.t.startsWith("l:")), "t", true) +
+          "</td><td>" + edgeList(inE[l.id] || [], "f", true) + "</td><td>" +
+          l.variants.map(x => esc(x.qualifier ? "layout-" + x.qualifier : "layout")).join("<br>") +
+          "</td><td>" + esc(l.modules.join(", ")) + "</td></tr>";
+      }).join("") + "</tbody></table>";
+  }
+
+  function renderOrphans() {
+    document.getElementById("toolbar").innerHTML = '<span class="hint">関連付けが見つからなかったものです。Compose やコードだけで UI を作っているもの、解析で追えない書き方のもの、本当に使われていないものが含まれます。</span>';
+    const block = (title, desc, list) => {
+      const rows = list.filter(passes);
+      return '<div class="sec">' + esc(title) + "（" + rows.length + "）</div>" + '<div class="hint" style="margin-bottom:6px">' + esc(desc) + "</div>" +
+        (rows.length ? '<table class="grid"><tbody>' + rows.map(n =>
+          '<tr data-id="' + esc(n.id) + '"><td style="width:90px">' + badge(n) + '</td><td class="nm-cell">' +
+          hl(n.type === "layout" ? n.name + ".xml" : n.name) + "</td><td>" + screens(n) + '</td><td class="path">' +
+          esc(n.type === "layout" ? n.variants.map(x => x.path).join(", ") : n.file + ":" + n.line) + "</td></tr>").join("") +
+          "</tbody></table>" : '<div class="empty" style="padding:4px 0 8px">なし</div>');
+    };
+    document.getElementById("view").innerHTML =
+      block("レイアウトが見つからない Activity / Fragment / Dialog", "setContentView などでレイアウトを使っている箇所が見つかりませんでした。基底クラスでレイアウトを決めている場合もここに出ます。", noLayout) +
+      block("どこからも使われていないレイアウト", "クラスからも、ほかのレイアウトからも参照が見つかりませんでした。", unusedLayouts) +
+      block("Activity から到達しないクラス", "Activity から、レイアウトやコードの参照をたどっても到達しませんでした。基底クラスや、Navigation で表示する Fragment などが含まれます。", unreached);
+  }
+
+  // ---------- 詳細
+  function refHtml(e, key) {
+    return '<div class="ref"><div class="row">' + badgeMini(e[key]) + nodeLink(e[key]) + " " + vias(e.via) + "</div>" +
+      e.refs.map(r => '<div class="path">' + esc(r.via) + ": " + esc(r.file) + ":" + r.line + "</div>").join("") + "</div>";
+  }
+  function showDetail(id) {
+    state.sel = id;
+    const n = nodes[id];
+    const d = document.getElementById("detail");
+    if (!n) { d.classList.remove("open"); return; }
+    const outs = (outE[id] || []), ins = (inE[id] || []);
+    let h = '<button class="close" id="dclose">×</button>' + '<div class="row">' + badge(n) +
+      (n.launcher ? '<span class="badge launch">起動</span>' : "") + "</div>" +
+      "<h3>" + esc(n.type === "layout" ? n.name + ".xml" : n.name) + "</h3>";
+    if (n.screen.length) {
+      h += "<h2>画面名（コメント）</h2>" + n.screen.map(s => '<div class="row"><span class="screen">' + esc(s.name) +
+        '</span><span class="path">' + esc((s.file || n.file || "") + ":" + s.line) + '</span></div><pre class="cm">' + esc(s.text) + "</pre>").join("");
+    }
+    h += '<dl class="dl">';
+    if (n.type === "class") {
+      h += "<dt>完全修飾名</dt><dd>" + esc(n.fqn) + "</dd><dt>ファイル</dt><dd>" + esc(n.file) + ":" + n.line + "</dd>" +
+        "<dt>モジュール</dt><dd>" + esc(n.module) + "</dd>" +
+        (n.chain.length ? "<dt>継承</dt><dd>" + n.chain.map(esc).join(" → ") + "</dd>" : "");
+    } else {
+      h += "<dt>ファイル</dt><dd>" + n.variants.map(x => esc(x.path)).join("<br>") + "</dd>" +
+        "<dt>ルート要素</dt><dd>" + esc(n.root || "") + (n.dataBinding ? "（DataBinding）" : "") + "</dd>" +
+        "<dt>モジュール</dt><dd>" + esc(n.modules.join(", ")) + "</dd>";
+      if (n.external.length) h += "<dt>外部のクラス</dt><dd>" + n.external.map(esc).join("<br>") + "</dd>";
+    }
+    h += "</dl>";
+    const sect = (title, es, key) => es.length ? "<h2>" + title + "（" + es.length + "）</h2>" + es.map(e => refHtml(e, key)).join("") : "";
+    if (n.type === "class") {
+      h += sect("レイアウト", outs.filter(e => e.t.startsWith("l:")), "t");
+      h += sect("子のクラス（コードで生成・表示）", outs.filter(e => e.t.startsWith("c:")), "t");
+    } else {
+      h += sect("使用しているクラス", outs.filter(e => e.t.startsWith("c:")), "t");
+      h += sect("含むレイアウト", outs.filter(e => e.t.startsWith("l:")), "t");
+    }
+    h += sect("使われている場所", ins, "f");
+    h += '<h2>操作</h2><button id="findTree">画面ツリーで探す</button>';
+    d.innerHTML = h;
+    d.classList.add("open");
+    document.getElementById("dclose").onclick = () => { state.sel = null; d.classList.remove("open"); markSel(); };
+    document.getElementById("findTree").onclick = () => {
+      state.tab = "tree"; state.q = n.type === "layout" ? n.name + ".xml" : n.name;
+      document.getElementById("q").value = state.q; render();
+    };
+    markSel();
+  }
+  function markSel() {
+    document.querySelectorAll("#view .sel").forEach(e => e.classList.remove("sel"));
+    if (!state.sel) return;
+    document.querySelectorAll('#view [data-id="' + CSS.escape(state.sel) + '"]').forEach(e => e.classList.add("sel"));
+  }
+
+  // ---------- イベント
+  function render() {
+    renderTabs();
+    if (state.tab === "tree") renderTree();
+    else if (state.tab === "classes") renderClasses();
+    else if (state.tab === "layouts") renderLayouts();
+    else renderOrphans();
+    markSel();
+  }
+  document.getElementById("tabs").addEventListener("click", ev => {
+    const b = ev.target.closest("button[data-tab]");
+    if (b) { state.tab = b.dataset.tab; render(); }
+  });
+  let qTimer = null;
+  document.getElementById("q").addEventListener("input", ev => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { state.q = ev.target.value.trim(); render(); }, 150);
+  });
+  document.getElementById("kinds").addEventListener("change", ev => {
+    const k = ev.target.dataset.kind;
+    if (ev.target.checked) state.kinds.add(k); else state.kinds.delete(k);
+    render();
+  });
+  document.getElementById("onlyScreen").addEventListener("change", ev => { state.onlyScreen = ev.target.checked; render(); });
+  document.getElementById("view").addEventListener("click", ev => {
+    const s = ev.target.closest("th[data-sort]");
+    if (s) {
+      const [tab, key] = s.dataset.sort.split(":");
+      const cur = state.sort[tab];
+      state.sort[tab] = [key, cur[0] === key ? -cur[1] : 1];
+      render();
+      return;
+    }
+    const r = ev.target.closest("[data-id]");
+    if (r) showDetail(r.dataset.id);
+  });
+  document.getElementById("detail").addEventListener("click", ev => {
+    const a = ev.target.closest("[data-go]");
+    if (a) showDetail(a.dataset.go);
+  });
+  render();
+})();
+</script>
+</body>
+</html>
