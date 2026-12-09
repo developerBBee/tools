@@ -1,0 +1,52 @@
+apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
+
+android {
+    namespace 'com.example.shop'
+    compileSdkVersion 33
+
+    defaultConfig {
+        applicationId "com.example.shop"
+        buildConfigField "String", "API_URL", "\"https://api.example.com/v1/\""
+    }
+
+    flavorDimensions "tier", "env"
+    productFlavors {
+        free {
+            dimension "tier"
+        }
+        paid {
+            dimension "tier"
+        }
+        dev {
+            dimension "env"
+            buildConfigField "String", "API_URL", "\"https://dev.example.com/v1/\""
+        }
+        prod {
+            dimension "env"
+        }
+    }
+
+    buildTypes {
+        debug { }
+        staging {
+            initWith debug
+        }
+        release {
+            minifyEnabled true
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs += 'src/legacy/java'
+        }
+        free {
+            java.srcDirs = ['flavors/free/java']
+        }
+    }
+}
+
+dependencies {
+    compile project(':core')
+}
