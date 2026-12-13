@@ -1,0 +1,195 @@
+{
+ "files": {
+  "app/src/androidTest/java/com/example/app/ExampleInstrumentedTest.kt": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "template-test"
+   ]
+  },
+  "app/src/androidTest/java/com/example/app/MainActivityTest.kt": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 1,
+   "rules": []
+  },
+  "app/src/androidTest/java/com/example/app/MockInAndroidTest.kt": {
+   "status": "suspect",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "missing-dependency",
+    "subject-missing"
+   ]
+  },
+  "app/src/androidTest/java/com/example/app/OldActivityTest.java": {
+   "status": "suspect",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "android-test-base",
+    "missing-resource",
+    "subject-missing"
+   ]
+  },
+  "app/src/androidTest/java/com/example/app/ScreenshotHelper.kt": {
+   "status": "ok",
+   "kind": "helper",
+   "tests": 0,
+   "rules": []
+  },
+  "app/src/test/java/com/example/app/ExampleUnitTest.kt": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "template-test"
+   ]
+  },
+  "app/src/test/java/com/example/app/LegacyCalcTest.java": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "junit3",
+    "subject-missing"
+   ]
+  },
+  "app/src/test/java/com/example/app/MainBindingTest.kt": {
+   "status": "broken",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "missing-generated",
+    "subject-missing",
+    "synthetics"
+   ]
+  },
+  "app/src/test/java/com/example/app/ProfileScreenTest.kt": {
+   "status": "disabled",
+   "kind": "test",
+   "tests": 2,
+   "rules": [
+    "ignored",
+    "subject-missing"
+   ]
+  },
+  "app/src/test/java/com/example/app/ScreenshotUsageTest.kt": {
+   "status": "broken",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "invisible-class",
+    "subject-missing"
+   ]
+  },
+  "app/src/test/java/com/example/app/UserFlowTest.kt": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 0,
+   "rules": [
+    "no-tests"
+   ]
+  },
+  "app/src/test/java/com/example/app/settings/OldSettingsTest.java": {
+   "status": "broken",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "missing-instance-member",
+    "subject-missing",
+    "support-library",
+    "unresolved-import"
+   ]
+  },
+  "app/src/test/java/com/example/app/settings/SettingsViewModelTest.java": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 1,
+   "rules": []
+  },
+  "app/src/test/java/com/example/app/ui/HomeFragmentTest.kt": {
+   "status": "suspect",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "android-in-unit-test",
+    "missing-dependency"
+   ]
+  },
+  "app/src/test/java/com/example/app/user/UserRepositoryLegacyTest.kt": {
+   "status": "broken",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "missing-instance-member",
+    "missing-member",
+    "missing-resource",
+    "unresolved-import",
+    "unresolved-type"
+   ]
+  },
+  "app/src/test/java/com/example/app/user/UserRepositoryTest.kt": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 2,
+   "rules": []
+  },
+  "app/src/test/java/com/example/app/util/TestData.kt": {
+   "status": "ok",
+   "kind": "helper",
+   "tests": 0,
+   "rules": []
+  },
+  "core/src/androidTest/java/com/example/core/CoreInstrumentedTest.kt": {
+   "status": "suspect",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "missing-dependency",
+    "subject-missing"
+   ]
+  },
+  "core/src/test/java/com/example/core/CalculatorOldTest.kt": {
+   "status": "suspect",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "missing-instance-member"
+   ]
+  },
+  "core/src/test/java/com/example/core/CalculatorTest.kt": {
+   "status": "suspect",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "junit5-not-enabled",
+    "missing-dependency"
+   ]
+  },
+  "core/src/test/java/com/example/core/LoggerTest.java": {
+   "status": "ok",
+   "kind": "test",
+   "tests": 1,
+   "rules": []
+  },
+  "feature-login/src/test/java/com/example/feature/login/LoginViewModelTest.kt": {
+   "status": "broken",
+   "kind": "test",
+   "tests": 1,
+   "rules": [
+    "unresolved-import"
+   ]
+  }
+ },
+ "sets": {
+  ":app/androidTest": [],
+  ":app/test": [],
+  ":core/androidTest": [
+   "no-instrumentation-runner"
+  ],
+  ":core/test": [],
+  ":feature-login/test": []
+ }
+}

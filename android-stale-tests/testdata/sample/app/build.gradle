@@ -1,0 +1,21 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.example.app'
+    defaultConfig {
+        applicationId "com.example.app"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildFeatures { viewBinding true }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    testImplementation libs.junit
+    testImplementation libs.mockk
+    testImplementation libs.truth
+    androidTestImplementation libs.bundles.androidtest
+}
