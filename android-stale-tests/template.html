@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>メンテされていないテスト</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3; --hover: #f3f6fb; --sel: #e6effa;
+    --text: #191919; --text2: #666666; --text3: #999999; --accent: #2370cd;
+    --broken: #c8312c; --suspect: #d96c00; --disabled: #7a6ad8; --ok: #2e8540;
+    --error: #c8312c; --warning: #d96c00; --info: #6b7a8c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+         color: var(--text); background: var(--page); overflow: hidden; }
+  aside { background: var(--surface); overflow-y: auto; flex: none; width: 280px; border-right: 1px solid var(--line);
+          padding: 12px 14px 24px; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  h1 { font-size: 16px; margin: 0 0 2px; word-break: break-all; }
+  h2 { font-size: 12px; margin: 16px 0 6px; color: var(--text2); font-weight: 600; display: flex; align-items: center; }
+  h2 a { margin-left: auto; font-weight: 400; font-size: 11px; }
+  .meta { color: var(--text2); font-size: 12px; word-break: break-all; }
+  .hint { color: var(--text2); font-size: 11px; }
+  label { cursor: pointer; user-select: none; }
+  input[type=search] { width: 100%; padding: 5px 7px; border: 1px solid #ccc; border-radius: 4px; font: inherit;
+                       background: #fff; color: var(--text); }
+  button { font: inherit; padding: 3px 9px; border: 1px solid #ccc; border-radius: 4px; background: #fff;
+           cursor: pointer; color: var(--text); }
+  button:hover { background: #f1f1f1; }
+  .chk { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  .chk .n { margin-left: auto; color: var(--text2); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .chk .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chk.zero { color: var(--text3); }
+  a.link { color: var(--accent); cursor: pointer; text-decoration: none; }
+  a.link:hover { text-decoration: underline; }
+  mark { background: #ffe066; color: inherit; padding: 0; }
+
+  .badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: #fff; border-radius: 3px;
+           padding: 0 5px; white-space: nowrap; line-height: 17px; }
+  .st-broken { background: var(--broken); } .st-suspect { background: var(--suspect); }
+  .st-disabled { background: var(--disabled); } .st-ok { background: var(--ok); }
+  .sev { display: inline-block; font-size: 10.5px; font-weight: 600; border-radius: 3px; padding: 0 5px;
+         line-height: 16px; border: 1px solid; white-space: nowrap; background: #fff; }
+  .sev-error { color: var(--error); border-color: var(--error); }
+  .sev-warning { color: var(--warning); border-color: var(--warning); }
+  .sev-info { color: var(--info); border-color: #b5bfcb; }
+  .kind { display: inline-block; font-size: 10.5px; color: var(--text2); border: 1px dashed #bbb; border-radius: 3px;
+          padding: 0 4px; line-height: 15px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+
+  #top { padding: 12px 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+  #cards { display: flex; gap: 8px; flex-wrap: wrap; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-width: 110px; background: #fff;
+          border-top: 3px solid #999; cursor: pointer; user-select: none; }
+  .card.off { opacity: .4; }
+  .card.static { cursor: default; }
+  .card .num { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card .lbl { font-size: 11.5px; color: var(--text2); white-space: nowrap; }
+  #tabs { display: flex; gap: 2px; margin-top: 10px; }
+  #tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+                 padding: 6px 12px; color: var(--text2); }
+  #tabs button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  #tabs .n { font-size: 11px; color: var(--text2); margin-left: 3px; font-weight: 400; }
+  #toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 16px; background: var(--surface);
+             border-bottom: 1px solid var(--line); flex-wrap: wrap; min-height: 41px; }
+  #toolbar .sp { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--sel); border-radius: 10px;
+          padding: 0 4px 0 9px; font-size: 12px; }
+  .chip button { border: 0; background: transparent; padding: 0 4px; color: var(--text2); }
+  #view { flex: 1; overflow: auto; padding: 10px 16px 40px; }
+
+  table.grid { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); font-size: 12px; }
+  table.grid th { position: sticky; top: -10px; background: var(--page); text-align: left; font-weight: 600;
+                  padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; z-index: 1; }
+  table.grid th.sort { cursor: pointer; user-select: none; }
+  table.grid th.sort:hover { color: var(--accent); }
+  table.grid th.num, table.grid td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.grid td { padding: 5px 8px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
+  table.grid tr.row { cursor: pointer; }
+  table.grid tr.row:hover td { background: var(--hover); }
+  table.grid tr.row.open td { background: var(--sel); }
+  td .p { font-weight: 600; word-break: break-all; }
+  td .sub { color: var(--text3); font-size: 11px; word-break: break-all; }
+  td .counts { display: flex; gap: 3px; flex-wrap: wrap; }
+  td.msg { color: var(--text2); max-width: 520px; }
+  tr.detail td { background: #fbfbfb; padding: 6px 12px 12px 36px; cursor: default; }
+  .fd { display: grid; grid-template-columns: 62px 190px 48px 1fr; gap: 2px 10px; align-items: baseline;
+        padding: 4px 0; border-bottom: 1px dashed #eee; }
+  .fd:last-child { border-bottom: 0; }
+  .fd .ln { color: var(--text3); text-align: right; font-variant-numeric: tabular-nums; }
+  .fd .rl { color: var(--text2); font-size: 11.5px; }
+  .fd code { grid-column: 4; display: block; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+             background: #f3f3f3; border-radius: 3px; padding: 2px 6px; white-space: pre-wrap; word-break: break-all;
+             color: #333; }
+  .bar { display: flex; height: 12px; width: 180px; border-radius: 3px; overflow: hidden; background: #eee; }
+  .bar span { display: block; height: 100%; }
+  .empty { color: var(--text2); padding: 30px; text-align: center; }
+  .desc { color: var(--text2); font-size: 11.5px; }
+  .warn { background: #fff4d6; color: #6b4a00; border-radius: 4px; padding: 6px 10px; margin: 8px 0; font-size: 12px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+  <h2>検索</h2>
+  <input type="search" id="q" placeholder="ファイル名・内容（/ で移動）">
+  <h2>検出ルール <a class="link" id="rulesClear">解除</a></h2>
+  <div id="fRules"></div>
+  <div class="hint">選ぶと、そのルールで検出されたファイルだけを表示します</div>
+  <h2>種類</h2>
+  <div id="fKinds"></div>
+  <h2>ソースセット</h2>
+  <div id="fSets"></div>
+  <h2>モジュール</h2>
+  <div id="fModules"></div>
+</aside>
+<main>
+  <div id="top">
+    <div id="cards"></div>
+    <div id="tabs">
+      <button data-tab="files" class="on">ファイル<span class="n" id="nFiles"></span></button>
+      <button data-tab="sets">ソースセット別<span class="n" id="nSets"></span></button>
+      <button data-tab="rules">ルール別<span class="n" id="nRules"></span></button>
+    </div>
+  </div>
+  <div id="toolbar"></div>
+  <div id="view"></div>
+</main>
+<script>
+const DATA = /*__STALE_TESTS_DATA__*/null;
+(function () {
+  "use strict";
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+  const META = DATA.meta, FILES = DATA.files, SETS = DATA.sets;
+  const RULES = {}; META.rules.forEach(r => RULES[r.id] = r);
+  const STATUS = {}; META.statuses.forEach(s => STATUS[s.id] = s);
+  const STATUS_ORDER = META.statuses.map(s => s.id);
+  const SEV_LABEL = {error: "エラー", warning: "警告", info: "情報"};
+  const SEV_ORDER = {error: 0, warning: 1, info: 2};
+  const SETKIND_LABEL = {test: "test（ローカル）", androidTest: "androidTest（端末）", shared: "共有（sharedTest など）"};
+  const KIND_LABEL = {test: "テスト", helper: "ヘルパー（テストなし）"};
+
+  FILES.forEach((f, i) => {
+    f.id = i;
+    f.cnt = {error: 0, warning: 0, info: 0};
+    f.findings.forEach(x => f.cnt[x.sev]++);
+    f.hay = (f.path + " " + f.module + " " + f.findings.map(x => x.msg + " " + x.code).join(" ")).toLowerCase();
+  });
+
+  const state = {
+    tab: "files",
+    status: new Set(["broken", "suspect", "disabled"]),
+    rules: new Set(),
+    kinds: new Set(["test"]),
+    setKinds: new Set(Object.keys(SETKIND_LABEL)),
+    modules: new Set(FILES.map(f => f.module)),
+    setFilter: null,          // {module, set}
+    q: "",
+    sort: {key: "status", dir: 1},
+    open: new Set(),
+  };
+
+  // ---------- サイドバー ----------
+  $("#title").textContent = META.title;
+  document.title = META.title + " — メンテされていないテスト";
+  $("#meta").innerHTML = esc(META.root) + "<br>" + esc(META.generated) + " / ソース " + META.sources + " ファイル" +
+    (META.androidx ? " / AndroidX" : "") + (META.git ? " / git の履歴あり" : "") +
+    META.warnings.map(w => '<div class="warn">' + esc(w) + "</div>").join("");
+
+  function checklist(el, items, set, onChange) {
+    el.innerHTML = items.map(it =>
+      '<label class="chk' + (it.n ? "" : " zero") + '"><input type="checkbox" value="' + esc(it.id) + '"' +
+      (set.has(it.id) ? " checked" : "") + ">" + (it.pre || "") + '<span class="lbl" title="' + esc(it.title || it.label) +
+      '">' + esc(it.label) + '</span><span class="n">' + it.n + "</span></label>").join("");
+    el.querySelectorAll("input").forEach(inp => inp.addEventListener("change", () => {
+      inp.checked ? set.add(inp.value) : set.delete(inp.value);
+      onChange && onChange();
+      render();
+    }));
+  }
+  function count(fn) { return FILES.filter(fn).length; }
+  function buildSide() {
+    checklist($("#fRules"), META.rules.filter(r => r.files).map(r => ({
+      id: r.id, label: r.label, title: r.desc, n: r.files,
+      pre: '<span class="sev sev-' + r.sev + '">' + SEV_LABEL[r.sev] + "</span>"})), state.rules);
+    checklist($("#fKinds"), Object.keys(KIND_LABEL).map(k => ({id: k, label: KIND_LABEL[k], n: count(f => f.kind === k)})), state.kinds);
+    checklist($("#fSets"), Object.keys(SETKIND_LABEL).map(k => ({id: k, label: SETKIND_LABEL[k], n: count(f => f.setKind === k)}))
+      .filter(x => x.n), state.setKinds);
+    const mods = [...new Set(FILES.map(f => f.module))].sort();
+    checklist($("#fModules"), mods.map(m => ({id: m, label: m, n: count(f => f.module === m)})), state.modules);
+  }
+  $("#rulesClear").addEventListener("click", () => { state.rules.clear(); buildSide(); render(); });
+
+  // ---------- 絞り込み ----------
+  function baseFilter(f) {
+    if (!state.kinds.has(f.kind) || !state.setKinds.has(f.setKind) || !state.modules.has(f.module)) return false;
+    if (state.setFilter && (f.module !== state.setFilter.module || f.set !== state.setFilter.set)) return false;
+    if (state.rules.size && !f.findings.some(x => state.rules.has(x.rule))) return false;
+    if (state.q) { const terms = state.q.toLowerCase().split(/\s+/).filter(Boolean); if (!terms.every(t => f.hay.includes(t))) return false; }
+    return true;
+  }
+  function visibleFiles() { return FILES.filter(f => baseFilter(f) && state.status.has(f.status)); }
+
+  // ---------- カード ----------
+  function renderCards() {
+    const base = FILES.filter(baseFilter);
+    const colors = {broken: "var(--broken)", suspect: "var(--suspect)", disabled: "var(--disabled)", ok: "var(--ok)"};
+    let html = STATUS_ORDER.map(s =>
+      '<div class="card' + (state.status.has(s) ? "" : " off") + '" data-st="' + s + '" style="border-top-color:' + colors[s] +
+      '"><div class="num">' + base.filter(f => f.status === s).length + '</div><div class="lbl">' + esc(STATUS[s].label) + "</div></div>").join("");
+    html += '<div class="card static" style="border-top-color:#999"><div class="num">' +
+      base.reduce((a, f) => a + f.tests, 0) + '</div><div class="lbl">テストメソッド</div></div>';
+    $("#cards").innerHTML = html;
+    $("#cards").querySelectorAll(".card[data-st]").forEach(c => c.addEventListener("click", () => {
+      const s = c.dataset.st; state.status.has(s) ? state.status.delete(s) : state.status.add(s); render();
+    }));
+  }
+
+  // ---------- ツールバー ----------
+  function renderToolbar() {
+    let html = "";
+    if (state.setFilter) html += '<span class="chip">' + esc(state.setFilter.module + " / " + state.setFilter.set) +
+      '<button id="clearSet" title="解除">×</button></span>';
+    if (state.tab === "files") {
+      html += '<span class="hint">行をクリックすると検出内容を表示します。上のカードで状態を切り替えます</span><span class="sp"></span>' +
+        '<button id="openAll">すべて開く</button><button id="closeAll">すべて閉じる</button><button id="csv">CSV</button>';
+    } else if (state.tab === "sets") {
+      html += '<span class="hint">行をクリックすると、そのソースセットのファイルを表示します（割合はテストファイルのみ）</span>';
+    } else {
+      html += '<span class="hint">行をクリックすると、そのルールで検出されたファイルを表示します</span>';
+    }
+    $("#toolbar").innerHTML = html;
+    const b = id => document.getElementById(id);
+    if (b("clearSet")) b("clearSet").onclick = () => { state.setFilter = null; render(); };
+    if (b("openAll")) b("openAll").onclick = () => { visibleFiles().forEach(f => f.findings.length && state.open.add(f.id)); render(); };
+    if (b("closeAll")) b("closeAll").onclick = () => { state.open.clear(); render(); };
+    if (b("csv")) b("csv").onclick = exportCsv;
+  }
+
+  // ---------- ファイル一覧 ----------
+  const SORTS = {
+    status: f => [STATUS_ORDER.indexOf(f.status), -f.cnt.error, -f.cnt.warning, f.path],
+    path: f => [f.path],
+    tests: f => [f.tests, f.path],
+    findings: f => [f.cnt.error * 10000 + f.cnt.warning * 100 + f.cnt.info, f.path],
+  };
+  function cmp(a, b) { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; }
+  function renderFiles() {
+    const rows = visibleFiles();
+    const key = SORTS[state.sort.key];
+    rows.sort((a, b) => cmp(key(a), key(b)) * (state.sort.key === "status" || state.sort.key === "path" ? state.sort.dir : -state.sort.dir));
+    if (!rows.length) return '<div class="empty">条件に合うファイルはありません</div>';
+    const th = (k, label, cls) => '<th class="sort' + (cls ? " " + cls : "") + '" data-sort="' + k + '">' + label +
+      (state.sort.key === k ? (state.sort.dir > 0 ? " ▲" : " ▼") : "") + "</th>";
+    let html = '<table class="grid"><thead><tr>' + th("status", "状態") + th("path", "ファイル") + th("tests", "テスト", "num") +
+      th("findings", "検出") + "<th>主な内容</th></tr></thead><tbody>";
+    for (const f of rows) {
+      const open = state.open.has(f.id);
+      const top = f.findings.filter(x => x.sev !== "info")[0] || f.findings[0];
+      const counts = ["error", "warning", "info"].filter(s => f.cnt[s]).map(s => '<span class="sev sev-' + s + '">' + SEV_LABEL[s] + " " + f.cnt[s] + "</span>").join("");
+      const name = f.path.split("/").pop();
+      html += '<tr class="row' + (open ? " open" : "") + '" data-id="' + f.id + '"><td><span class="badge st-' + f.status + '">' +
+        esc(STATUS[f.status].label) + "</span>" + (f.disabled && f.status !== "disabled" ? ' <span class="badge st-disabled">無効化</span>' : "") +
+        '</td><td><div class="p">' + hl(name) + (f.kind === "helper" ? ' <span class="kind">ヘルパー</span>' : "") +
+        '</div><div class="sub">' + esc(f.module) + " / " + esc(f.set) + " — " + hl(f.path) + "</div></td>" +
+        '<td class="num">' + (f.kotest ? "Kotest" : f.tests) + (f.ignored ? '<div class="sub">無効 ' + f.ignored + "</div>" : "") + "</td>" +
+        '<td><div class="counts">' + (counts || '<span class="sub">なし</span>') + "</div></td>" +
+        '<td class="msg">' + (top ? hl(top.msg) + (f.findings.length > 1 ? ' <span class="sub">ほか ' + (f.findings.length - 1) + " 件</span>" : "") : "") + "</td></tr>";
+      if (open) html += '<tr class="detail"><td colspan="5">' + findingsHtml(f.findings) + gitHtml(f) + "</td></tr>";
+    }
+    return html + "</tbody></table>";
+  }
+  function findingsHtml(list) {
+    if (!list.length) return '<div class="sub">検出されたものはありません</div>';
+    return list.map(x => '<div class="fd"><span class="sev sev-' + x.sev + '">' + SEV_LABEL[x.sev] + '</span><span class="rl" title="' +
+      esc(RULES[x.rule].desc) + '">' + esc(RULES[x.rule].label) + '</span><span class="ln">' + (x.line ? "L" + x.line : "") + "</span><span>" +
+      hl(x.msg) + "</span>" + (x.code ? "<code>" + hl(x.code) + "</code>" : "") + "</div>").join("");
+  }
+  function gitHtml(f) {
+    if (!META.git) return "";
+    const d = t => t ? new Date(t * 1000).toISOString().slice(0, 10) : "—";
+    return '<div class="sub" style="margin-top:6px">テストの最終更新: ' + d(f.gitTest) +
+      (f.subjectPath ? " / テスト対象（" + esc(f.subjectPath) + "）の最終更新: " + d(f.gitSubject) : "") + "</div>";
+  }
+  function hl(s) {
+    const terms = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+    let out = esc(s);
+    if (!terms.length) return out;
+    for (const t of terms) {
+      const re = new RegExp("(" + esc(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
+      out = out.replace(/(<[^>]*>)|([^<]+)/g, (m, tag, text) => tag || text.replace(re, "<mark>$1</mark>"));
+    }
+    return out;
+  }
+
+  // ---------- ソースセット別 ----------
+  function renderSets() {
+    const colors = {broken: "var(--broken)", suspect: "var(--suspect)", disabled: "var(--disabled)", ok: "var(--ok)"};
+    const rows = SETS.filter(s => state.modules.has(s.module) && state.setKinds.has(s.setKind));
+    if (!rows.length) return '<div class="empty">条件に合うソースセットはありません</div>';
+    let html = '<table class="grid"><thead><tr><th>モジュール</th><th>ソースセット</th><th class="num">テストファイル</th>' +
+      '<th class="num">ヘルパー</th><th class="num">テスト</th><th>状態</th><th class="num">壊れている可能性</th><th>ソースセットの検出</th></tr></thead><tbody>';
+    for (const s of rows) {
+      const total = s.files || 1;
+      const bar = STATUS_ORDER.map(k => s.status[k] ? '<span title="' + esc(STATUS[k].label) + " " + s.status[k] + '" style="width:' +
+        (s.status[k] / total * 100) + "%;background:" + colors[k] + '"></span>' : "").join("");
+      const legend = STATUS_ORDER.filter(k => s.status[k]).map(k => esc(STATUS[k].label) + " " + s.status[k]).join(" / ");
+      const pct = s.files ? Math.round((s.status.broken || 0) / s.files * 100) : 0;
+      html += '<tr class="row" data-mod="' + esc(s.module) + '" data-set="' + esc(s.set) + '"><td class="p">' + esc(s.module) +
+        "</td><td>" + esc(s.set) + ' <span class="sub">' + esc(SETKIND_LABEL[s.setKind] || s.setKind) + '</span></td><td class="num">' + s.files +
+        '</td><td class="num">' + s.helpers + '</td><td class="num">' + s.tests + '</td><td><div class="bar">' + bar + '</div><div class="sub">' +
+        legend + '</div></td><td class="num">' + pct + "%</td><td>" + s.findings.map(x => '<div><span class="sev sev-' + x.sev + '">' +
+        SEV_LABEL[x.sev] + "</span> " + esc(x.msg) + "</div>").join("") + "</td></tr>";
+    }
+    return html + "</tbody></table>";
+  }
+
+  // ---------- ルール別 ----------
+  function renderRules() {
+    const rules = META.rules.slice().sort((a, b) => (SEV_ORDER[a.sev] - SEV_ORDER[b.sev]) || (b.count - a.count));
+    let html = '<table class="grid"><thead><tr><th>重要度</th><th>ルール</th><th class="num">ファイル</th><th class="num">件数</th><th>説明</th></tr></thead><tbody>';
+    for (const r of rules) {
+      html += '<tr class="row" data-rule="' + r.id + '"' + (r.count ? "" : ' style="color:var(--text3)"') + '><td><span class="sev sev-' + r.sev + '">' +
+        SEV_LABEL[r.sev] + '</span></td><td class="p">' + esc(r.label) + '<div class="sub">' + r.id + '</div></td><td class="num">' + r.files +
+        '</td><td class="num">' + r.count + '</td><td class="desc">' + esc(r.desc) + "</td></tr>";
+    }
+    return html + "</tbody></table>";
+  }
+
+  // ---------- 描画 ----------
+  function render() {
+    renderCards();
+    renderToolbar();
+    $("#nFiles").textContent = visibleFiles().length;
+    $("#nSets").textContent = SETS.length;
+    $("#nRules").textContent = META.rules.filter(r => r.count).length;
+    document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
+    const view = $("#view");
+    view.innerHTML = state.tab === "files" ? renderFiles() : state.tab === "sets" ? renderSets() : renderRules();
+    if (state.tab === "files") {
+      view.querySelectorAll("th.sort").forEach(th => th.addEventListener("click", () => {
+        const k = th.dataset.sort;
+        state.sort = {key: k, dir: state.sort.key === k ? -state.sort.dir : 1};
+        render();
+      }));
+      view.querySelectorAll("tr.row").forEach(tr => tr.addEventListener("click", () => {
+        const id = +tr.dataset.id; state.open.has(id) ? state.open.delete(id) : state.open.add(id); render();
+      }));
+    } else if (state.tab === "sets") {
+      view.querySelectorAll("tr.row").forEach(tr => tr.addEventListener("click", () => {
+        state.setFilter = {module: tr.dataset.mod, set: tr.dataset.set}; state.tab = "files"; render();
+      }));
+    } else {
+      view.querySelectorAll("tr.row").forEach(tr => tr.addEventListener("click", () => {
+        state.rules = new Set([tr.dataset.rule]);
+        STATUS_ORDER.forEach(s => state.status.add(s));
+        state.kinds.add("helper");
+        state.tab = "files"; buildSide(); render();
+      }));
+    }
+  }
+  document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => { state.tab = b.dataset.tab; render(); }));
+  let timer = null;
+  $("#q").addEventListener("input", e => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value.trim(); render(); }, 120); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "/" && document.activeElement !== $("#q")) { e.preventDefault(); $("#q").focus(); }
+    if (e.key === "Escape" && document.activeElement === $("#q")) { $("#q").blur(); }
+  });
+
+  // ---------- CSV ----------
+  function exportCsv() {
+    const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+    const lines = [["状態", "種類", "モジュール", "ソースセット", "ファイル", "テスト数", "重要度", "ルール", "行", "内容", "コード"].map(q).join(",")];
+    for (const f of visibleFiles()) {
+      const head = [STATUS[f.status].label, f.kind === "test" ? "テスト" : "ヘルパー", f.module, f.set, f.path, f.tests];
+      const list = f.findings.length ? f.findings : [null];
+      for (const x of list) {
+        lines.push(head.concat(x ? [SEV_LABEL[x.sev], RULES[x.rule].label, x.line || "", x.msg, x.code] : ["", "", "", "", ""]).map(q).join(","));
+      }
+    }
+    const blob = new Blob(["\ufeff" + lines.join("\r\n")], {type: "text/csv"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "stale-tests.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  buildSide();
+  render();
+})();
+</script>
+</body>
+</html>

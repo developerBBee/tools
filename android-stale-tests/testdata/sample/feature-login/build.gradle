@@ -1,0 +1,11 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.example.feature.login'
+}
+
+dependencies {
+    testImplementation libs.junit
+}
