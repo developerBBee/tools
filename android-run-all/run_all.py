@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""
+android-run-all: このリポジトリの解析ツールを、1 つの Android プロジェクトに対してまとめて実行する。
+
+- Python 3.8+ 標準ライブラリのみで動作（追加インストール不要・ネットワーク通信なし）
+- 各ツールは、このリポジトリにあるスクリプトをそのまま子プロセスで実行する
+- 出力は <出力ルート>/<プロジェクト名>/<実行日時>/<ツール名>/ にまとめる
+  （出力ルートの既定は、このリポジトリの output/）
+- 実行日時のディレクトリには、各レポートへのリンクをまとめた index.html と summary.json を置く
+- android-code-metrics を先に実行し、その JSON を android-hotspots に渡す
+- 同じプロジェクトの前回の結果があれば、android-code-metrics と android-deprecation-scan の
+  --compare に自動で渡す（--no-compare で無効）
+- 対象プロジェクトのファイルは読むだけで、書き換えない
+
+使い方:
+    python3 run_all.py <プロジェクトのルート> [--name 名前] [--only TOOL,...] [--skip TOOL,...]
+                       [--exclude GLOB] [--exclude-tests] [--args TOOL=引数] [--output-root DIR] ...
+"""
+import argparse
+import datetime
+import html
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+DEFAULT_OUTPUT_ROOT = os.path.join(REPO_ROOT, "output")
+RUN_DIR_RE = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
+
+
+# 実行順に並べる。hotspots は code-metrics の JSON を使うので後ろに置く。
+# exclude_tests: True = --exclude-tests を渡せる / None = 渡さない（テストを含めないか、テストが対象のツール）
+TOOLS = [
+    {
+        "key": "code-metrics", "dir": "android-code-metrics", "script": "code_metrics.py",
+        "label": "コードの規模と複雑さ", "main": "code-metrics.html",
+        "outputs": [("-o", "code-metrics.html"), ("--json", "code-metrics.json"),
+                    ("--csv", "functions.csv"), ("--csv-files", "files.csv")],
+        "exclude_tests": True, "compare": "code-metrics.json",
+    },
+    {
+        "key": "deprecation-scan", "dir": "android-deprecation-scan", "script": "deprecation_scan.py",
+        "label": "非推奨 API・古い書き方", "main": "deprecation-report.html",
+        "outputs": [("-o", "deprecation-report.html"), ("--json", "deprecation.json"),
+                    ("--csv", "deprecation.csv")],
+        "exclude_tests": True, "compare": "deprecation.json",
+    },
+    {
+        "key": "unused-resources", "dir": "android-unused-resources", "script": "unused_resources.py",
+        "label": "未使用リソース", "main": "unused-resources.html",
+        "outputs": [("-o", "unused-resources.html"), ("--json", "unused-resources.json"),
+                    ("--csv", "unused-resources.csv")],
+        "exclude_tests": None,
+    },
+    {
+        "key": "depgraph", "dir": "android-depgraph", "script": "depgraph.py",
+        "label": "クラスの依存関係", "main": "depgraph.html",
+        "outputs": [("-o", "depgraph.html"), ("--json", "depgraph.json")],
+        "exclude_tests": None,
+    },
+    {
+        "key": "ui-files", "dir": "android-ui-files", "script": "ui_files.py",
+        "label": "画面と UI ファイル", "main": "ui-files.html",
+        "outputs": [("-o", "ui-files.html"), ("--json", "ui-files.json"), ("--csv", "ui-files.csv")],
+        "exclude_tests": None,
+    },
+    {
+        "key": "mermaid", "dir": "android-mermaid", "script": "mermaid_diagrams.py",
+        "label": "Mermaid の設計図・API ドキュメント", "main": "diagrams.html",
+        "outputs": [("-o", ".")], "fixed_args": ["--html", "-y"],
+        "exclude_tests": None,
+    },
+    {
+        "key": "stale-tests", "dir": "android-stale-tests", "script": "stale_tests.py",
+        "label": "メンテされていないテスト", "main": "stale-tests.html",
+        "outputs": [("-o", "stale-tests.html"), ("--json", "stale-tests.json"), ("--csv", "stale-tests.csv")],
+        "exclude_tests": None,
+    },
+    {
+        "key": "hotspots", "dir": "android-hotspots", "script": "hotspots.py",
+        "label": "ホットスポット（git の履歴）", "main": "hotspots.html",
+        "outputs": [("-o", "hotspots.html"), ("--json", "hotspots.json"), ("--csv", "hotspots.csv"),
+                    ("--csv-coupling", "coupling.csv")],
+        "exclude_tests": True, "needs_git": True,
+    },
+]
+TOOL_KEYS = [t["key"] for t in TOOLS]
+
+
+def parse_tool_list(value, option):
+    keys = [k.strip() for k in value.split(",") if k.strip()]
+    for k in keys:
+        if k not in TOOL_KEYS:
+            raise SystemExit("%s に不明なツール名があります: %s（使えるもの: %s）" % (option, k, ", ".join(TOOL_KEYS)))
+    return keys
+
+
+def parse_extra_args(values):
+    extra = {}
+    for v in values or []:
+        key, sep, rest = v.partition("=")
+        key = key.strip()
+        if not sep or key not in TOOL_KEYS:
+            raise SystemExit("--args は TOOL=引数 の形で指定してください（TOOL: %s）: %s" % (", ".join(TOOL_KEYS), v))
+        extra.setdefault(key, []).extend(shlex.split(rest))
+    return extra
+
+
+def safe_name(name):
+    """ディレクトリ名に使えない文字を _ に置き換える。"""
+    name = re.sub(r"[^\w.\-]+", "_", name, flags=re.UNICODE).strip("._")
+    return name or "project"
+
+
+def is_git_work_tree(path):
+    try:
+        r = subprocess.run(["git", "-C", path, "rev-parse", "--is-inside-work-tree"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    except OSError:
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "true"
+
+
+def make_run_dir(project_dir, now):
+    base = now.strftime("%Y%m%d-%H%M%S")
+    name, n = base, 1
+    while os.path.exists(os.path.join(project_dir, name)):
+        n += 1
+        name = "%s-%d" % (base, n)
+    return os.path.join(project_dir, name)
+
+
+def find_previous(project_dir, current_name, tool_key, filename):
+    """同じプロジェクトの前回以前の実行から、いちばん新しい tool_key/filename を探す。"""
+    try:
+        names = os.listdir(project_dir)
+    except OSError:
+        return None
+    for name in sorted((n for n in names if RUN_DIR_RE.match(n) and n != current_name), reverse=True):
+        if name > current_name:
+            continue
+        path = os.path.join(project_dir, name, tool_key, filename)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def build_command(tool, project, out_dir, args, extra, context):
+    cmd = [sys.executable, os.path.join(REPO_ROOT, tool["dir"], tool["script"]), project]
+    for opt, fname in tool["outputs"]:
+        cmd += [opt, out_dir if fname == "." else os.path.join(out_dir, fname)]
+    cmd += tool.get("fixed_args", [])
+    for g in args.exclude or []:
+        cmd += ["--exclude", g]
+    if args.exclude_tests and tool["exclude_tests"]:
+        cmd.append("--exclude-tests")
+    if args.title:
+        cmd += ["--title", args.title]
+    if tool.get("compare") and context.get("previous", {}).get(tool["key"]):
+        cmd += ["--compare", context["previous"][tool["key"]]]
+    if tool["key"] == "hotspots" and context.get("metrics_json"):
+        cmd += ["--metrics", context["metrics_json"]]
+    cmd += extra.get(tool["key"], [])
+    return cmd
+
+
+def list_files(out_dir):
+    files = []
+    for root, _dirs, names in os.walk(out_dir):
+        for n in names:
+            if n == "run.log":
+                continue
+            files.append(os.path.relpath(os.path.join(root, n), out_dir).replace(os.sep, "/"))
+    return sorted(files)
+
+
+def run_tool(cmd, out_dir):
+    """ツールを実行し、標準出力と標準エラーを out_dir/run.log に保存する。"""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    start = time.time()
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        code, output = r.returncode, r.stdout.decode("utf-8", errors="replace")
+    except OSError as e:
+        code, output = 127, "実行できませんでした: %s\n" % e
+    elapsed = time.time() - start
+    with open(os.path.join(out_dir, "run.log"), "w", encoding="utf-8") as f:
+        f.write("$ " + " ".join(shlex.quote(c) for c in cmd) + "\n\n")
+        f.write(output)
+        f.write("\n[終了コード %d / %.1f 秒]\n" % (code, elapsed))
+    return code, output, elapsed
+
+
+STATUS_LABEL = {"ok": "成功", "failed": "失敗", "skipped": "スキップ"}
+
+INDEX_CSS = """
+:root{--bg:#fff;--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--card:#f6f8fa;--ok:#1a7f37;--ng:#cf222e;--skip:#9a6700;--link:#0969da}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8d96a0;--line:#30363d;--card:#161b22;--ok:#3fb950;--ng:#f85149;--skip:#d29922;--link:#4493f8}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",Meiryo,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px}h1{font-size:22px;margin:0 0 4px}.meta{color:var(--muted);margin:0 0 20px}
+.meta code{font-size:12px}a{color:var(--link)}
+.card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:14px 16px;margin:0 0 12px}
+.head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.head h2{font-size:16px;margin:0}.tool{color:var(--muted);font-size:12px}
+.badge{font-size:12px;font-weight:600;padding:1px 8px;border-radius:10px;border:1px solid currentColor}
+.ok{color:var(--ok)}.failed{color:var(--ng)}.skipped{color:var(--skip)}.time{color:var(--muted);font-size:12px;margin-left:auto}
+.main{display:inline-block;margin:8px 0 4px;font-weight:600}.files{margin:4px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
+.note{color:var(--muted);font-size:13px;margin:6px 0 0;white-space:pre-wrap}
+"""
+
+
+def write_index(run_dir, summary):
+    e = html.escape
+    rows = []
+    for t in summary["tools"]:
+        st = t["status"]
+        parts = ['<section class="card"><div class="head"><h2>%s</h2><span class="tool">%s</span>'
+                 '<span class="badge %s">%s</span>' % (e(t["label"]), e(t["key"]), st, STATUS_LABEL[st])]
+        if t.get("seconds") is not None:
+            parts.append('<span class="time">%.1f 秒</span>' % t["seconds"])
+        parts.append("</div>")
+        main = t["key"] + "/" + t["main"]
+        if t["main"] in t.get("files", []):
+            parts.append('<a class="main" href="%s">レポートを開く</a>' % e(main))
+        others = [f for f in t.get("files", []) if f != t["main"]]
+        if others or st != "skipped":
+            links = ['<li><a href="%s">%s</a></li>' % (e(t["key"] + "/" + f), e(f)) for f in others]
+            if st != "skipped":
+                links.append('<li><a href="%s">run.log</a></li>' % e(t["key"] + "/run.log"))
+            parts.append('<ul class="files">%s</ul>' % "".join(links))
+        if t.get("note"):
+            parts.append('<p class="note">%s</p>' % e(t["note"]))
+        parts.append("</section>")
+        rows.append("".join(parts))
+    counts = {k: sum(1 for t in summary["tools"] if t["status"] == k) for k in STATUS_LABEL}
+    doc = """<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>%(title)s - 解析結果 %(run)s</title><style>%(css)s</style></head>
+<body><main><h1>%(title)s の解析結果</h1>
+<p class="meta">実行日時 %(started)s ・ 成功 %(ok)d / 失敗 %(failed)d / スキップ %(skipped)d ・ 合計 %(total).1f 秒<br>
+対象 <code>%(project)s</code></p>
+%(rows)s
+</main></body></html>
+""" % {"title": e(summary["name"]), "run": e(summary["run"]), "css": INDEX_CSS, "started": e(summary["started"]),
+       "ok": counts["ok"], "failed": counts["failed"], "skipped": counts["skipped"],
+       "total": summary["seconds"], "project": e(summary["project"]), "rows": "\n".join(rows)}
+    path = os.path.join(run_dir, "index.html")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(doc)
+    return path
+
+
+def tail(text, n):
+    lines = [l for l in text.rstrip().splitlines() if l.strip()]
+    return "\n".join(lines[-n:])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="このリポジトリの解析ツールを、1 つの Android プロジェクトに対してまとめて実行し、"
+                    "<出力ルート>/<プロジェクト名>/<実行日時>/ に結果をまとめます。")
+    ap.add_argument("project", nargs="?", help="Android プロジェクトのルートディレクトリ")
+    ap.add_argument("--name", help="出力に使うプロジェクト名（既定: ルートディレクトリ名）")
+    ap.add_argument("--output-root", default=DEFAULT_OUTPUT_ROOT,
+                    help="出力ルート（既定: このリポジトリの output/）")
+    ap.add_argument("--only", metavar="TOOL,...", help="実行するツールをカンマ区切りで指定する")
+    ap.add_argument("--skip", metavar="TOOL,...", help="実行しないツールをカンマ区切りで指定する")
+    ap.add_argument("--exclude", metavar="GLOB", action="append",
+                    help="除外するパス（ルートからの相対, glob）。全ツールに渡す。複数指定可")
+    ap.add_argument("--exclude-tests", action="store_true",
+                    help="テスト用のソースセットを除外する（対応するツールにだけ渡す）")
+    ap.add_argument("--title", help="各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名）")
+    ap.add_argument("--args", metavar="TOOL=ARGS", action="append",
+                    help="特定のツールに追加で渡す引数。例: --args 'hotspots=--since all'。複数指定可")
+    ap.add_argument("--no-compare", action="store_true",
+                    help="前回の結果との比較（code-metrics / deprecation-scan の --compare）をしない")
+    ap.add_argument("-n", "--dry-run", action="store_true", help="実行するコマンドを表示するだけで、実行しない")
+    ap.add_argument("--list-tools", action="store_true", help="実行できるツールの一覧を表示して終了する")
+    ap.add_argument("-q", "--quiet", action="store_true", help="進捗の表示を抑制する")
+    args = ap.parse_args(argv)
+
+    if args.list_tools:
+        for t in TOOLS:
+            print("%-18s %s（%s/%s）" % (t["key"], t["label"], t["dir"], t["script"]))
+        return 0
+    if not args.project:
+        ap.error("プロジェクトのルートディレクトリを指定してください")
+    project = os.path.abspath(args.project)
+    if not os.path.isdir(project):
+        print("エラー: ディレクトリが見つかりません: %s" % args.project, file=sys.stderr)
+        return 2
+
+    selected = parse_tool_list(args.only, "--only") if args.only else list(TOOL_KEYS)
+    skipped = set(parse_tool_list(args.skip, "--skip")) if args.skip else set()
+    tools = [t for t in TOOLS if t["key"] in selected and t["key"] not in skipped]
+    if not tools:
+        print("エラー: 実行するツールがありません", file=sys.stderr)
+        return 2
+    extra = parse_extra_args(args.args)
+
+    name = safe_name(args.name or os.path.basename(project.rstrip(os.sep)))
+    project_dir = os.path.join(os.path.abspath(args.output_root), name)
+    now = datetime.datetime.now()
+    run_dir = make_run_dir(project_dir, now)
+    run_name = os.path.basename(run_dir)
+    log = (lambda *a: None) if args.quiet else (lambda *a: print(*a, flush=True))
+
+    context = {"previous": {}}
+    if not args.no_compare:
+        for t in tools:
+            if t.get("compare"):
+                prev = find_previous(project_dir, run_name, t["key"], t["compare"])
+                if prev:
+                    context["previous"][t["key"]] = prev
+    git_ok = is_git_work_tree(project)
+
+    log("対象: %s" % project)
+    log("出力: %s" % run_dir)
+    if not args.dry_run:
+        os.makedirs(run_dir)
+
+    results = []
+    start_all = time.time()
+    for i, t in enumerate(tools, 1):
+        out_dir = os.path.join(run_dir, t["key"])
+        entry = {"key": t["key"], "label": t["label"], "main": t["main"], "status": "skipped",
+                 "seconds": None, "files": []}
+        results.append(entry)
+        prefix = "[%d/%d] %-17s" % (i, len(tools), t["key"])
+        if t.get("needs_git") and not git_ok:
+            entry["note"] = "git リポジトリではないため実行しませんでした。"
+            log("%s スキップ（git リポジトリではありません）" % prefix)
+            continue
+        if t["key"] == "hotspots" and any(r["key"] == "code-metrics" and r["status"] == "ok" for r in results):
+            context["metrics_json"] = os.path.join(run_dir, "code-metrics", "code-metrics.json")
+        cmd = build_command(t, project, out_dir, args, extra, context)
+        entry["command"] = cmd
+        if t.get("compare") and context["previous"].get(t["key"]):
+            entry["compare"] = os.path.relpath(context["previous"][t["key"]], run_dir).replace(os.sep, "/")
+        if args.dry_run:
+            print(" ".join(shlex.quote(c) for c in cmd))
+            continue
+        os.makedirs(out_dir, exist_ok=True)
+        log("%s 実行中..." % prefix)
+        code, output, elapsed = run_tool(cmd, out_dir)
+        entry["seconds"] = round(elapsed, 2)
+        entry["returncode"] = code
+        entry["files"] = list_files(out_dir)
+        entry["status"] = "ok" if code == 0 else "failed"
+        if code == 0:
+            if entry.get("compare"):
+                entry["note"] = "前回の結果（%s）と比較しました。" % entry["compare"]
+            log("%s 成功（%.1f 秒）" % (prefix, elapsed))
+        else:
+            entry["note"] = tail(output, 5)
+            log("%s 失敗（終了コード %d）。詳細: %s" % (prefix, code, os.path.join(out_dir, "run.log")))
+            if not args.quiet:
+                print("    " + tail(output, 5).replace("\n", "\n    "), flush=True)
+
+    if args.dry_run:
+        return 0
+
+    summary = {
+        "name": name, "run": run_name, "project": project,
+        "started": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "seconds": round(time.time() - start_all, 2),
+        "tools": results,
+    }
+    with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=2)
+    index = write_index(run_dir, summary)
+    failed = [r["key"] for r in results if r["status"] == "failed"]
+    log("")
+    log("完了: 成功 %d / 失敗 %d / スキップ %d" % (
+        sum(r["status"] == "ok" for r in results), len(failed), sum(r["status"] == "skipped" for r in results)))
+    log("一覧: %s" % index)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

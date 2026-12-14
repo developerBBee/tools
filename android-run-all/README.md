@@ -1,0 +1,87 @@
+# android-run-all
+
+このリポジトリの解析ツールを、1 つの Android プロジェクトに対して**まとめて実行**するツールです。結果は、このリポジトリの `output/` に、プロジェクト名と実行日時ごとにまとめて出力します。各レポートへのリンクをまとめた `index.html` も作ります。
+
+- **Python 3.8 以上の標準ライブラリ**だけで動きます（pip install やビルドは不要です）
+- **ネットワーク通信をしません**。各ツールは、このリポジトリにあるスクリプトをそのまま子プロセスで実行します
+- 対象プロジェクトのファイルは読むだけで、書き換えません
+
+## 使い方
+
+```sh
+python3 android-run-all/run_all.py /path/to/AndroidProject
+open output/AndroidProject/20261214-153012/index.html   # macOS の場合
+```
+
+出力は次の構成になります。`output/` は git の管理外です（`.gitignore` に入っています）。
+
+```
+output/
+  <プロジェクト名>/              … 既定はルートディレクトリ名（--name で変更）
+    <実行日時>/                  … YYYYMMDD-HHMMSS（同じ秒に実行した場合は -2, -3 … を付けます）
+      index.html                 … 各レポートへのリンクと、成功・失敗の一覧
+      summary.json               … 実行したコマンド・終了コード・所要時間・出力ファイル
+      code-metrics/              … code-metrics.html, code-metrics.json, functions.csv, files.csv, run.log
+      deprecation-scan/          … deprecation-report.html, deprecation.json, deprecation.csv, run.log
+      unused-resources/          … unused-resources.html, unused-resources.json, unused-resources.csv, run.log
+      depgraph/                  … depgraph.html, depgraph.json, run.log
+      ui-files/                  … ui-files.html, ui-files.json, ui-files.csv, run.log
+      mermaid/                   … diagrams.html, *.md, mmd/, openapi.yaml など, run.log
+      stale-tests/               … stale-tests.html, stale-tests.json, stale-tests.csv, run.log
+      hotspots/                  … hotspots.html, hotspots.json, hotspots.csv, coupling.csv, run.log
+```
+
+各ツールのターミナル出力（サマリーやエラー）は、それぞれの `run.log` に保存します。
+
+### 実行するツールと順番
+
+| ツール名 | 実行するスクリプト | メモ |
+|---|---|---|
+| `code-metrics` | `android-code-metrics/code_metrics.py` | 最初に実行し、JSON を `hotspots` の `--metrics` に渡します |
+| `deprecation-scan` | `android-deprecation-scan/deprecation_scan.py` | |
+| `unused-resources` | `android-unused-resources/unused_resources.py` | |
+| `depgraph` | `android-depgraph/depgraph.py` | |
+| `ui-files` | `android-ui-files/ui_files.py` | |
+| `mermaid` | `android-mermaid/mermaid_diagrams.py` | `--html` を付けて `diagrams.html` も出力します |
+| `stale-tests` | `android-stale-tests/stale_tests.py` | |
+| `hotspots` | `android-hotspots/hotspots.py` | プロジェクトが git リポジトリの中にない場合はスキップします |
+
+`android-scaffold` と `placeholder-asset` は解析ツールではないため、実行しません。
+
+### 前回の結果との比較
+
+同じプロジェクト名の前回以前の実行結果があれば、いちばん新しいものの JSON を、次のツールの `--compare` に自動で渡します。改善の進み具合をレポートで確認できます。比較しない場合は `--no-compare` を付けてください。
+
+- `code-metrics`: 前回の `code-metrics/code-metrics.json`
+- `deprecation-scan`: 前回の `deprecation-scan/deprecation.json`
+
+| オプション | 説明 |
+|---|---|
+| `--name NAME` | 出力に使うプロジェクト名（既定: ルートディレクトリ名）。ディレクトリ名に使えない文字は `_` に置き換えます |
+| `--output-root DIR` | 出力ルート（既定: このリポジトリの `output/`） |
+| `--only TOOL,...` | 実行するツールをカンマ区切りで指定します（例: `--only code-metrics,hotspots`） |
+| `--skip TOOL,...` | 実行しないツールをカンマ区切りで指定します |
+| `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。全ツールに渡します。複数指定できます |
+| `--exclude-tests` | テスト用のソースセットを除外します。対応するツール（`code-metrics`・`deprecation-scan`・`hotspots`）にだけ渡します |
+| `--title TITLE` | 各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名） |
+| `--args TOOL=ARGS` | 特定のツールに追加で渡す引数です。複数指定できます（例: `--args 'hotspots=--since all --anonymize-authors'`、`--args 'stale-tests=--git'`、`--args 'mermaid=--variant freeProdDebug'`） |
+| `--no-compare` | 前回の結果との比較をしません |
+| `-n, --dry-run` | 実行するコマンドを表示するだけで、実行しません（何も書き込みません） |
+| `--list-tools` | 実行できるツールの一覧を表示して終了します |
+| `-q` | 進捗の表示を抑制します |
+
+終了コードは、すべて成功（またはスキップ）なら 0、失敗したツールがあれば 1、引数の誤りなどで実行できなければ 2 です。1 つのツールが失敗しても、残りのツールは実行します。
+
+## 制限事項
+
+- 各ツールのオプションのうち、まとめて指定できるのは `--exclude`・`--exclude-tests`・`--title` だけです。それ以外は `--args` で個別に渡してください
+- 前回の結果は、`output/<プロジェクト名>/` の中の実行日時の形（`YYYYMMDD-HHMMSS`）のディレクトリから探します。プロジェクト名（`--name`）を変えると、前回の結果として見つかりません
+- 古い実行結果は自動では消しません。不要になったら `output/` の中を手で削除してください
+- 各ツールの解析の限界は、それぞれの README の「制限事項」を見てください
+
+## ファイル構成
+
+| ファイル | 内容 |
+|---|---|
+| `run_all.py` | 本体 |
+| `test_run_all.py` | テスト（`python3 test_run_all.py`。`android-hotspots/testdata/make_sample_repo.py` でダミーの git リポジトリを作って全ツールを実行します） |
