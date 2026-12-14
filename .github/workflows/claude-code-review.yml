@@ -1,0 +1,67 @@
+# PR が作成・更新されたら Claude Code で自動レビューする。
+# 参考: https://github.com/anthropics/claude-code-action/blob/main/docs/solutions.md#automatic-pr-code-review
+#
+# 事前準備:
+#   1. Claude GitHub App をこのリポジトリにインストールする
+#      https://github.com/apps/claude
+#   2. ローカルで `claude setup-token` を実行して OAuth トークンを発行し（Pro / Max プラン）、
+#      リポジトリの Settings > Secrets and variables > Actions に
+#      CLAUDE_CODE_OAUTH_TOKEN という名前で登録する
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# 同じ PR に連続で push されたら、古いレビューは取り消す
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # ドラフト PR はレビューしない（ready_for_review になった時点で実行される）
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude Code Review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            この Pull Request をレビューしてください。コメントは日本語で書いてください。
+            まず CLAUDE.md を読み、このリポジトリの目的と規約を把握してください。
+
+            特に次の点を確認してください。
+            - バグ・不具合（エッジケース、例外処理、正規表現の誤検出・見落とし）
+            - CLAUDE.md の「ツールの必須要件」に違反していないか
+              - ネットワーク通信をしていないか（urllib / http / socket、外部 API、テレメトリなど）
+              - Python 3.8 以上の標準ライブラリだけで動くか（サードパーティの import、3.9 以降の構文や API を使っていないか）
+              - HTML 出力が単一ファイルで完結しているか（CDN・Web フォントなど外部リソースを読み込んでいないか）
+              - 解析対象のファイルを書き換えていないか（書き換える場合は既定が dry-run か）
+            - 「構成と規約」に沿っているか（argparse、docstring、日本語 README の使い方・オプション表・制限事項、.gitignore）
+            - README とコードの内容（オプションや出力）が食い違っていないか
+
+            Note: The PR branch is already checked out in the current working directory.
+
+            Use `gh pr comment` for top-level feedback (summary of the review).
+            Use `mcp__github_inline_comment__create_inline_comment` (with `confirmed: true`) to highlight specific code issues.
+            Only post GitHub comments - don't submit review text as messages.
+            問題がなければ、その旨を短くまとめたコメントだけを投稿してください。
+
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,Glob,Grep"
