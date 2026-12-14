@@ -10,3 +10,6 @@ ui-files.html
 mermaid-out/
 stale-tests.html
 hotspots.html
+
+# android-run-all の出力
+output/

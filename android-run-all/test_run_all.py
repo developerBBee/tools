@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""
+android-run-all のテスト。
+
+android-hotspots/testdata/make_sample_repo.py で一時ディレクトリにダミーの git リポジトリを作り、
+全ツールをまとめて実行して、出力の構成と前回との比較を確かめる。
+
+    python3 test_run_all.py
+"""
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "android-hotspots", "testdata"))
+
+import run_all  # noqa: E402
+import make_sample_repo as sample  # noqa: E402
+
+
+def quiet_main(argv):
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        code = run_all.main(argv)
+    return code, out.getvalue()
+
+
+class RunAllTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="run-all-test-")
+        sample.make(os.path.join(cls.tmp, "repo"))
+        cls.project = os.path.join(cls.tmp, "repo", "android")
+        cls.out = os.path.join(cls.tmp, "out")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def runs(self, name):
+        d = os.path.join(self.out, name)
+        return sorted(n for n in os.listdir(d) if run_all.RUN_DIR_RE.match(n))
+
+    def test_01_all_tools(self):
+        code, _ = quiet_main([self.project, "--output-root", self.out, "-q"])
+        self.assertEqual(code, 0)
+        runs = self.runs("android")
+        self.assertEqual(len(runs), 1)
+        run_dir = os.path.join(self.out, "android", runs[0])
+        self.assertTrue(os.path.isfile(os.path.join(run_dir, "index.html")))
+        with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
+            summary = json.load(f)
+        self.assertEqual([t["key"] for t in summary["tools"]], run_all.TOOL_KEYS)
+        for t in summary["tools"]:
+            self.assertEqual(t["status"], "ok", t)
+            self.assertIn(t["main"], t["files"], t["key"])
+            self.assertTrue(os.path.isfile(os.path.join(run_dir, t["key"], "run.log")))
+        hot = next(t for t in summary["tools"] if t["key"] == "hotspots")
+        self.assertIn("--metrics", hot["command"])
+        self.assertNotIn("--compare", next(t for t in summary["tools"] if t["key"] == "code-metrics")["command"])
+
+    def test_02_compare_with_previous(self):
+        code, _ = quiet_main([self.project, "--output-root", self.out, "-q",
+                              "--only", "code-metrics,deprecation-scan"])
+        self.assertEqual(code, 0)
+        runs = self.runs("android")
+        self.assertEqual(len(runs), 2)
+        with open(os.path.join(self.out, "android", runs[-1], "summary.json"), encoding="utf-8") as f:
+            summary = json.load(f)
+        for t in summary["tools"]:
+            self.assertEqual(t["compare"].split("/")[1], runs[0])
+            self.assertIn("--compare", t["command"])
+
+    def test_03_no_compare(self):
+        _, _ = quiet_main([self.project, "--output-root", self.out, "-q", "--only", "code-metrics", "--no-compare"])
+        with open(os.path.join(self.out, "android", self.runs("android")[-1], "summary.json"), encoding="utf-8") as f:
+            summary = json.load(f)
+        self.assertNotIn("--compare", summary["tools"][0]["command"])
+
+    def test_non_git_skips_hotspots_and_failure_exit_code(self):
+        nogit = os.path.join(self.tmp, "nogit")
+        shutil.copytree(self.project, nogit, ignore=shutil.ignore_patterns(".git"))
+        code, _ = quiet_main([nogit, "--output-root", self.out, "-q", "--name", "My App",
+                              "--only", "ui-files,hotspots", "--args", "ui-files=--no-such-option"])
+        self.assertEqual(code, 1)
+        run_dir = os.path.join(self.out, "My_App", self.runs("My_App")[-1])
+        with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
+            status = {t["key"]: t["status"] for t in json.load(f)["tools"]}
+        self.assertEqual(status, {"ui-files": "failed", "hotspots": "skipped"})
+
+    def test_dry_run_writes_nothing(self):
+        out = os.path.join(self.tmp, "dry")
+        code, printed = quiet_main([self.project, "--output-root", out, "-n", "--exclude-tests",
+                                    "--only", "code-metrics,depgraph"])
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(out))
+        lines = [l for l in printed.splitlines() if "code_metrics.py" in l or "depgraph.py" in l]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("--exclude-tests", lines[0])
+        self.assertNotIn("--exclude-tests", lines[1])  # depgraph は既定でテストを含めない
+
+    def test_unknown_tool_name(self):
+        with self.assertRaises(SystemExit):
+            quiet_main([self.project, "--only", "nope"])
+
+    def test_safe_name(self):
+        self.assertEqual(run_all.safe_name("My App/../x"), "My_App_.._x")
+        self.assertEqual(run_all.safe_name("..."), "project")
+
+
+if __name__ == "__main__":
+    unittest.main()
