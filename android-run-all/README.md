@@ -28,6 +28,7 @@ output/
       ui-files/                  … ui-files.html, ui-files.json, ui-files.csv, run.log
       mermaid/                   … diagrams.html, *.md, mmd/, openapi.yaml など, run.log
       stale-tests/               … stale-tests.html, stale-tests.json, stale-tests.csv, run.log
+      codestyle/                 … codestyle.html, codestyle.json, codestyle.csv, run.log
       hotspots/                  … hotspots.html, hotspots.json, hotspots.csv, coupling.csv, run.log
 ```
 
@@ -44,6 +45,7 @@ output/
 | `ui-files` | `android-ui-files/ui_files.py` | |
 | `mermaid` | `android-mermaid/mermaid_diagrams.py` | `--html` を付けて `diagrams.html` も出力します |
 | `stale-tests` | `android-stale-tests/stale_tests.py` | |
+| `codestyle` | `android-codestyle/codestyle.py` | `.idea/codeStyles` がない場合はスキップします。ソースを走査しないので `--exclude` は渡しません |
 | `hotspots` | `android-hotspots/hotspots.py` | プロジェクトが git リポジトリの中にない場合はスキップします |
 
 `android-scaffold` と `placeholder-asset` は解析ツールではないため、実行しません。
@@ -61,7 +63,7 @@ output/
 | `--output-root DIR` | 出力ルート（既定: このリポジトリの `output/`） |
 | `--only TOOL,...` | 実行するツールをカンマ区切りで指定します（例: `--only code-metrics,hotspots`） |
 | `--skip TOOL,...` | 実行しないツールをカンマ区切りで指定します |
-| `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。全ツールに渡します。複数指定できます |
+| `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。`codestyle` 以外の全ツールに渡します。複数指定できます |
 | `--exclude-tests` | テスト用のソースセットを除外します。対応するツール（`code-metrics`・`deprecation-scan`・`hotspots`）にだけ渡します |
 | `--title TITLE` | 各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名） |
 | `--args TOOL=ARGS` | 特定のツールに追加で渡す引数です。複数指定できます（例: `--args 'hotspots=--since all --anonymize-authors'`、`--args 'stale-tests=--git'`、`--args 'mermaid=--variant freeProdDebug'`） |

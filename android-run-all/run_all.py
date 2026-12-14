@@ -7,6 +7,7 @@ android-run-all: このリポジトリの解析ツールを、1 つの Android �
 - 出力は <出力ルート>/<プロジェクト名>/<実行日時>/<ツール名>/ にまとめる
   （出力ルートの既定は、このリポジトリの output/）
 - 実行日時のディレクトリには、各レポートへのリンクをまとめた index.html と summary.json を置く
+- android-codestyle は .idea/codeStyles がなければスキップする（--exclude は渡さない）
 - android-code-metrics を先に実行し、その JSON を android-hotspots に渡す
 - 同じプロジェクトの前回の結果があれば、android-code-metrics と android-deprecation-scan の
   --compare に自動で渡す（--no-compare で無効）
@@ -35,6 +36,8 @@ RUN_DIR_RE = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 
 # 実行順に並べる。hotspots は code-metrics の JSON を使うので後ろに置く。
 # exclude_tests: True = --exclude-tests を渡せる / None = 渡さない（テストを含めないか、テストが対象のツール）
+# exclude: False = --exclude を渡さない（ソースを走査しないツール）
+# requires_path: プロジェクトのルートからの相対パス。存在しなければ実行せずにスキップする
 TOOLS = [
     {
         "key": "code-metrics", "dir": "android-code-metrics", "script": "code_metrics.py",
@@ -80,6 +83,12 @@ TOOLS = [
         "label": "メンテされていないテスト", "main": "stale-tests.html",
         "outputs": [("-o", "stale-tests.html"), ("--json", "stale-tests.json"), ("--csv", "stale-tests.csv")],
         "exclude_tests": None,
+    },
+    {
+        "key": "codestyle", "dir": "android-codestyle", "script": "codestyle.py",
+        "label": "コードスタイルの設定", "main": "codestyle.html",
+        "outputs": [("-o", "codestyle.html"), ("--json", "codestyle.json"), ("--csv", "codestyle.csv")],
+        "exclude_tests": None, "exclude": False, "requires_path": os.path.join(".idea", "codeStyles"),
     },
     {
         "key": "hotspots", "dir": "android-hotspots", "script": "hotspots.py",
@@ -155,8 +164,9 @@ def build_command(tool, project, out_dir, args, extra, context):
     for opt, fname in tool["outputs"]:
         cmd += [opt, out_dir if fname == "." else os.path.join(out_dir, fname)]
     cmd += tool.get("fixed_args", [])
-    for g in args.exclude or []:
-        cmd += ["--exclude", g]
+    if tool.get("exclude", True):
+        for g in args.exclude or []:
+            cmd += ["--exclude", g]
     if args.exclude_tests and tool["exclude_tests"]:
         cmd.append("--exclude-tests")
     if args.title:
@@ -336,6 +346,11 @@ def main(argv=None):
         if t.get("needs_git") and not git_ok:
             entry["note"] = "git リポジトリではないため実行しませんでした。"
             log("%s スキップ（git リポジトリではありません）" % prefix)
+            continue
+        req = t.get("requires_path")
+        if req and not os.path.exists(os.path.join(project, req)):
+            entry["note"] = "%s がないため実行しませんでした。" % req.replace(os.sep, "/")
+            log("%s スキップ（%s がありません）" % (prefix, req.replace(os.sep, "/")))
             continue
         if t["key"] == "hotspots" and any(r["key"] == "code-metrics" and r["status"] == "ok" for r in results):
             context["metrics_json"] = os.path.join(run_dir, "code-metrics", "code-metrics.json")
