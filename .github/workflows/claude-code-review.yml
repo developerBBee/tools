@@ -4,11 +4,9 @@
 # 事前準備:
 #   1. Claude GitHub App をこのリポジトリにインストールする
 #      https://github.com/apps/claude
-#   2. リポジトリの Settings > Secrets and variables > Actions に、次のどちらかを登録する
-#      - ANTHROPIC_API_KEY       : Anthropic API キー（従量課金）
-#      - CLAUDE_CODE_OAUTH_TOKEN : Pro / Max プランの場合。ローカルで `claude setup-token` を実行して発行する
-#      OAuth トークンを使う場合は、下の anthropic_api_key の行を
-#      `claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}` に置き換える。
+#   2. ローカルで `claude setup-token` を実行して OAuth トークンを発行し（Pro / Max プラン）、
+#      リポジトリの Settings > Secrets and variables > Actions に
+#      CLAUDE_CODE_OAUTH_TOKEN という名前で登録する
 name: Claude Code Review
 
 on:
@@ -40,7 +38,7 @@ jobs:
       - name: Run Claude Code Review
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
