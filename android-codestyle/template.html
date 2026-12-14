@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>コードスタイル設定</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3; --hover: #f3f6fb;
+    --text: #191919; --text2: #666666; --text3: #999999; --accent: #2370cd;
+    --ok: #008a17; --warn: #d96c00; --warn-bg: #fff4e5;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans",
+         "Segoe UI", sans-serif; color: var(--text); background: var(--page); overflow: hidden; }
+  h1 { font-size: 16px; margin: 0 0 2px; word-break: break-all; }
+  h2 { font-size: 13px; margin: 20px 0 6px; }
+  h2:first-child { margin-top: 4px; }
+  .meta { color: var(--text2); font-size: 12px; word-break: break-all; }
+  .hint { color: var(--text2); font-size: 12px; margin: 4px 0 8px; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  input[type=search], select { padding: 4px 7px; border: 1px solid #ccc; border-radius: 4px; font: inherit;
+       background: #fff; color: var(--text); }
+  input[type=search] { width: 280px; }
+  label { cursor: pointer; user-select: none; display: flex; gap: 5px; align-items: center; }
+  mark { background: #ffe066; color: inherit; padding: 0; }
+
+  #top { padding: 12px 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+  #cards { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; background: #fff;
+          border-top: 3px solid #7a7a7a; }
+  .card.ok { border-top-color: var(--ok); } .card.warn { border-top-color: var(--warn); }
+  .card .v { font-size: 15px; font-weight: 600; }
+  .card.dim .v { color: var(--text3); font-weight: 400; }
+  .card .l { font-size: 11.5px; color: var(--text2); }
+  #tabs { display: flex; gap: 2px; margin-top: 10px; flex-wrap: wrap; }
+  #tabs button { font: inherit; border: 0; border-bottom: 2px solid transparent; background: transparent;
+                 padding: 6px 12px; color: var(--text2); cursor: pointer; }
+  #tabs button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  #tabs .n { font-size: 11px; color: var(--text2); margin-left: 3px; font-weight: 400; }
+  #toolbar { display: flex; gap: 12px; align-items: center; padding: 8px 16px; background: var(--surface);
+             border-bottom: 1px solid var(--line); flex-wrap: wrap; flex: none; }
+  #toolbar:empty { display: none; }
+  #view { flex: 1; overflow: auto; padding: 10px 16px 40px; }
+
+  .warns { background: var(--warn-bg); border: 1px solid #f0c890; border-radius: 6px; padding: 6px 12px;
+           margin: 6px 0 10px; }
+  .warns div::before { content: "⚠ "; color: var(--warn); }
+  .note { background: #f1f5fb; border: 1px solid #d5e1f2; border-radius: 6px; padding: 6px 12px; margin: 6px 0 10px;
+          color: #33475f; }
+  table { border-collapse: collapse; background: #fff; border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f4f4f4; font-weight: 600; font-size: 12px; color: var(--text2); white-space: nowrap;
+       position: sticky; top: -10px; z-index: 1; }
+  tbody tr:hover td { background: var(--hover); }
+  table.full { width: 100%; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.name { white-space: nowrap; }
+  .dim { color: var(--text3); }
+  .sec-title { font-size: 15px; font-weight: 600; margin: 22px 0 6px; padding-bottom: 3px;
+               border-bottom: 2px solid var(--text); }
+  .sec-title:first-child { margin-top: 2px; }
+  .grp { margin: 12px 0 4px; font-weight: 600; color: var(--text2); font-size: 12px; }
+  .grp .src { font-weight: 400; color: var(--text3); margin-left: 6px; }
+  td.label { width: 40%; }
+  td.value { width: 34%; }
+  ol.entries, ul.entries { margin: 0; padding-left: 20px; }
+  ol.entries li.blank { color: var(--text3); list-style: none; counter-increment: list-item 0; }
+  td.sub { padding-left: 28px; }
+  td.sub::before { content: "└ "; color: var(--text3); }
+  .unknown { color: var(--text3); font-size: 12px; }
+  ol.rules { margin: 4px 0 0; padding-left: 28px; }
+  ol.rules li { padding: 2px 0; }
+  .order { display: inline-block; font-size: 11px; color: var(--text2); border: 1px solid var(--line);
+           border-radius: 3px; padding: 0 5px; margin-left: 6px; background: #fafafa; }
+  .tok { background: #eef2f8; border-radius: 3px; padding: 0 4px; }
+  pre.raw { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow: auto;
+            margin: 0; line-height: 1.45; }
+  .ec-sec { font-weight: 600; margin: 10px 0 2px; }
+  .empty { color: var(--text2); padding: 20px 0; }
+</style>
+</head>
+<body>
+<div id="top">
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+  <div id="cards"></div>
+  <div id="tabs"></div>
+</div>
+<div id="toolbar"></div>
+<div id="view"></div>
+
+<script>
+const DATA = /*__CODESTYLE_DATA__*/null;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const state = { tab: "overview", q: "", lang: "", hideUnknown: false };
+
+function hl(text) {
+  const t = esc(text);
+  if (!state.q) return t;
+  const q = esc(state.q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return t.replace(new RegExp(q, "gi"), (m) => "<mark>" + m + "</mark>");
+}
+
+function countItems(items) {
+  let n = 0;
+  for (const it of items) n += (it.sub && !it.entries) ? countItems(it.sub) : 1;
+  return n;
+}
+function ruleCount() {
+  let n = 0;
+  for (const s of DATA.sections) if (s.arrangement) for (const sec of s.arrangement.sections) n += sec.rules.length;
+  return n;
+}
+
+function tabs() {
+  const list = [["overview", "概要", null],
+                ["settings", "設定一覧", DATA.sections.reduce((a, s) => a + s.groups.reduce((b, g) => b + countItems(g.items), 0), 0)]];
+  const rc = ruleCount();
+  if (rc) list.push(["rules", "並び替えルール", rc]);
+  if (DATA.editorconfig) list.push(["editorconfig", "EditorConfig", null]);
+  if (DATA.raw_xml) list.push(["raw", "元の XML", null]);
+  return list;
+}
+
+function renderHeader() {
+  const m = DATA.meta;
+  document.title = "コードスタイル設定 - " + m.title;
+  $("#title").textContent = "コードスタイル設定: " + m.title;
+  const parts = [];
+  if (m.project_xml) parts.push(esc(m.project_xml) + (m.scheme ? "（スキーム: " + esc(m.scheme) + (m.version ? ", version " + esc(m.version) : "") + "）" : ""));
+  if (m.config_xml) parts.push(esc(m.config_xml));
+  parts.push("生成: " + esc(m.generated));
+  $("#meta").innerHTML = parts.join(" ・ ");
+  $("#cards").innerHTML = DATA.summary.cards.map(([l, v, cls]) =>
+    `<div class="card ${esc(cls)}"><div class="v">${esc(v)}</div><div class="l">${esc(l)}</div></div>`).join("");
+  $("#tabs").innerHTML = tabs().map(([id, label, n]) =>
+    `<button data-tab="${id}" class="${state.tab === id ? "on" : ""}">${esc(label)}${n != null ? `<span class="n">${n}</span>` : ""}</button>`).join("");
+  $("#tabs").querySelectorAll("button").forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; render(); });
+}
+
+function entriesHtml(it, ordered) {
+  const tag = ordered ? "ol" : "ul";
+  return `<${tag} class="entries">` + it.entries.map((e) =>
+    e === "（空行）" ? `<li class="blank">── 空行 ──</li>` : `<li>${hl(e)}</li>`).join("") + `</${tag}>`;
+}
+function valueHtml(it) {
+  if (it.entries) return entriesHtml(it, /LAYOUT/.test(it.name));
+  if (it.sub) return `<span class="dim">${esc(it.display)}</span>`;
+  return hl(it.display);
+}
+function labelHtml(it) {
+  return it.label ? hl(it.label) : `<span class="unknown">（このツールに説明のない項目）</span>`;
+}
+
+function itemMatches(it, sectionLabel) {
+  if (state.hideUnknown && !it.label) return false;
+  if (!state.q) return true;
+  const q = state.q.toLowerCase();
+  const hay = [it.name, it.label, it.display, it.raw, sectionLabel].concat(it.entries || []).join("\n").toLowerCase();
+  if (hay.includes(q)) return true;
+  return !!(it.sub && it.sub.some((s) => itemMatches(s, sectionLabel)));
+}
+
+function itemRows(items, sectionLabel, depth) {
+  let h = "";
+  for (const it of items) {
+    if (!itemMatches(it, sectionLabel) && depth === 0) continue;
+    h += `<tr><td class="name mono${depth ? " sub" : ""}">${hl(it.name)}</td><td class="label">${labelHtml(it)}</td><td class="value">${valueHtml(it)}</td></tr>`;
+    if (it.sub) h += itemRows(it.sub, sectionLabel, depth + 1);
+  }
+  return h;
+}
+
+function renderSettings() {
+  const tb = $("#toolbar");
+  tb.innerHTML = `<input type="search" id="q" placeholder="設定名・説明・値で絞り込み" value="${esc(state.q)}">
+    <select id="lang"><option value="">すべての言語</option>${DATA.sections.filter((s) => s.groups.length).map((s) =>
+      `<option value="${esc(s.key)}"${state.lang === s.key ? " selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
+    <label><input type="checkbox" id="hideUnknown"${state.hideUnknown ? " checked" : ""}>説明のある項目だけ</label>`;
+  $("#q").oninput = (e) => { state.q = e.target.value; drawSettings(); };
+  $("#lang").onchange = (e) => { state.lang = e.target.value; drawSettings(); };
+  $("#hideUnknown").onchange = (e) => { state.hideUnknown = e.target.checked; drawSettings(); };
+  drawSettings();
+}
+
+function drawSettings() {
+  let h = `<div class="hint">Project.xml には IDE の既定値から変えた項目だけが保存されます。ここにない項目は既定値のままです。</div>`;
+  let any = false;
+  for (const s of DATA.sections) {
+    if (state.lang && s.key !== state.lang) continue;
+    let body = "";
+    for (const g of s.groups) {
+      const rows = itemRows(g.items, s.label, 0);
+      if (!rows) continue;
+      body += `<div class="grp">${esc(g.title)}<span class="src mono">&lt;${esc(g.source)}&gt;</span></div>
+        <table class="full"><thead><tr><th>設定名</th><th>説明</th><th>値</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+    if (!body) continue;
+    any = true;
+    h += `<div class="sec-title">${esc(s.label)}</div>` + body;
+  }
+  if (!any) h += `<div class="empty">該当する設定はありません。</div>`;
+  $("#view").innerHTML = h;
+}
+
+function renderOverview() {
+  $("#toolbar").innerHTML = "";
+  const m = DATA.meta, sm = DATA.summary;
+  let h = "";
+  if (m.warnings.length) h += `<div class="warns">${m.warnings.map((w) => `<div>${esc(w)}</div>`).join("")}</div>`;
+  h += `<div class="note">Project.xml には IDE の既定値から変えた項目だけが保存されます。表の空欄は「既定値のまま」という意味です。`;
+  if (DATA.editorconfig) h += `<br>.editorconfig があります。IDE の EditorConfig サポートが有効な場合、.editorconfig の設定が Project.xml より優先されます。`;
+  h += `</div>`;
+
+  if (sm.languages.length) {
+    h += `<h2>言語ごとの主な設定</h2><table><thead><tr><th>言語</th><th>インデント</th><th>継続インデント</th><th>タブ幅</th>
+      <th>タブ文字</th><th>右マージン</th><th>並び替えルール</th><th>設定項目</th></tr></thead><tbody>`;
+    for (const l of sm.languages) {
+      const c = (v) => v ? esc(v) : `<span class="dim">—</span>`;
+      h += `<tr><td><a href="#" data-lang="${esc(l.key)}">${esc(l.label)}</a></td><td class="num">${c(l.indent)}</td>
+        <td class="num">${c(l.continuation)}</td><td class="num">${c(l.tab)}</td><td>${c(l.use_tab)}</td>
+        <td class="num">${c(l.right_margin)}</td><td class="num">${l.rules || c("")}</td><td class="num">${l.count}</td></tr>`;
+    }
+    h += `</tbody></table>`;
+  }
+
+  if (sm.imports.length) {
+    h += `<h2>import の設定</h2><table class="full"><thead><tr><th>言語</th><th>設定</th><th>値</th></tr></thead><tbody>`;
+    for (const { lang, item } of sm.imports) {
+      h += `<tr><td>${esc(lang)}</td><td>${labelHtml(item)}<div class="mono dim">${esc(item.name)}</div></td><td>${valueHtml(item)}</td></tr>`;
+    }
+    h += `</tbody></table>`;
+  }
+
+  const cfg = DATA.config;
+  if (cfg.options.length) {
+    h += `<h2>codeStyleConfig.xml</h2><table class="full"><thead><tr><th>設定名</th><th>説明</th><th>値</th></tr></thead><tbody>`;
+    h += itemRows(cfg.options, "", 0) + `</tbody></table>`;
+  }
+  $("#view").innerHTML = h;
+  $("#view").querySelectorAll("a[data-lang]").forEach((a) => a.onclick = (e) => {
+    e.preventDefault(); state.tab = "settings"; state.lang = a.dataset.lang; state.q = ""; render();
+  });
+}
+
+function matchHtml(text) {
+  return esc(text).split(" かつ ").map((p) => `<span class="tok">${p}</span>`).join(" かつ ");
+}
+
+function renderRules() {
+  $("#toolbar").innerHTML = "";
+  let h = `<div class="hint">「コード → コードの並び替え」と、並び替えが有効な再フォーマットで使われるルールです。上のルールから順に、一致した要素をその位置に並べます。</div>`;
+  for (const s of DATA.sections) {
+    const a = s.arrangement;
+    if (!a || !a.sections.length) continue;
+    h += `<div class="sec-title">${esc(s.label)}</div>`;
+    if (a.groups.length) h += `<div class="grp">グループ化</div><ul class="entries">${a.groups.map((g) => `<li class="mono">${esc(g)}</li>`).join("")}</ul>`;
+    h += `<div class="grp">ルール</div><ol class="rules">`;
+    for (const sec of a.sections) {
+      for (const r of sec.rules) {
+        h += `<li>${matchHtml(r.match)}${r.order ? `<span class="order">${esc(r.order)}</span>` : ""}${r.alias ? `<span class="order">別名: ${esc(r.alias)}</span>` : ""}</li>`;
+      }
+    }
+    h += `</ol>`;
+    if (a.tokens.length) h += `<div class="grp">別名の定義</div><ul class="entries">${a.tokens.map((t) => `<li class="mono">${esc(t)}</li>`).join("")}</ul>`;
+  }
+  $("#view").innerHTML = h;
+}
+
+function renderEditorConfig() {
+  $("#toolbar").innerHTML = "";
+  const ec = DATA.editorconfig;
+  let h = `<div class="note">${esc(ec.path)} の内容です。IDE の EditorConfig サポートが有効な場合、ここにある設定は Project.xml より優先されます。
+    <code>ktlint_</code> で始まる項目は ktlint の設定です。</div>`;
+  const table = (props) => `<table><thead><tr><th>キー</th><th>値</th></tr></thead><tbody>${props.map(([k, v]) =>
+    `<tr><td class="mono">${esc(k)}</td><td class="mono">${esc(v)}</td></tr>`).join("")}</tbody></table>`;
+  if (ec.preamble.length) h += `<div class="ec-sec">（セクションの前）</div>` + table(ec.preamble);
+  for (const s of ec.sections) h += `<div class="ec-sec mono">[${esc(s.name)}]</div>` + table(s.props);
+  $("#view").innerHTML = h;
+}
+
+function renderRaw() {
+  $("#toolbar").innerHTML = "";
+  $("#view").innerHTML = `<pre class="raw">${esc(DATA.raw_xml)}</pre>`;
+}
+
+function render() {
+  renderHeader();
+  ({ overview: renderOverview, settings: renderSettings, rules: renderRules,
+     editorconfig: renderEditorConfig, raw: renderRaw }[state.tab] || renderOverview)();
+}
+render();
+</script>
+</body>
+</html>
