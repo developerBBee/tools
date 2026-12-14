@@ -21,6 +21,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "android-hotspots", "testdata"))
 
 import run_all  # noqa: E402
+
+CODESTYLE_SAMPLE = os.path.join(os.path.dirname(HERE), "android-codestyle", "testdata", "sample")
 import make_sample_repo as sample  # noqa: E402
 
 
@@ -36,6 +38,9 @@ class RunAllTest(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="run-all-test-")
         sample.make(os.path.join(cls.tmp, "repo"))
         cls.project = os.path.join(cls.tmp, "repo", "android")
+        # android-codestyle 用に、そのツールのサンプルのコードスタイル設定を置く
+        shutil.copytree(os.path.join(CODESTYLE_SAMPLE, ".idea", "codeStyles"),
+                        os.path.join(cls.project, ".idea", "codeStyles"))
         cls.out = os.path.join(cls.tmp, "out")
 
     @classmethod
@@ -103,6 +108,25 @@ class RunAllTest(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn("--exclude-tests", lines[0])
         self.assertNotIn("--exclude-tests", lines[1])  # depgraph は既定でテストを含めない
+
+    def test_codestyle_skipped_without_settings(self):
+        nostyle = os.path.join(self.tmp, "nostyle")
+        shutil.copytree(self.project, nostyle, ignore=shutil.ignore_patterns(".git", ".idea"))
+        code, _ = quiet_main([nostyle, "--output-root", self.out, "-q", "--only", "codestyle"])
+        self.assertEqual(code, 0)
+        with open(os.path.join(self.out, "nostyle", self.runs("nostyle")[-1], "summary.json"), encoding="utf-8") as f:
+            entry = json.load(f)["tools"][0]
+        self.assertEqual(entry["status"], "skipped")
+        self.assertIn(".idea/codeStyles", entry["note"])
+
+    def test_codestyle_does_not_get_exclude(self):
+        code, printed = quiet_main([self.project, "--output-root", os.path.join(self.tmp, "dry2"), "-n",
+                                    "--exclude", "legacy/*", "--only", "codestyle,ui-files"])
+        self.assertEqual(code, 0)
+        style = next(l for l in printed.splitlines() if "codestyle.py" in l)
+        ui = next(l for l in printed.splitlines() if "ui_files.py" in l)
+        self.assertNotIn("--exclude", style)
+        self.assertIn("--exclude", ui)
 
     def test_unknown_tool_name(self):
         with self.assertRaises(SystemExit):
