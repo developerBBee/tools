@@ -11,11 +11,16 @@ android-run-all: このリポジトリの解析ツールを、1 つの Android �
 - android-code-metrics を先に実行し、その JSON を android-hotspots に渡す
 - 同じプロジェクトの前回の結果があれば、android-code-metrics と android-deprecation-scan の
   --compare に自動で渡す（--no-compare で無効）
+- ビルドバリアント（--variant）を受け付けるツール（今は android-mermaid）に渡す。
+  --variant を省略すると、対象プロジェクトの build.gradle から見つけたバリアントの一覧を表示して
+  選ばせる（-y を付けたとき・端末から実行していないときは、最初の debug のバリアントを使う）
 - 対象プロジェクトのファイルは読むだけで、書き換えない
 
 使い方:
     python3 run_all.py <プロジェクトのルート> [--name 名前] [--only TOOL,...] [--skip TOOL,...]
-                       [--exclude GLOB] [--exclude-tests] [--args TOOL=引数] [--output-root DIR] ...
+                       [--exclude GLOB] [--exclude-tests] [--variant NAME] [-y]
+                       [--args TOOL=引数] [--output-root DIR] ...
+    python3 run_all.py <プロジェクトのルート> --list-variants
 """
 import argparse
 import datetime
@@ -76,7 +81,7 @@ TOOLS = [
         "key": "mermaid", "dir": "android-mermaid", "script": "mermaid_diagrams.py",
         "label": "Mermaid の設計図・API ドキュメント", "main": "diagrams.html",
         "outputs": [("-o", ".")], "fixed_args": ["--html", "-y"],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": True,
     },
     {
         "key": "stale-tests", "dir": "android-stale-tests", "script": "stale_tests.py",
@@ -99,6 +104,7 @@ TOOLS = [
     },
 ]
 TOOL_KEYS = [t["key"] for t in TOOLS]
+VARIANT_TOOL = next(t for t in TOOLS if t["key"] == "mermaid")
 
 
 def parse_tool_list(value, option):
@@ -118,6 +124,81 @@ def parse_extra_args(values):
             raise SystemExit("--args は TOOL=引数 の形で指定してください（TOOL: %s）: %s" % (", ".join(TOOL_KEYS), v))
         extra.setdefault(key, []).extend(shlex.split(rest))
     return extra
+
+
+def find_variants(project, excludes):
+    """android-mermaid の Gradle 解析を使って、プロジェクトのビルドバリアントの一覧を返す。
+
+    戻り値: (全モジュールをまとめたバリアント名のリスト（見つかった順）, 既定のバリアント,
+             [(モジュール名, [バリアント名, ...]), ...])
+    """
+    tool_dir = os.path.join(REPO_ROOT, VARIANT_TOOL["dir"])
+    if tool_dir not in sys.path:
+        sys.path.insert(0, tool_dir)
+    import mermaid_diagrams as md
+    modules = md.find_modules(project, excludes or [])
+    names, flavored, per_module = [], [], []
+    for _, mod in sorted(modules.items()):
+        if not mod.has_android:
+            continue
+        vs = mod.variants()
+        per_module.append((mod.name, [v for v, _, _ in vs]))
+        for vname, flavors, bt in vs:
+            if vname not in names:
+                names.append(vname)
+                if flavors:
+                    flavored.append((vname, bt))
+    # android-mermaid の既定と同じ: フレーバーがあれば最初の debug のもの、なければ debug
+    if flavored:
+        debug = [v for v, bt in flavored if bt == "debug"]
+        default = (debug or [v for v, _ in flavored])[0]
+    else:
+        default = "debug" if "debug" in names else (names[0] if names else None)
+    return names, default, per_module
+
+
+def ask_variant(names, default, input_fn=input, out=None):
+    """バリアントの一覧を番号つきで表示して選ばせる。空のまま Enter で既定を使う。"""
+    out = out or sys.stdout
+    print("解析するビルドバリアントを選んでください（android-mermaid に渡します）:", file=out)
+    for i, n in enumerate(names, 1):
+        print("  %2d) %s%s" % (i, n, "  （既定）" if n == default else ""), file=out)
+    while True:
+        try:
+            ans = input_fn("番号またはバリアント名 [Enter で %s]: " % default).strip()
+        except EOFError:
+            ans = ""
+        if not ans:
+            return default
+        if ans.isdigit() and 1 <= int(ans) <= len(names):
+            return names[int(ans) - 1]
+        if ans in names:
+            return ans
+        print("  %s は一覧にありません。もう一度入力してください。" % ans, file=out)
+
+
+def resolve_variant(args, project, tools, extra, log, interactive):
+    """--variant を決める。バリアントを受け付けるツールを実行しない場合は None。"""
+    if not any(t.get("variant") for t in tools):
+        if args.variant:
+            log("注意: --variant を受け付けるツールを実行しないため、--variant は使いません")
+        return None
+    if "--variant" in extra.get(VARIANT_TOOL["key"], []):
+        return None  # --args で直接渡されている
+    names, default, _ = find_variants(project, args.exclude)
+    if args.variant:
+        if args.variant not in names:
+            raise SystemExit("バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
+                             "\n見つかったバリアント: %s" % (args.variant, ", ".join(names) or "(なし)"))
+        return args.variant
+    if not names:
+        return None
+    if len(names) == 1:
+        return names[0]
+    if interactive:
+        return ask_variant(names, default)
+    log("注意: --variant の指定がないため、%s を解析します（--list-variants で一覧を表示できます）" % default)
+    return default
 
 
 def safe_name(name):
@@ -173,6 +254,8 @@ def build_command(tool, project, out_dir, args, extra, context):
         cmd += ["--title", args.title]
     if tool.get("compare") and context.get("previous", {}).get(tool["key"]):
         cmd += ["--compare", context["previous"][tool["key"]]]
+    if tool.get("variant") and context.get("variant"):
+        cmd += ["--variant", context["variant"]]
     if tool["key"] == "hotspots" and context.get("metrics_json"):
         cmd += ["--metrics", context["metrics_json"]]
     cmd += extra.get(tool["key"], [])
@@ -253,12 +336,13 @@ def write_index(run_dir, summary):
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>%(title)s - 解析結果 %(run)s</title><style>%(css)s</style></head>
 <body><main><h1>%(title)s の解析結果</h1>
-<p class="meta">実行日時 %(started)s ・ 成功 %(ok)d / 失敗 %(failed)d / スキップ %(skipped)d ・ 合計 %(total).1f 秒<br>
+<p class="meta">実行日時 %(started)s%(variant)s ・ 成功 %(ok)d / 失敗 %(failed)d / スキップ %(skipped)d ・ 合計 %(total).1f 秒<br>
 対象 <code>%(project)s</code></p>
 %(rows)s
 </main></body></html>
 """ % {"title": e(summary["name"]), "run": e(summary["run"]), "css": INDEX_CSS, "started": e(summary["started"]),
        "ok": counts["ok"], "failed": counts["failed"], "skipped": counts["skipped"],
+       "variant": " ・ バリアント <code>%s</code>" % e(summary["variant"]) if summary.get("variant") else "",
        "total": summary["seconds"], "project": e(summary["project"]), "rows": "\n".join(rows)}
     path = os.path.join(run_dir, "index.html")
     with open(path, "w", encoding="utf-8") as f:
@@ -286,6 +370,11 @@ def main(argv=None):
     ap.add_argument("--exclude-tests", action="store_true",
                     help="テスト用のソースセットを除外する（対応するツールにだけ渡す）")
     ap.add_argument("--title", help="各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名）")
+    ap.add_argument("--variant", metavar="NAME",
+                    help="解析するビルドバリアント（例: freeProdDebug）。対応するツール（mermaid）にだけ渡す。"
+                         "省略すると一覧から選ぶ（-y・端末以外では最初の debug のバリアント）")
+    ap.add_argument("--list-variants", action="store_true", help="対象プロジェクトのバリアントを表示して終了する")
+    ap.add_argument("-y", "--yes", action="store_true", help="確認せずに進める（バリアントは既定のものを使う）")
     ap.add_argument("--args", metavar="TOOL=ARGS", action="append",
                     help="特定のツールに追加で渡す引数。例: --args 'hotspots=--since all'。複数指定可")
     ap.add_argument("--no-compare", action="store_true",
@@ -305,6 +394,13 @@ def main(argv=None):
     if not os.path.isdir(project):
         print("エラー: ディレクトリが見つかりません: %s" % args.project, file=sys.stderr)
         return 2
+    if args.list_variants:
+        _, default, per_module = find_variants(project, args.exclude)
+        for mod_name, vs in per_module:
+            print("%s: %s" % (mod_name, ", ".join(vs)))
+        if default:
+            print("既定: %s" % default)
+        return 0
 
     selected = parse_tool_list(args.only, "--only") if args.only else list(TOOL_KEYS)
     skipped = set(parse_tool_list(args.skip, "--skip")) if args.skip else set()
@@ -320,8 +416,10 @@ def main(argv=None):
     run_dir = make_run_dir(project_dir, now)
     run_name = os.path.basename(run_dir)
     log = (lambda *a: None) if args.quiet else (lambda *a: print(*a, flush=True))
+    interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
+    variant = resolve_variant(args, project, tools, extra, log, interactive)
 
-    context = {"previous": {}}
+    context = {"previous": {}, "variant": variant}
     if not args.no_compare:
         for t in tools:
             if t.get("compare"):
@@ -332,6 +430,8 @@ def main(argv=None):
 
     log("対象: %s" % project)
     log("出力: %s" % run_dir)
+    if variant:
+        log("バリアント: %s" % variant)
     if not args.dry_run:
         os.makedirs(run_dir)
 
@@ -384,6 +484,7 @@ def main(argv=None):
     summary = {
         "name": name, "run": run_name, "project": project,
         "started": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "variant": variant,
         "seconds": round(time.time() - start_all, 2),
         "tools": results,
     }

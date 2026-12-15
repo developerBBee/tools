@@ -23,6 +23,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "android-hotspots", "test
 import run_all  # noqa: E402
 
 CODESTYLE_SAMPLE = os.path.join(os.path.dirname(HERE), "android-codestyle", "testdata", "sample")
+# ビルドフレーバーのあるサンプル（:app に free/paid × dev/prod × debug/staging/release）
+FLAVOR_SAMPLE = os.path.join(os.path.dirname(HERE), "android-mermaid", "testdata", "sample")
 import make_sample_repo as sample  # noqa: E402
 
 
@@ -131,6 +133,55 @@ class RunAllTest(unittest.TestCase):
     def test_unknown_tool_name(self):
         with self.assertRaises(SystemExit):
             quiet_main([self.project, "--only", "nope"])
+
+    def test_list_variants(self):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--list-variants"])
+        self.assertEqual(code, 0)
+        self.assertIn(":app: freeDevDebug, freeDevRelease", printed)
+        self.assertIn(":core: debug, release", printed)
+        self.assertIn("既定: freeDevDebug", printed)
+
+    def mermaid_line(self, argv):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-v"), "-n",
+                                    "--only", "mermaid,code-metrics"] + argv)
+        self.assertEqual(code, 0)
+        lines = printed.splitlines()
+        self.assertNotIn("--variant", next(l for l in lines if "code_metrics.py" in l))
+        return next(l for l in lines if "mermaid_diagrams.py" in l)
+
+    def test_variant_is_passed_to_mermaid_only(self):
+        self.assertTrue(self.mermaid_line(["--variant", "paidProdRelease"]).endswith("--variant paidProdRelease"))
+
+    def test_variant_default_without_terminal(self):
+        # 端末から実行していない（テスト）ので、一覧から選ばせずに最初の debug のバリアントを使う
+        self.assertTrue(self.mermaid_line([]).endswith("--variant freeDevDebug"))
+
+    def test_variant_given_by_args_is_kept(self):
+        line = self.mermaid_line(["--args", "mermaid=--variant paidDevDebug"])
+        self.assertEqual(line.count("--variant"), 1)
+        self.assertTrue(line.endswith("--variant paidDevDebug"))
+
+    def test_unknown_variant(self):
+        with self.assertRaises(SystemExit):
+            quiet_main([FLAVOR_SAMPLE, "-n", "--only", "mermaid", "--variant", "nope"])
+
+    def test_ask_variant(self):
+        answers = iter(["99", "nope", "3"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run_all.ask_variant(["a", "b", "c"], "b", input_fn=lambda p: next(answers)), "c")
+            self.assertEqual(run_all.ask_variant(["a", "b", "c"], "b", input_fn=lambda p: ""), "b")
+            self.assertEqual(run_all.ask_variant(["a", "b", "c"], "b", input_fn=lambda p: "a"), "a")
+
+    def test_variant_in_summary(self):
+        out = os.path.join(self.tmp, "variant-out")
+        code, _ = quiet_main([FLAVOR_SAMPLE, "--output-root", out, "-q", "--only", "mermaid",
+                              "--variant", "paidDevDebug"])
+        self.assertEqual(code, 0)
+        run_dir = os.path.join(out, "sample", os.listdir(os.path.join(out, "sample"))[0])
+        with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["variant"], "paidDevDebug")
+        with open(os.path.join(run_dir, "index.html"), encoding="utf-8") as f:
+            self.assertIn("<code>paidDevDebug</code>", f.read())
 
     def test_safe_name(self):
         self.assertEqual(run_all.safe_name("My App/../x"), "My_App_.._x")
