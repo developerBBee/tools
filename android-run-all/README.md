@@ -13,6 +13,14 @@ python3 android-run-all/run_all.py /path/to/AndroidProject
 open output/AndroidProject/20261214-153012/index.html   # macOS の場合
 ```
 
+ビルドフレーバーのあるプロジェクトでは、`--variant` を省略すると、解析するバリアントを一覧から選ぶように聞かれます（`mermaid` に渡します）。
+
+```sh
+python3 android-run-all/run_all.py /path/to/AndroidProject --list-variants        # バリアントの一覧
+python3 android-run-all/run_all.py /path/to/AndroidProject --variant paidProdDebug  # 指定して実行
+python3 android-run-all/run_all.py /path/to/AndroidProject -y                       # 聞かずに既定を使う
+```
+
 出力は次の構成になります。`output/` は git の管理外です（`.gitignore` に入っています）。
 
 ```
@@ -65,8 +73,11 @@ output/
 | `--skip TOOL,...` | 実行しないツールをカンマ区切りで指定します |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。`codestyle` 以外の全ツールに渡します。複数指定できます |
 | `--exclude-tests` | テスト用のソースセットを除外します。対応するツール（`code-metrics`・`deprecation-scan`・`hotspots`）にだけ渡します |
+| `--variant NAME` | 解析するビルドバリアント（例: `freeProdDebug`）。対応するツール（今は `mermaid`）にだけ渡します。省略すると、対象プロジェクトの `build.gradle(.kts)` から見つけたバリアントを番号つきで表示し、選ばせます（Enter だけなら既定 = 最初の debug のバリアント） |
+| `--list-variants` | 対象プロジェクトのバリアントをモジュールごとに表示して終了します |
+| `-y, --yes` | 確認せずに進めます。`--variant` を省略したときは、一覧から選ばずに既定のバリアントを使います |
 | `--title TITLE` | 各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名） |
-| `--args TOOL=ARGS` | 特定のツールに追加で渡す引数です。複数指定できます（例: `--args 'hotspots=--since all --anonymize-authors'`、`--args 'stale-tests=--git'`、`--args 'mermaid=--variant freeProdDebug'`） |
+| `--args TOOL=ARGS` | 特定のツールに追加で渡す引数です。複数指定できます（例: `--args 'hotspots=--since all --anonymize-authors'`、`--args 'stale-tests=--git'`）。`--args` で `mermaid` に `--variant` を渡した場合は、バリアントの選択をしません |
 | `--no-compare` | 前回の結果との比較をしません |
 | `-n, --dry-run` | 実行するコマンドを表示するだけで、実行しません（何も書き込みません） |
 | `--list-tools` | 実行できるツールの一覧を表示して終了します |
@@ -76,8 +87,10 @@ output/
 
 ## 制限事項
 
-- 各ツールのオプションのうち、まとめて指定できるのは `--exclude`・`--exclude-tests`・`--title` だけです。それ以外は `--args` で個別に渡してください
+- 各ツールのオプションのうち、まとめて指定できるのは `--exclude`・`--exclude-tests`・`--title`・`--variant` だけです。それ以外は `--args` で個別に渡してください
 - 前回の結果は、`output/<プロジェクト名>/` の中の実行日時の形（`YYYYMMDD-HHMMSS`）のディレクトリから探します。プロジェクト名（`--name`）を変えると、前回の結果として見つかりません
+- `--variant` を使うのは `mermaid` だけです。他のツールはビルドフレーバーを区別せず、すべてのソースセットを解析します
+- バリアントの一覧は `android-mermaid` の Gradle の解析（正規表現ベース）で作ります。端末から実行していないとき（パイプ・CI など）は一覧から選ばず、既定のバリアントを使います
 - 古い実行結果は自動では消しません。不要になったら `output/` の中を手で削除してください
 - 各ツールの解析の限界は、それぞれの README の「制限事項」を見てください
 
