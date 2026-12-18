@@ -9,6 +9,7 @@
 - 実装例
   - 判定するツール: [`android-unused-resources/unused_resources.py`](../android-unused-resources/unused_resources.py) の `plan_variants`・`judge`
   - 図にするツール: [`android-ui-files/ui_files.py`](../android-ui-files/ui_files.py) の `plan_variants`・`layout_winners`・`build_result`（ビットマスクで全バリアントをまとめて扱う）
+  - 依存関係を図にするツール: [`android-depgraph/depgraph.py`](../android-depgraph/depgraph.py) の `plan_masks`・`expand`・`find_cycles`（同じ完全修飾名のクラスをコピーごとのノードにし、循環をバリアントごとに判定する）
   - テストを判定するツール: [`android-stale-tests/stale_tests.py`](../android-stale-tests/stale_tests.py) の `Project.set_masks`・`where_missing`・`dep_status`・`narrow_to_variant`（テストのファイルがコンパイルされるバリアントのマスクと、参照先の宣言があるバリアントのマスクを比べる）
 
 ## 1. 原則
@@ -104,6 +105,9 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 - **`--variant` で絞ってから判定すると、指摘が弱くなる**（stale-tests）: 選んだバリアントだけでマスクを作ると、ほかのフレーバーのクラスがマスク 0 になり、「ビルド外のクラス」とみなされて、重要度が警告に下がった。「どのバリアントにも入らない（ビルド外）」かどうかは、**すべてのバリアントで求めてから**、選んだバリアントに絞る（`narrow_to_variant`）
 - **依存の設定名の書き方**（stale-tests）: KTS では `"testFreeImplementation"(libs.mockito)` のように、設定名を文字列で書ける。設定名からソースセット（`testFreeImplementation` → `testFree`）を求め、そのソースセットが入るバリアントでだけ依存があるものとして扱う
 - **1 つのディレクトリが複数のソースセットに登録される**（stale-tests）: `src/sharedTest` を `test` と `androidTest` の両方の `srcDirs` に足すのはよくある書き方。`classify` は 1 つしか返さないので、`classify_all` で全部を受け取り、マスクを OR する
+- **循環は、合わせたグラフではなくバリアントごとに求める**（depgraph）: ノードをソースセットごとに分けても、パッケージ・モジュール単位にまとめると、free だけの依存（a → b）と paid だけの依存（b → a）が 1 つの循環に見える。依存にバリアントの集合を持たせたまままとめ、バリアントごとに強連結成分を求めて合わせる。一部のバリアントだけの依存の組み合わせが同じバリアントは、結果を使い回す（198 個のバリアントでも速い）
+- **ビルド外のノードからの参照先**（depgraph）: ビルド外のファイルはどのバリアントとも重ならないので、「参照元と同時に存在するコピー」の絞り込みが効かず、同じ名前のすべてのコピーにつながった（`lib/src/amazon` の `Store` → `google` の `Store`）。参照元がビルド外のときは、同じ場所（モジュール・ソースセット）のコピーを優先する
+- **「ビルド外」と「同時に存在しない」を分ける**（depgraph）: 両端ともビルドに入るのに同じバリアントには入らない依存（`testPaid` から free 専用のクラス）は、ビルド外ではなく、そのままではコンパイルできない参照。説明を分ける
 - **既存の結果を変えない**: パイロットでは、既存の `testdata/sample` の判定がすべて変更前と同じであることを確かめてから、新しい区分を足した。mermaid は共通モジュールに移したあと、既存サンプルの出力が変更前と同じであることを比べた
 
 ## 7. ほかのツールへの展開
@@ -114,7 +118,7 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 |---|---|---|---|
 | 1 | ui-files（**完了**） | 同じ完全修飾名のクラスを `by_fqn` で上書きし、片方のファイルが消える。上書きしたレイアウトのソースセットが表示されない | クラスをソースセットごとに残す（P6）。レイアウトの定義にソースセットを表示し、どのバリアントで使われるかを付ける。`--variant`・HTML のバリアント選択・「ビルド外」の欄を追加。run-all は `optional` |
 | 2 | stale-tests（**完了**） | KTS の `"testFreeImplementation"(...)` を読めず「依存がない」と誤検知。`src/` の外の独自ディレクトリを読まない。`testPaid` から free 専用のクラスを使うテストを見逃す | 依存の設定名からソースセットを求め、バリアントごとの依存として扱う。`sourceSets` で追加したディレクトリ（`src/` の外を含む）を読む。テストのファイルごとにコンパイルされるバリアントを求め、クラス・メンバー・依存をそのバリアントで解決し、一部のバリアントだけの指摘にバリアントを付ける。「ビルドに含まれないテスト」のルール、`--variant`・HTML のバリアント選択を追加。run-all は `optional` |
-| 3 | depgraph | 同じ完全修飾名のクラスを 1 つのノードにまとめ、存在しない依存の経路や循環ができる | ノードをソースセットごとに分けるか、辺にバリアントを付けて、循環をバリアントごとに判定する。`--variant` を追加する |
+| 3 | depgraph（**完了**） | 同じ完全修飾名のクラスを 1 つのノードにまとめ、存在しない依存の経路や循環ができる | 同じ完全修飾名のクラスをソースセットごとのノードにし、参照は参照元と同じバリアントに入るコピーにつなぐ。ノード・依存にバリアントを付け、循環はバリアントごとに判定して合わせる（HTML のパッケージ・モジュール単位でも）。`--include-tests` のテストの判定を接頭辞に直す（`latest` が消えていた）。`--variant`・HTML のバリアント選択・「ビルド外」の表示を追加。run-all は `optional` |
 | 4 | code-metrics | フレーバーごとの同じファイルを二重に数える。`--exclude-tests` で `latest` が抜ける | テストの判定を直す。合計の二重計上を明示し、`--variant` で絞れるようにする |
 | 5 | deprecation-scan | `--exclude-tests` で `latest` が抜ける。ビルドに入らない `src/old` の検出が混ざる | テストの判定を直し、どのバリアントにも入らない場所の検出を区別する。`--variant` で絞れるようにする |
 | 6 | hotspots | `--exclude-tests` で `latest` が抜ける | テストの判定を直す。`code-metrics` の JSON の変更に合わせる |

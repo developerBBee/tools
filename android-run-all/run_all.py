@@ -72,7 +72,8 @@ TOOLS = [
         "key": "depgraph", "dir": "android-depgraph", "script": "depgraph.py",
         "label": "クラスの依存関係", "main": "depgraph.html",
         "outputs": [("-o", "depgraph.html"), ("--json", "depgraph.json")],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけのクラス・ビルド外のクラスに印を付け、循環はバリアントごとに判定）",
     },
     {
         "key": "ui-files", "dir": "android-ui-files", "script": "ui_files.py",

@@ -94,6 +94,13 @@
   <input type="search" id="search" placeholder="クラス名 / FQN（/ キーで移動）">
   <ul class="list" id="results"></ul>
 
+  <div id="varBox" style="display:none">
+    <h2>ビルドバリアント</h2>
+    <select id="fVar"></select>
+    <div class="row" id="outRow"><label><input type="checkbox" id="showOut" checked> ビルド外のクラスを表示（<span id="outCnt">0</span>）</label></div>
+    <div class="hint" id="varHint"></div>
+  </div>
+
   <h2>表示単位</h2>
   <div class="seg" id="level">
     <button data-v="class" class="on">クラス</button>
@@ -200,6 +207,12 @@
 if (!DATA) { document.body.textContent = 'データが埋め込まれていません。depgraph.py から生成してください。'; return; }
 
 const N = DATA.nodes, E = DATA.edges, MODS = DATA.modules;
+const VARS = (DATA.meta && DATA.meta.variants) || [];
+// バリアントの集合（null = すべてのバリアント、空 = ビルド外）
+const NV = N.map(n => n.v ? new Set(n.v) : null);
+const EV = E.map(e => e[4] ? new Set(e[4]) : null);
+const isOut = i => NV[i] !== null && NV[i].size === 0;
+const inVar = (set, v) => set === null || set.has(v);
 const K_EXT = 1, K_IMP = 2, K_REF = 4;
 // 検証済みカテゴリパレット（固定順の先頭 5 色）。緑・紫は選択強調、赤は循環強調に予約
 const PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac'];
@@ -219,6 +232,7 @@ modOrder.slice(0, PALETTE.length).forEach((m, i) => { modColor[m] = PALETTE[i]; 
 // ---- 状態 ----
 const S = {
   level: 'class', kinds: K_EXT | K_IMP | K_REF, modules: new Set(MODS.map((_, i) => i)),
+  variant: -1, showOut: true,
   exclude: null, hideIso: false, cycles: false, cycSkipNested: true, cluster: true, labels: 'auto',
   count: { outMin: null, outMax: null, inMin: null, inMax: null },
   rankSort: { key: 'din', desc: true }, rankLimit: 50,
@@ -251,7 +265,8 @@ function makeView(key, i) {
   if (S.level === 'module') return { key, label: MODS[n.m], sub: MODS[n.m], kind: 'module', mod: n.m, base: null };
   const b = S.level === 'top' ? n.t : i;
   const bn = N[b];
-  return { key, label: bn.n, sub: bn.id.startsWith('file:') ? bn.id.slice(5) : bn.id, kind: bn.k, mod: bn.m, base: b };
+  return { key, label: bn.d ? `${bn.n} (${bn.s})` : bn.n, sub: bn.id.startsWith('file:') ? bn.id.slice(5) : bn.id.replace(/@.*$/, ''),
+           kind: bn.k, mod: bn.m, base: b, out: isOut(b) };
 }
 
 function rebuild(reheat) {
@@ -262,7 +277,8 @@ function rebuild(reheat) {
   const pass = new Uint8Array(N.length);
   for (let i = 0; i < N.length; i++) {
     const n = N[i];
-    pass[i] = S.modules.has(n.m) && !(S.exclude && S.exclude.test(n.id)) ? 1 : 0;
+    const inV = S.variant < 0 ? (S.showOut || !isOut(i)) : inVar(NV[i], S.variant);
+    pass[i] = inV && S.modules.has(n.m) && !(S.exclude && S.exclude.test(n.id)) ? 1 : 0;
   }
   let map = new Map(), nodes = [];
   for (let i = 0; i < N.length; i++) {
@@ -276,16 +292,20 @@ function rebuild(reheat) {
   const em = new Map();
   let edges = [];
   const M = nodes.length + 1;
-  for (const [s, t, k, c] of E) {
+  for (let j = 0; j < E.length; j++) {
+    const [s, t, k, c] = E[j];
     if (!pass[s] || !pass[t]) continue;
+    if (S.variant >= 0 && !inVar(EV[j], S.variant)) continue;
     const kk = k & S.kinds;
     if (!kk) continue;
     const a = map.get(groupKey(s)), b = map.get(groupKey(t));
     if (a === b) continue;
     const id = a.idx * M + b.idx;
     let e = em.get(id);
-    if (!e) { e = { s: a, t: b, k: 0, c: 0, n: 0 }; em.set(id, e); edges.push(e); }
+    if (!e) { e = { s: a, t: b, k: 0, c: 0, n: 0, vs: new Set() }; em.set(id, e); edges.push(e); }
     e.k |= kk; e.c += c; e.n++;
+    // まとめた依存が有効なバリアント（null = すべて）
+    if (e.vs !== null) { if (EV[j] === null) e.vs = null; else for (const v of EV[j]) e.vs.add(v); }
   }
 
   // 依存数（表示単位・依存の種類・モジュール/除外フィルタ適用後、数での絞り込みやフォーカスの前に数える）
@@ -336,20 +356,7 @@ function rebuild(reheat) {
   // 循環（強連結成分）
   // 「内部クラスとの循環を除く」が ON のときは、成分内のトップレベルクラスが 1 つだけなら循環とみなさない
   // （外側⇄内部だけの相互参照を除外。別クラスを経由する循環は残る＝トップレベル表示と同じ判定）
-  const comp = scc(nodes, edges);
-  const skipNested = S.cycSkipNested && S.level === 'class';
-  const compTops = new Map();
-  for (let i = 0; i < comp.length; i++) {
-    let s = compTops.get(comp[i]);
-    if (!s) { s = { size: 0, tops: new Set() }; compTops.set(comp[i], s); }
-    s.size++;
-    s.tops.add(skipNested && nodes[i].base != null ? N[nodes[i].base].t : nodes[i].key);
-  }
-  const isCycle = c => c.size > 1 && c.tops.size > 1;
-  let cyc = 0;
-  compTops.forEach(c => { if (isCycle(c)) cyc++; });
-  nodes.forEach((v, i) => { v.inCyc = isCycle(compTops.get(comp[i])); });
-  edges.forEach(e => { e.cyc = comp[e.s.idx] === comp[e.t.idx] && e.s.inCyc; });
+  const cyc = markCycles(nodes, edges);
 
   // 半径・位置
   const aggregated = S.level === 'package' || S.level === 'module';
@@ -378,6 +385,44 @@ function rebuild(reheat) {
   if (firstBuild) { firstBuild = false; alpha = 1; preSettle(); fit(); }
   dirty = true;
   updateStats(); updateRanking(); updateDetail();
+}
+
+// 循環（強連結成分）をバリアントごとに求めて合わせる（どのバリアントにも存在しない組み合わせの循環を出さない）
+// 「内部クラスとの循環を除く」が ON のときは、成分内のトップレベルクラスが 1 つだけなら循環とみなさない
+// （外側⇄内部だけの相互参照を除外。別クラスを経由する循環は残る＝トップレベル表示と同じ判定）
+function markCycles(nodes, edges) {
+  const skipNested = S.cycSkipNested && S.level === 'class';
+  nodes.forEach(v => { v.inCyc = false; });
+  edges.forEach(e => { e.cyc = false; });
+  const found = new Set();
+  const once = active => {
+    const comp = scc(nodes, active);
+    const compTops = new Map();
+    for (let i = 0; i < comp.length; i++) {
+      let s = compTops.get(comp[i]);
+      if (!s) { s = { members: [], tops: new Set() }; compTops.set(comp[i], s); }
+      s.members.push(i);
+      s.tops.add(skipNested && nodes[i].base != null ? N[nodes[i].base].t : nodes[i].key);
+    }
+    const isCycle = c => c.members.length > 1 && c.tops.size > 1;
+    compTops.forEach(c => { if (isCycle(c)) { found.add(c.members.join(',')); for (const i of c.members) nodes[i].inCyc = true; } });
+    for (const e of active) if (comp[e.s.idx] === comp[e.t.idx] && isCycle(compTops.get(comp[e.s.idx]))) e.cyc = true;
+  };
+  const partial = edges.filter(e => e.vs !== null);
+  if (S.variant >= 0 || !partial.length || VARS.length <= 1) {
+    // バリアントを選んでいる（依存は絞り込み済み）か、すべての依存が全バリアントで有効
+    once(S.variant >= 0 ? edges : edges.filter(e => e.vs === null || e.vs.size));
+  } else {
+    const done = new Set();
+    for (let v = 0; v < VARS.length; v++) {
+      // 一部のバリアントだけの依存の組み合わせが同じバリアントは、1 回だけ調べる
+      const key = partial.map((e, i) => e.vs.has(v) ? i : '').join(',');
+      if (done.has(key)) continue;
+      done.add(key);
+      once(edges.filter(e => e.vs === null || e.vs.has(v)));
+    }
+  }
+  return found.size;
 }
 
 function initialLayout(nodes) {
@@ -622,7 +667,11 @@ function draw() {
     ctx.globalAlpha = dim ? 0.15 : 1;
     const color = modColor[v.mod];
     shapePath(v, v.r);
-    if (HOLLOW.has(v.kind)) {
+    if (v.out) {
+      // ビルド外（どのバリアントのソースセットにも入らない場所）は白抜きの破線
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.setLineDash([3 * px, 2 * px]); ctx.strokeStyle = color; ctx.lineWidth = 1.6 * px; ctx.stroke(); ctx.setLineDash([]);
+    } else if (HOLLOW.has(v.kind)) {
       ctx.fillStyle = '#ffffff'; ctx.fill();
       ctx.strokeStyle = color; ctx.lineWidth = Math.max(2 * px, v.r * 0.38); ctx.stroke();
     } else {
@@ -737,6 +786,7 @@ function showTip(v, cx, cy) {
   d.textContent = `${KIND_LABEL[v.kind] || v.kind} ・ ${MODS[v.mod]} ・ 依存先 ${v.dout} / 依存元 ${v.din}` + (v.members.length > 1 ? ` ・ ${v.members.length} 要素` : '');
   tip.appendChild(d);
   if (v.sub && v.sub !== v.label) { const s = document.createElement('div'); s.className = 't2'; s.textContent = v.sub; tip.appendChild(s); }
+  if (v.base != null && S.variant < 0 && N[v.base].vl) { const s = document.createElement('div'); s.className = 't2'; s.textContent = N[v.base].vl; tip.appendChild(s); }
   tip.style.display = 'block';
   let x = cx - r.left + 14, y = cy - r.top + 14;
   if (x + tip.offsetWidth > r.width - 8) x = cx - r.left - tip.offsetWidth - 14;
@@ -798,6 +848,8 @@ function updateDetail() {
   addKV('種類', KIND_LABEL[v.kind] || v.kind);
   if (v.base != null) addKV('FQN', v.sub);
   addKV('モジュール', MODS[v.mod]);
+  if (v.base != null && N[v.base].s) addKV('ソースセット', N[v.base].s.replace(/^\?/, '') + (N[v.base].s.startsWith('?') ? '（登録されていない場所）' : ''));
+  if (v.base != null && VARS.length > 1) addKV('バリアント', N[v.base].vl || 'すべて');
   if (v.kind !== 'package' && v.kind !== 'module') addKV('パッケージ', N[v.members[0]].p || '(default)');
   addKV('依存', `依存先 ${v.dout} / 依存元 ${v.din}`);
   if (v.members.length > 1) addKV('要素数', String(v.members.length));
@@ -857,6 +909,7 @@ function updateStats() {
   $('stats').textContent = `表示: ${view.nodes.length} ノード / ${view.edges.length} エッジ` +
     (S.cycles || view.cycleCount ? ` ・ 循環 ${view.cycleCount} 箇所` : '') +
     (countFilterActive() ? ' ・ 依存数で絞り込み中' : '') +
+    (S.variant >= 0 ? ` ・ ${VARS[S.variant]}` : '') +
     `（全 ${cls} 型 / ${N.length - cls} ファイル）`;
 }
 function updateRanking() {
@@ -1054,6 +1107,7 @@ function lineSvg(color, w, dash) {
     `<span class="it">${lineSvg('#555', 1.4, '5 3')}実装</span>` +
     `<span class="it">${lineSvg('rgba(120,120,120,0.6)', 1)}参照</span>` +
     `<span class="it">${lineSvg('#dc3c3d', 1.8)}循環</span>` +
+    (DATA.meta.outside ? `<span class="it"><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#fff" stroke="#666" stroke-width="1.4" stroke-dasharray="2.5 1.5"/></svg>ビルド外</span>` : '') +
     `<span class="it">${lineSvg(COLOR_OUT, 2)}選択の依存先</span>` +
     `<span class="it">${lineSvg(COLOR_IN, 2)}選択の依存元</span>`;
 })();
@@ -1063,6 +1117,28 @@ const meta = DATA.meta || {};
 document.title = (meta.title || '') + ' - クラス依存グラフ';
 $('title').textContent = meta.title || '依存グラフ';
 $('meta').textContent = `生成: ${meta.generatedAt || '-'} ・ ${meta.files || 0} ファイル / ${(meta.loc || 0).toLocaleString()} 行` + (meta.includeTests ? ' ・ テスト含む' : '');
+if (meta.variant) $('meta').textContent += ` ・ バリアント: ${meta.variant}`;
+(function variantUi() {
+  const outCount = N.filter((_, i) => isOut(i)).length;
+  if (VARS.length <= 1 && !outCount) return;
+  $('varBox').style.display = '';
+  const sel = $('fVar');
+  const all = el('option', null, meta.variant ? meta.variant : `すべてのバリアント（${VARS.length} 個）`); all.value = '-1'; sel.appendChild(all);
+  if (!meta.variant) VARS.forEach((name, i) => { const o = el('option', null, name); o.value = String(i); sel.appendChild(o); });
+  sel.disabled = !!meta.variant || VARS.length <= 1;
+  $('outCnt').textContent = String(outCount);
+  $('outRow').style.display = outCount ? '' : 'none';
+  const hint = () => {
+    $('varHint').textContent = meta.variant ? `${meta.variant} のソースセットだけで作ったグラフです。`
+      : S.variant < 0 ? '同じ名前のクラスはソースセットごとに分けて表示します。循環依存はバリアントごとに判定して合わせます。'
+        : 'このバリアントに含まれるクラスと依存だけを表示します。';
+    $('outRow').style.opacity = S.variant < 0 ? 1 : 0.4;
+    $('showOut').disabled = S.variant >= 0;
+  };
+  hint();
+  sel.addEventListener('change', () => { S.variant = +sel.value; hint(); rebuild(0.5); });
+  $('showOut').addEventListener('change', e => { S.showOut = e.target.checked; rebuild(0.4); });
+})();
 new ResizeObserver(() => { resize(); }).observe($('stage'));
 resize();
 rebuild(1);
