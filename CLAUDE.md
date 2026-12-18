@@ -29,16 +29,28 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 - 生成物は `.gitignore` に追加する
 - コミットメッセージは `Add tool: <name>` / `Modify <name>: <内容>` の形式にする
 
+## ビルドバリアントの扱い
+
+ソースを解析するツールは、ビルドバリアント（フレーバー × ビルドタイプ）で誤検知・見落としが出ないようにする。
+原則・手順・チェックリストは [`docs/variant-support.md`](docs/variant-support.md) にまとめている。改修や新しいツールの作成の前に読むこと。
+
+- Gradle の解析とソースセットの判定は、共通モジュール `android-common/android_variants.py` を使う。ツールごとに `src/<名前>/` の文字列で判定しない
+- 判定するツールは、バリアントごとに判定してから合わせる（全ソースセットを単純に足し合わせない）
+- 確実でないもの（どのバリアントにも入らない場所など）は、言い切らずに別の区分で見せる
+- テスト用のソースセットは接頭辞（`test` / `androidTest` / `testFixtures` と、続く大文字）で判定する（`latest` はテストではない）
+- 検証には `android-common/testdata/variant-sample/`（ケースは `CASES.md`）を使い、期待結果を各ツールの `testdata/` に置く
+
 ## 既存ツール
 
 | ツール | 内容 |
 |---|---|
+| `android-common/` | 各ツールが共通で使うモジュール。`android_variants.py` は Gradle のフレーバー・ビルドタイプ・ソースセットを読み、バリアントとファイルの所属を求める。`testdata/variant-sample/` はバリアントの検証用サンプル |
 | `android-depgraph/` | Kotlin / Java のクラス依存関係を静的解析し、単一 HTML で図示する |
 | `android-deprecation-scan/` | 非推奨 API・古い書き方を検出し、重要度・置き換え方とともに単一 HTML / CSV / JSON で一覧化する |
-| `android-unused-resources/` | 未使用リソースを、参照のたどり方で分類（未使用・未使用からのみ参照・テストのみ・動的参照の可能性）して単一 HTML / CSV / JSON で一覧化する |
+| `android-unused-resources/` | 未使用リソースを、参照のたどり方で分類（未使用・使われない定義からのみ参照・ビルド外からのみ参照・テストのみ・動的参照の可能性）して単一 HTML / CSV / JSON で一覧化する。ビルドバリアントごとに判定して合わせ、`--variant` で 1 つを基準にできる |
 | `android-code-metrics/` | Kotlin / Java のコードの規模（行数・Java の割合）と複雑さ（複雑度・関数の長さ・ネスト）を計測し、ツリーマップ付きの単一 HTML / CSV / JSON で可視化する。`--compare` で前回と比べられる |
 | `android-ui-files/` | Activity / Fragment / View などのクラスとレイアウトファイルを関連付け、画面ツリーと一覧（「〇〇画面」のコメントから拾った画面名つき）を単一 HTML / CSV / JSON で出力する |
-| `android-mermaid/` | Kotlin / Java のソースから、Mermaid のクラス図・画面遷移図・ER 図（Realm / SQLite）と、Retrofit の API ドキュメント（OpenAPI）を作る。ビルドバリアントを指定でき、`--html` で単一 HTML も出力する |
+| `android-mermaid/` | Kotlin / Java のソースから、Mermaid のクラス図・画面遷移図・ER 図（Realm / SQLite）と、Retrofit の API ドキュメント（OpenAPI）を作る。ビルドバリアントを指定でき（`android-common` を使う）、`--html` で単一 HTML も出力する |
 | `android-stale-tests/` | test / androidTest から、メンテされておらずコンパイル・実行できない可能性が高いテスト（存在しない import・メンバー・リソース、依存関係にないライブラリ、無効化されたテストなど）を検出し、単一 HTML / CSV / JSON で一覧化する |
 | `android-hotspots/` | git の履歴の変更の多さと複雑さ（`android-code-metrics` の JSON かコード行数）を掛け合わせてホットスポットを順位付けし、一緒に変わるファイルの組・担当者の偏りとともに単一 HTML / CSV / JSON で出力する |
 | `android-codestyle/` | `.idea/codeStyles/Project.xml` と `codeStyleConfig.xml` を解析し、コードスタイルの設定（言語ごとのインデント・折り返し・import の並び・並び替えルールなど）を日本語の説明つきで単一 HTML / CSV / JSON / テキストで表示する |

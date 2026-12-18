@@ -1,0 +1,114 @@
+# ビルドバリアントへの対応（ナレッジ）
+
+解析ツールを、Android のビルドバリアント（フレーバー × ビルドタイプ）で誤検知・見落としが出ないようにするための
+原則と手順です。`android-unused-resources` をパイロットとして改修した工程をもとにしています。
+ほかのツールを改修するときは、この手順とチェックリストに沿って進めてください。
+
+- 共通モジュール: [`android-common/android_variants.py`](../android-common/README.md)
+- 検証用サンプル: [`android-common/testdata/variant-sample/`](../android-common/testdata/variant-sample/CASES.md)（ケースの一覧は `CASES.md`）
+- 実装例: [`android-unused-resources/unused_resources.py`](../android-unused-resources/unused_resources.py) の `plan_variants`・`judge`
+
+## 1. 原則
+
+| # | 原則 | 理由（実際に起きたこと） |
+|---|---|---|
+| P1 | **バリアントごとに判定してから合わせる**。全ソースセットを単純に足し合わせて 1 回で判定しない | 足し合わせると、どのバリアントにも存在しない組み合わせで判定してしまう。例: free と paid の両方で上書きされた main の `item_row.xml` の参照で、未使用の `legacy_icon` が「使用中」になった。free の `FeatureGate → UpsellActivity` と paid の `FeatureGate → PremiumHelper` が 1 つのクラスの依存としてつながった |
+| P2 | **確実でないものは安全側に倒し、別の区分で見せる**。「未使用」「問題なし」と言い切らない | `src/old` のような登録されていないディレクトリや、Gradle を読み取れずに分からないフレーバーは、ビルドに含まれるか判断できない。含まれるとみなすと見落とし、含まれないとみなすと誤検知になる。unused-resources では「ビルド外からのみ参照」に分けた |
+| P3 | **1 つのバリアントを見るときも、ほかのバリアントの結果を添える** | `--variant freeDebug` だけで「未使用」としたリソースが paid で使われていると、削除で paid が壊れる。unused-resources では「ほかのバリアントで使用」に分けた |
+| P4 | **ソースセットはパスの文字列ではなく、Gradle の設定から決める** | `src/<名前>/` を見るだけでは、`sourceSets` で追加したディレクトリ（`flavors/paid/java`）を取りこぼし、どのバリアントにも入らない `src/old`・`src/devRelease` を本番扱いしてしまう |
+| P5 | **テスト用のソースセットは接頭辞（`test`・`androidTest`・`testFixtures` と、続く大文字）で判定する** | `"test" in name` では、`latest` フレーバーがテスト扱いになり、本番のコードやリソースが消えた・除外された |
+| P6 | **同じ名前のもの（同じ完全修飾名のクラス、同じリソース）は、片方を捨てずに、ソースセットを付けて残す** | ui-files は `SettingsActivity` を free と paid で 1 つにまとめ、free 側のファイルが消えて paid のクラスに free のレイアウトがつながった |
+| P7 | **バリアント名はアプリのモジュールのものだけを受け付け、ライブラリはアプリのバリアントに合わせる** | `freeDebug`（ライブラリのバリアント名）が警告なしで通り、アプリが存在しない組み合わせで解析された |
+
+## 2. 共通モジュールの使い方
+
+```python
+TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+import android_variants as av
+
+modules = av.find_modules(root, excludes)            # {モジュールの相対ディレクトリ: Module}
+index = av.SourceSetIndex(root, modules)
+loc = index.classify(rel)                             # ファイルごとに 1 回
+# loc.module / loc.source_set（None ならどのバリアントにも入らない場所）/ loc.is_test / loc.label
+
+for name in av.project_variants(modules):             # アプリのバリアント
+    plan = av.plan_variant(modules, name)             # モジュールごとのフレーバー・ビルドタイプ（notes に決められなかったもの）
+    sets = av.active_source_sets(modules, plan)       # {モジュール: {"main": [...優先度の低い順], "test": [...], ...}}
+```
+
+- 判定の単位は「コンテキスト」= (モジュール, ソースセット名) にする。ファイルごとに 1 つ割り当て、どのバリアントにも入らない場所は `"?<ディレクトリ名>"`、`build.gradle` などモジュール単位のファイルは常に有効な `"@build"` にする（unused-resources の `Model.ctx_id`）
+- バリアントごとに「有効なコンテキスト → 優先度」を作り、判定する。同じ組み合わせのバリアントは結果をキャッシュする（unused-resources の `judge` の `cache`）
+- どのバリアントのコンテキストにもならなかったもの（登録されていない場所、アプリが選ばないライブラリのフレーバー）は、P2 の区分に回す
+- `project_variants` が空（Gradle を読めない）のときは、登録されているソースセットをすべて有効にした 1 つの仮のバリアントにして、警告を出す
+
+## 3. ツールの種類ごとの方針
+
+| 種類 | ツール | `--variant` なし（既定） | `--variant` あり |
+|---|---|---|---|
+| 判定するツール（未使用・壊れている、などと言い切る） | unused-resources、stale-tests | すべてのバリアントをそれぞれ判定して合わせる。一部のバリアントだけで当てはまるものは、そのバリアントを示す | そのバリアントで判定し、ほかのバリアントの結果を添える（P3） |
+| 一覧にするツール（1 か所ずつの検出・計測） | deprecation-scan、code-metrics、hotspots | すべてのソースセットを解析し、各行にソースセットと「どのバリアントに入るか」を付ける。どのバリアントにも入らない場所は区別する。合計は二重に数えないか、二重に数えていることを明示する | そのバリアントに入るファイルだけに絞る |
+| 図にするツール | depgraph、ui-files、mermaid | ノードはソースセットごとに分けて残す（P6）。辺にはバリアントを付け、循環などの判定はバリアントごとに行う | そのバリアントのソースセットだけで描く（mermaid は常にこちら） |
+| 設定を読むツール | codestyle | 対象外 | 対象外 |
+
+run-all では、ツール定義の `variant` を `"required"`（1 つのバリアントが必要）か `"optional"`（既定はすべてのバリアント）にする。
+`optional` のツールには、利用者が `--variant` を明示したときだけ渡す。`index.html` の「解析範囲」に、ツールごとにどのバリアントで解析したかを出す。
+
+## 4. 作業手順
+
+1. **基準を記録する**: 変更前のツールで `variant-sample` と既存の `testdata` を解析し、結果を保存しておく（スクラッチパッドなど）。既存のテストがすべて通ることを確かめる
+2. **ケースを確かめる**: `CASES.md` の各ケースで、そのツールが正しく扱うべき結果を決める。足りないケースがあれば `variant-sample` に追加し、`CASES.md` と `android-common` のテストを更新する。追加するときは、[公式ドキュメント](https://developer.android.com/build/build-variants)でソースセットの名前と組み合わせを確かめる
+3. **ファイルの分類を置き換える**: 独自の `source_set_of`・`is_test_source_set`・`module_of` をやめ、`SourceSetIndex.classify` を使う
+4. **判定をバリアントごとにする**: 3 章の方針に沿う。上書き（同じモジュールで優先度の高いソースセットの定義だけが有効）を考える
+5. **区分と出力を決める**: 新しい区分を足すときは、HTML・CSV・JSON・サマリーの表示と、README の表をそろえる。CSV の列は末尾に追加する
+6. **HTML を確かめる**: Playwright で、幅 1500px・詳細を開いた状態のスクリーンショットを撮り、変更前と比べる。コンソールのエラーがないことも確かめる
+7. **README を更新する**: 使い方（`--variant`・`--list-variants`）、判定のしかたの「ビルドバリアント」の節、HTML の操作、制限事項、`android-common/` と同じ階層に置く必要があること
+8. **テストを追加する**: `testdata/variant-expected.json`（`variant-sample` の期待結果）との一致、`--variant` の指定、ライブラリだけのバリアント名の拒否、`--list-variants`、Gradle を読めないときの動き、多数のバリアントでの処理時間
+9. **run-all を更新する**: ツール定義の `variant` と、解析範囲の表示
+10. **確認してコミットする**: 全ツールのテスト、pyflakes、Python 3.8 の文法（`ast.parse(..., feature_version=(3, 8))`）。コミットは `Modify <name>: <内容>`
+
+## 5. チェックリスト
+
+- [ ] `"test" in name` のような部分一致でテストを判定していない（`latest` で確かめる）
+- [ ] `src/<名前>/` の文字列ではなく `SourceSetIndex` でソースセットを決めている（`flavors/paid/java` で確かめる）
+- [ ] どのバリアントにも入らない場所（`src/old`、`src/devRelease`、`lib/src/amazon`）を区別して表示し、警告に場所を出している
+- [ ] 同じ名前のクラス・リソースをソースセットごとに残している（`SettingsActivity`、`activity_main`）
+- [ ] 上書きされた定義の中身を、有効な定義として数えていない（`item_row` → `legacy_icon`）
+- [ ] ビルドタイプのソースセットを `initWith` で引き継いでいない（staging に `src/debug` を含めない）
+- [ ] ライブラリのバリアントを `matchingFallbacks`・`missingDimensionStrategy` で決めている（`lib/src/debug`、`lib/src/google`）
+- [ ] テストのソースセットをバリアントに合わせている（`testFree` は free だけ、`androidTest` は `testBuildType` だけ）
+- [ ] `--variant` にライブラリだけのバリアント名を指定するとエラーになる（`freeDebug`）
+- [ ] `--variant` を指定しても、ほかのバリアントの結果で「問題なし」になるものを「問題あり」にしていない
+- [ ] 合計値（行数・件数）を二重に数えていない、または二重に数えていることを表示している
+- [ ] Gradle を読めないプロジェクト（Eclipse ADT 構成、`android {}` のないモジュール）でも動く
+- [ ] 18 個以上のバリアントでも数秒で終わる（同じソースセットの組み合わせはキャッシュする）
+- [ ] HTML の表の列を増やしすぎていない（スクリーンショットで確かめる）
+- [ ] README の制限事項に、読めない Gradle の書き方（`buildSrc`・`build-logic`・`variantFilter`）を書いている
+
+## 6. パイロットでつまずいた点
+
+- **サンプル自体の誤り**: 次元が 2 つあるとき、`src/freeDebug` は Android Gradle プラグインが作るソースセットではない（作られるのは `freeDev` と `freeDevDebug`）。最初はこれを有効なケースとして書いてしまい、共通モジュールのテストで気づいた。ケースを足すときは公式ドキュメントで確かめる
+- **バリアントをまたいだ到達**: 「ビルド外からのみ参照」の判定を全バリアント合わせた 1 つのグラフで行うと、free の起点から paid の定義の参照をたどるような、存在しない経路ができる。区分の判定も、バリアントごとに行ってから合わせる
+- **状態名の長さ**: 「未使用のリソース・上書きされた定義からのみ参照」のような長い名前や、列を 1 つ足しただけで、HTML の表の定義場所の列が押しつぶされた。状態名は短くし（「使われない定義からのみ参照」）、補足は名前の下や詳細パネルに出す
+- **run-all で同じバリアントを全ツールに配ると意味が変わる**: mermaid 用に選んだ既定のバリアント（freeDevDebug）を unused-resources に渡すと、release でだけ使うリソースが「ほかのバリアントで使用」になり、既定の判定（すべてのバリアント）より情報が減る。ツールごとに `required` / `optional` を分けた
+- **既存の結果を変えない**: パイロットでは、既存の `testdata/sample` の判定がすべて変更前と同じであることを確かめてから、新しい区分を足した。mermaid は共通モジュールに移したあと、既存サンプルの出力が変更前と同じであることを比べた
+
+## 7. ほかのツールへの展開
+
+最初の確認（バリアントの観点での点検）で見つかった問題と、直す方針です。1 ツールずつ、この文書の手順で進めます。
+
+| 順 | ツール | 見つかった問題 | 方針 |
+|---|---|---|---|
+| 1 | ui-files | 同じ完全修飾名のクラスを `by_fqn` で上書きし、片方のファイルが消える。上書きしたレイアウトのソースセットが表示されない | クラスをソースセットごとに残す（P6）。レイアウトの定義にソースセットを表示し、どのバリアントで使われるかを付ける |
+| 2 | stale-tests | KTS の `"testFreeImplementation"(...)` を読めず「依存がない」と誤検知。`src/` の外の独自ディレクトリを読まない。`testPaid` から free 専用のクラスを使うテストを見逃す | 依存の設定名の読み取りを直す。テストのバリアントごとに、そのバリアントの本番のソースセットだけで参照を解決する |
+| 3 | depgraph | 同じ完全修飾名のクラスを 1 つのノードにまとめ、存在しない依存の経路や循環ができる | ノードをソースセットごとに分けるか、辺にバリアントを付けて、循環をバリアントごとに判定する。`--variant` を追加する |
+| 4 | code-metrics | フレーバーごとの同じファイルを二重に数える。`--exclude-tests` で `latest` が抜ける | テストの判定を直す。合計の二重計上を明示し、`--variant` で絞れるようにする |
+| 5 | deprecation-scan | `--exclude-tests` で `latest` が抜ける。ビルドに入らない `src/old` の検出が混ざる | テストの判定を直し、どのバリアントにも入らない場所の検出を区別する。`--variant` で絞れるようにする |
+| 6 | hotspots | `--exclude-tests` で `latest` が抜ける | テストの判定を直す。`code-metrics` の JSON の変更に合わせる |
+
+## 根拠（公式ドキュメント）
+
+- ソースセットのディレクトリ、組み合わせ（`freeDev`・`freeDevDebug`）、優先順位: [ビルド バリアントを設定する](https://developer.android.com/build/build-variants)
+- リソースの上書き（マージ）: [アプリリソースを追加する](https://developer.android.com/studio/write/add-resources)
+- バリアント別の依存関係、ライブラリとのバリアントの対応（`matchingFallbacks`・`missingDimensionStrategy`）: [ビルド依存関係を追加する](https://developer.android.com/build/dependencies)
+- `androidTest` が使うビルドタイプ（`testBuildType`）: [高度なテスト設定](https://developer.android.com/studio/test/advanced-test-setup)
