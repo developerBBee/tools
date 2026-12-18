@@ -22,7 +22,6 @@ import argparse
 import csv
 import datetime
 import fnmatch
-import itertools
 import json
 import os
 import re
@@ -719,26 +718,7 @@ def judge(model, variants):
 
 def describe_variants(indices, variants):
     """バリアントの添字の集合を、「free × debug」のような短い説明にする（すべてなら ""）。"""
-    idx = sorted(set(indices))
-    if not idx or len(idx) == len(variants):
-        return ""
-    rows = [tuple(variants[i][1]) + ((variants[i][2],) if variants[i][2] else ()) for i in range(len(variants))]
-    width = len(rows[0])
-    if all(len(r) == width for r in rows) and width:
-        chosen = {rows[i] for i in idx}
-        per_pos = [sorted({r[p] for r in chosen}, key=lambda v: [x[p] for x in rows].index(v)) for p in range(width)]
-        combos = set(itertools.product(*per_pos))
-        all_rows = set(rows)
-        if combos & all_rows == chosen:
-            parts = []
-            for p in range(width):
-                every = {r[p] for r in rows}
-                if set(per_pos[p]) != every:
-                    parts.append("/".join(per_pos[p]))
-            if parts:
-                return " × ".join(parts)
-    names = [variants[i][0] for i in idx]
-    return ", ".join(names[:4]) + ("ほか %d 個" % (len(names) - 4) if len(names) > 4 else "")
+    return av.describe_variant_set(indices, variants)
 
 
 def build_result(model, modules, counts, t0, root, variants, selected=None):

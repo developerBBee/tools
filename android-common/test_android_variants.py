@@ -169,6 +169,31 @@ class VariantTest(unittest.TestCase):
         finally:
             app.missing_strategies = saved
 
+    def test_variant_plans(self):
+        plans, notes = av.variant_plans(self.modules)
+        self.assertEqual(len(plans), 18)
+        self.assertEqual(notes, [])
+        name, flavors, bt, sets = plans[0]
+        self.assertEqual((name, flavors, bt), ("freeDevDebug", ("free", "dev"), "debug"))
+        self.assertIn("freeDevDebug", sets["app"]["main"])
+        one, _ = av.variant_plans(self.modules, "paidProdRelease")
+        self.assertEqual([p[0] for p in one], ["paidProdRelease"])
+        with self.assertRaises(av.VariantError):
+            av.variant_plans(self.modules, "freeDebug")
+        # Gradle を読めない（モジュールがない）ときは、sets が None の仮のバリアント 1 つ
+        self.assertEqual(av.variant_plans({}), ([("(すべて)", (), None, None)], []))
+
+    def test_describe_variant_set(self):
+        plans, _ = av.variant_plans(self.modules)
+        idx = lambda pred: [i for i, p in enumerate(plans) if pred(p)]
+        self.assertEqual(av.describe_variant_set(range(18), plans), "")
+        self.assertEqual(av.describe_variant_set(idx(lambda p: p[1][0] == "paid"), plans), "paid")
+        self.assertEqual(av.describe_variant_set(idx(lambda p: p[1][0] == "free" and p[2] == "debug"), plans),
+                         "free × debug")
+        self.assertEqual(av.describe_variant_set(idx(lambda p: p[2] in ("debug", "staging")), plans), "debug/staging")
+        # 直積で表せないときは名前を並べる
+        self.assertEqual(av.describe_variant_set([0, 17], plans), "freeDevDebug, paidLatestStaging")
+
     def test_describe(self):
         lines = av.describe_variants(self.modules)
         self.assertTrue(lines[0].startswith("アプリ :app: freeDevDebug"))

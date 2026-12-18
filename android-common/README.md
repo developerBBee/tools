@@ -21,6 +21,8 @@ Android プロジェクトのビルドバリアントとソースセットを扱
 | `project_variants(modules)` | アプリのモジュールのバリアント（アプリがなければ Android のモジュールすべて）。`{名前: (モジュール, フレーバー, ビルドタイプ)}` |
 | `default_variant(modules)` | 既定のバリアント（フレーバーがあれば最初の debug のもの） |
 | `plan_variant(modules, name)` | バリアント `name` で各モジュールが使うフレーバー・ビルドタイプ（`ModuleVariant`）。アプリのバリアントでない名前は `VariantError` |
+| `variant_plans(modules, selected=None)` | 上の 3 つをまとめたもの。`([(名前, フレーバー, ビルドタイプ, active_source_sets の結果)], notes)`。`selected` で 1 つに絞る（アプリのバリアントでなければ `VariantError`）。バリアントを読み取れなければ `sets` が `None` の仮のバリアント `(すべて)` を 1 つ返す |
+| `describe_variant_set(indices, variants)` | バリアントの添字の集合を `free × debug`・`debug/staging` のような短い説明にする（すべてなら `""`、直積で表せなければ名前を並べる） |
 | `active_source_sets(modules, plan)` | バリアントに含まれるソースセット（本番・`test`・`androidTest`・`testFixtures`、優先度の低い順） |
 | `SourceSetIndex(root, modules).classify(rel)` | ファイルの所属（`SourceLocation`: モジュール・ソースセット・種類）。どのバリアントのソースセットにも属さなければ `source_set` が `None` |
 | `test_kind(name)` / `is_test_source_set(name)` | テスト用のソースセットか（`test`・`androidTest`・`testFixtures` で始まり、続きが大文字のもの。`latest` はテストではない） |

@@ -37,6 +37,8 @@
 | 15 | `lib/src/amazon/` | app が選ばない次元のフレーバー（`missingDimensionStrategy`） | app のどのバリアントにも入らない |
 | 16 | `lib/src/debug/` | app の staging から `matchingFallbacks` で使われる | debug と staging のバリアントに入る |
 | 17 | `lib/src/{free,paid}/res/values/strings.xml` | ライブラリのフレーバーでの上書き | `lib_tier_label` は全バリアントで使用 |
+| 18 | `app/src/old/.../OldScreenActivity.kt` | 登録されていないディレクトリの Activity が main のレイアウトを使う | ビルド外の画面として区別する。`activity_main` の使用元に数えるときも「ビルド外」と分かるようにする |
+| 19 | `app/src/{free,paid}/res/layout/activity_settings_*.xml` | `tools:context=".SettingsActivity"`（同じ完全修飾名のクラスがフレーバーごとにある） | free のレイアウトは free の `SettingsActivity` だけ、paid のレイアウトは paid のものだけにつなぐ |
 
 `app/src/devRelease` について: Android Gradle プラグインが作る組み合わせのソースセットは、
 すべての次元のフレーバーを並べた名前（`freeDev`）と、それにビルドタイプを付けた名前（`freeDevRelease`）です。

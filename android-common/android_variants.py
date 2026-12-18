@@ -728,6 +728,57 @@ def active_source_sets(modules, plan):
     return out
 
 
+def variant_plans(modules, selected=None):
+    """バリアントごとの有効なソースセット: ([(名前, (フレーバー, ...), ビルドタイプ, sets)], notes)。
+
+    sets は active_source_sets の結果。バリアントを読み取れない（Gradle を読めない）ときは、
+    [("(すべて)", (), None, None)] を返す（sets が None = 登録されているソースセットをすべて有効にする）。
+    selected を指定すると、そのバリアントだけを返す。アプリのバリアントでなければ VariantError。
+    notes はモジュールの対応を決められなかった説明（重複なし）。"""
+    names = project_variants(modules)
+    if selected and selected not in names:
+        raise VariantError("バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
+                           "\n見つかったバリアント: %s" % (selected, ", ".join(names) or "(なし)"))
+    out, notes = [], []
+    for name, (_, flavors, bt) in names.items():
+        if selected and name != selected:
+            continue
+        plan = plan_variant(modules, name)
+        for mv in plan.values():
+            for n in mv.notes:
+                if n not in notes:
+                    notes.append(n)
+        out.append((name, flavors, bt, active_source_sets(modules, plan)))
+    if not out:
+        out.append(("(すべて)", (), None, None))
+    return out, notes
+
+
+def describe_variant_set(indices, variants):
+    """バリアントの添字の集合を「free × debug」のような短い説明にする（すべてなら ""）。
+
+    variants は (名前, (フレーバー, ...), ビルドタイプ, ...) の並び。直積で表せないときは名前を並べる。"""
+    idx = sorted(set(indices))
+    if not idx or len(idx) == len(variants):
+        return ""
+    rows = [tuple(variants[i][1]) + ((variants[i][2],) if variants[i][2] else ()) for i in range(len(variants))]
+    width = len(rows[0])
+    if all(len(r) == width for r in rows) and width:
+        chosen = {rows[i] for i in idx}
+        per_pos = [sorted({r[p] for r in chosen}, key=lambda v: [x[p] for x in rows].index(v)) for p in range(width)]
+        combos = set(itertools.product(*per_pos))
+        if combos & set(rows) == chosen:
+            parts = []
+            for p in range(width):
+                every = {r[p] for r in rows}
+                if set(per_pos[p]) != every:
+                    parts.append("/".join(per_pos[p]))
+            if parts:
+                return " × ".join(parts)
+    names = [variants[i][0] for i in idx]
+    return ", ".join(names[:4]) + ("ほか %d 個" % (len(names) - 4) if len(names) > 4 else "")
+
+
 def describe_variants(modules):
     """--list-variants 用の行: ["アプリ :app: freeDebug, ...", ...]。"""
     base = {r for r, _ in base_modules(modules)}
