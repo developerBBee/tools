@@ -30,6 +30,16 @@ def analyze(*extra):
             "variants": variants, "files": sorted(sf.rel for sf in project.files)}
 
 
+VARIANT_SAMPLE = os.path.join(HERE, os.pardir, "android-common", "testdata", "variant-sample")
+
+
+def analyze_variant_sample(*extra):
+    opts = md.parse_args([VARIANT_SAMPLE, "-q", "--only", "class"] + list(extra))
+    with redirect_stderr(io.StringIO()):
+        project, _, _, chosen, _, _, _ = md.analyze(VARIANT_SAMPLE, opts)
+    return chosen, sorted(sf.rel for sf in project.files)
+
+
 def diagram(result, key):
     return next(d for d in result["diagrams"] if d.key == key)
 
@@ -396,6 +406,22 @@ class OutputTest(unittest.TestCase):
         with redirect_stdout(buf):
             md.main([SAMPLE, "--list-variants"])
         self.assertIn("freeProdDebug", buf.getvalue())
+
+    def test_variant_sample_source_sets(self):
+        # android-common/testdata/variant-sample（ケースは CASES.md）
+        chosen, files = analyze_variant_sample("--variant", "paidLatestStaging")
+        self.assertEqual(chosen, "paidLatestStaging")
+        self.assertIn("app/flavors/paid/java/com/example/v/PremiumHelper.kt", files)  # 独自の srcDir
+        self.assertIn("app/src/latest/java/com/example/v/LatestFeature.kt", files)
+        self.assertIn("app/src/staging/java/com/example/v/StagingBanner.kt", files)
+        self.assertIn("lib/src/debug/java/com/example/lib/LibDebug.kt", files)      # matchingFallbacks
+        self.assertIn("lib/src/google/java/com/example/lib/Store.kt", files)        # missingDimensionStrategy
+        for f in files:
+            self.assertNotRegex(f, r"^app/src/(old|devRelease|debug|free)/|^lib/src/amazon/", f)
+
+    def test_library_only_variant_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            analyze_variant_sample("--variant", "freeDebug")
 
     def test_bad_only(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

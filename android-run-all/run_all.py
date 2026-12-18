@@ -127,34 +127,18 @@ def parse_extra_args(values):
 
 
 def find_variants(project, excludes):
-    """android-mermaid の Gradle 解析を使って、プロジェクトのビルドバリアントの一覧を返す。
+    """android-common の Gradle 解析を使って、プロジェクトのビルドバリアントの一覧を返す。
 
-    戻り値: (全モジュールをまとめたバリアント名のリスト（見つかった順）, 既定のバリアント,
-             [(モジュール名, [バリアント名, ...]), ...])
+    戻り値: (アプリのモジュールのバリアント名のリスト（見つかった順）, 既定のバリアント,
+             --list-variants 用の行のリスト)
     """
-    tool_dir = os.path.join(REPO_ROOT, VARIANT_TOOL["dir"])
-    if tool_dir not in sys.path:
-        sys.path.insert(0, tool_dir)
-    import mermaid_diagrams as md
-    modules = md.find_modules(project, excludes or [])
-    names, flavored, per_module = [], [], []
-    for _, mod in sorted(modules.items()):
-        if not mod.has_android:
-            continue
-        vs = mod.variants()
-        per_module.append((mod.name, [v for v, _, _ in vs]))
-        for vname, flavors, bt in vs:
-            if vname not in names:
-                names.append(vname)
-                if flavors:
-                    flavored.append((vname, bt))
-    # android-mermaid の既定と同じ: フレーバーがあれば最初の debug のもの、なければ debug
-    if flavored:
-        debug = [v for v, bt in flavored if bt == "debug"]
-        default = (debug or [v for v, _ in flavored])[0]
-    else:
-        default = "debug" if "debug" in names else (names[0] if names else None)
-    return names, default, per_module
+    common_dir = os.path.join(REPO_ROOT, "android-common")
+    if common_dir not in sys.path:
+        sys.path.insert(0, common_dir)
+    import android_variants as av
+    modules = av.find_modules(project, excludes or [])
+    names = list(av.project_variants(modules))
+    return names, av.default_variant(modules), av.describe_variants(modules)
 
 
 def ask_variant(names, default, input_fn=input, out=None):
@@ -395,9 +379,9 @@ def main(argv=None):
         print("エラー: ディレクトリが見つかりません: %s" % args.project, file=sys.stderr)
         return 2
     if args.list_variants:
-        _, default, per_module = find_variants(project, args.exclude)
-        for mod_name, vs in per_module:
-            print("%s: %s" % (mod_name, ", ".join(vs)))
+        _, default, lines = find_variants(project, args.exclude)
+        for line in lines:
+            print(line)
         if default:
             print("既定: %s" % default)
         return 0
