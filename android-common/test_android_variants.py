@@ -107,6 +107,18 @@ android { defaultConfig { applicationId = "a.b" } }
         finally:
             shutil.rmtree(tmp)
 
+    def test_android_module_without_android_block(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            write(tmp, "feature/build.gradle.kts", 'plugins { id("myapp.android.library") }\n')
+            write(tmp, "feature/src/main/AndroidManifest.xml", "<manifest />")
+            mod = av.find_modules(tmp)["feature"]
+            self.assertTrue(mod.has_android)
+            self.assertEqual([v for v, _, _ in mod.variants()], ["debug", "release"])
+            self.assertTrue(mod.warnings)
+        finally:
+            shutil.rmtree(tmp)
+
 
 class VariantTest(unittest.TestCase):
     @classmethod

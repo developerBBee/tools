@@ -1,0 +1,121 @@
+{
+ "_comment": "android-common/testdata/variant-sample の期待結果（バリアントを指定しないとき）。ケースは CASES.md",
+ "resources": {
+  "drawable/free_dev_debug_only": {
+   "status": "used",
+   "usedIn": "free × dev × debug のみ"
+  },
+  "drawable/ic_launcher": {
+   "status": "used",
+   "usedIn": "すべて"
+  },
+  "drawable/legacy_icon": {
+   "status": "indirect",
+   "usedIn": ""
+  },
+  "layout/activity_debug_menu": {
+   "status": "used",
+   "usedIn": "debug のみ"
+  },
+  "layout/activity_latest": {
+   "status": "used",
+   "usedIn": "latest のみ"
+  },
+  "layout/activity_main": {
+   "status": "used",
+   "usedIn": "すべて"
+  },
+  "layout/activity_settings_free": {
+   "status": "used",
+   "usedIn": "free のみ"
+  },
+  "layout/activity_settings_paid": {
+   "status": "used",
+   "usedIn": "paid のみ"
+  },
+  "layout/activity_upsell": {
+   "status": "used",
+   "usedIn": "free のみ"
+  },
+  "layout/item_row": {
+   "status": "used",
+   "usedIn": "すべて"
+  },
+  "layout/premium_banner": {
+   "status": "used",
+   "usedIn": "paid のみ"
+  },
+  "layout/staging_banner": {
+   "status": "used",
+   "usedIn": "staging のみ"
+  },
+  "string/amazon_store": {
+   "status": "unknown",
+   "usedIn": ""
+  },
+  "string/app_name": {
+   "status": "used",
+   "usedIn": "すべて"
+  },
+  "string/debug_ui_test": {
+   "status": "test",
+   "usedIn": ""
+  },
+  "string/free_test_fixture": {
+   "status": "test",
+   "usedIn": ""
+  },
+  "string/google_store": {
+   "status": "used",
+   "usedIn": "すべて"
+  },
+  "string/latest_msg": {
+   "status": "used",
+   "usedIn": "latest のみ"
+  },
+  "string/lib_debug_label": {
+   "status": "used",
+   "usedIn": "debug/staging のみ"
+  },
+  "string/lib_paid_only": {
+   "status": "unused",
+   "usedIn": ""
+  },
+  "string/lib_tier_label": {
+   "status": "used",
+   "usedIn": "すべて"
+  },
+  "string/main_layout_label": {
+   "status": "used",
+   "usedIn": "free のみ"
+  },
+  "string/old_label": {
+   "status": "unused",
+   "usedIn": ""
+  },
+  "string/paid_layout_label": {
+   "status": "used",
+   "usedIn": "paid のみ"
+  },
+  "string/paid_only_unused": {
+   "status": "unused",
+   "usedIn": ""
+  },
+  "string/premium_label": {
+   "status": "used",
+   "usedIn": "paid のみ"
+  },
+  "string/truly_unused": {
+   "status": "unused",
+   "usedIn": ""
+  },
+  "string/unused_main": {
+   "status": "unknown",
+   "usedIn": ""
+  },
+  "string/upsell_msg": {
+   "status": "used",
+   "usedIn": "free のみ"
+  }
+ }
+}

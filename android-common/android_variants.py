@@ -570,6 +570,11 @@ def find_modules(root, excludes=()):
             if f in filenames:
                 mod = Module(rel)
                 parse_gradle(mod, os.path.join(dirpath, f))
+                if not mod.has_android and os.path.isfile(os.path.join(dirpath, "src", "main", "AndroidManifest.xml")):
+                    # android { } を規約プラグイン（build-logic など）で設定しているモジュール
+                    mod.has_android = True
+                    mod.warnings.append("%s の %s に android { } がないため、フレーバーなしの Android のモジュール"
+                                        "（debug / release）として扱いました" % (mod.name, f))
                 modules[rel] = mod
                 break
     if not modules:
