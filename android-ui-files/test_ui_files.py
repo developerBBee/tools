@@ -12,19 +12,22 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
+import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 
 import ui_files as uf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE = os.path.join(HERE, "testdata", "sample")
+VARIANT_SAMPLE = os.path.join(HERE, os.pardir, "android-common", "testdata", "variant-sample")
 
 
-def scan(root=SAMPLE, keywords=("画面",), excludes=()):
+def scan(root=SAMPLE, keywords=("画面",), excludes=(), variant=None):
     with redirect_stderr(io.StringIO()):
-        return uf.scan_project(root, list(excludes), list(keywords), verbose=False)
+        return uf.scan_project(root, list(excludes), list(keywords), verbose=False, variant=variant)
 
 
 def short(i):
@@ -176,6 +179,153 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(uf.layout_binding_name("item_2col"), "Item2colBinding")
 
 
+class BuildVariantTest(unittest.TestCase):
+    """android-common/testdata/variant-sample（ケースの番号は CASES.md）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data = scan(VARIANT_SAMPLE)
+        with open(os.path.join(HERE, "testdata", "variant-expected.json"), encoding="utf-8") as f:
+            cls.expected = json.load(f)
+        cls.cls = {short_v(c["id"]): c for c in cls.data["classes"]}
+        cls.files = {v["path"]: v for l in cls.data["layouts"] for v in l["variants"]}
+
+    def test_matches_expected(self):
+        d, exp = self.data, self.expected
+        self.assertEqual({k: {"kind": c["kind"], "sourceSet": c["sourceSet"], "inLabel": c["inLabel"],
+                              "reached": c["reached"]} for k, c in self.cls.items()}, exp["classes"])
+        self.assertEqual({p: {"inLabel": v["inLabel"], "note": v["note"]} for p, v in self.files.items()},
+                         exp["layoutFiles"])
+        self.assertEqual(sorted("%s -> %s : %s" % (short_v(e["f"]), short_v(e["t"]), e["inLabel"] or "すべて")
+                                for e in d["edges"]), exp["edges"])
+        for key in ("roots", "orphanRoots", "outsideRoots"):
+            self.assertEqual([short_v(x) for x in d[key]], exp[key], key)
+
+    def test_same_fqcn_is_kept_per_source_set(self):
+        # ケース 4: free と paid の SettingsActivity を別々に残し、それぞれ自分のレイアウトだけにつなぐ
+        free, paid = self.cls["c:SettingsActivity@free"], self.cls["c:SettingsActivity@paid"]
+        self.assertTrue(free["file"].startswith("app/src/free/"))
+        self.assertTrue(paid["file"].startswith("app/src/paid/"))
+        targets = lambda nid: {e["t"] for e in self.data["edges"] if e["f"] == nid}
+        self.assertEqual(targets(free["id"]), {"l:activity_settings_free"})
+        self.assertEqual(targets(paid["id"]), {"l:activity_settings_paid"})
+
+    def test_latest_flavor_is_not_test(self):
+        # ケース 2
+        self.assertEqual(self.cls["c:LatestFeature"]["inLabel"], "latest のみ")
+
+    def test_custom_source_dir(self):
+        # ケース 3: flavors/paid/java は paid のソースセット
+        self.assertEqual(self.cls["c:PremiumHelper"]["sourceSet"], "paid")
+        self.assertEqual(self.files["app/flavors/paid/res/layout/premium_banner.xml"]["inLabel"], "paid のみ")
+
+    def test_outside_build(self):
+        # ケース 1: 登録されていない src/old のクラスは「ビルド外」、そこからの参照も「ビルド外」
+        old = self.cls["c:OldScreenActivity"]
+        self.assertEqual(old["in"], [])
+        self.assertFalse(old["reached"])
+        self.assertNotIn(old["id"], self.data["roots"])
+        edge = next(e for e in self.data["edges"] if e["f"] == old["id"])
+        self.assertEqual(edge["in"], [])
+        self.assertEqual(self.data["meta"]["outsideDirs"][1], ["app/src/old", 2])
+        self.assertTrue(any("app/src/old" in w for w in self.data["meta"]["warnings"]))
+
+    def test_overridden_layouts(self):
+        # ケース 5・6: paid の activity_main は main を上書きし、item_row の main は全バリアントで上書きされる
+        self.assertEqual(self.files["app/src/main/res/layout/activity_main.xml"]["inLabel"], "free のみ")
+        self.assertEqual(self.files["app/src/main/res/layout/item_row.xml"]["note"], "shadowed")
+        self.assertEqual(self.data["meta"]["shadowedLayouts"], 1)
+
+    def test_build_type_source_sets(self):
+        # ケース 7・8: debug は staging に含まれない
+        self.assertEqual(self.cls["c:DebugMenuActivity"]["inLabel"], "debug のみ")
+        self.assertEqual(self.cls["c:StagingBanner"]["inLabel"], "staging のみ")
+
+    def test_selected_variant(self):
+        d = scan(VARIANT_SAMPLE, variant="paidProdRelease")
+        self.assertEqual(d["meta"]["variant"], "paidProdRelease")
+        self.assertEqual(sorted(short_v(c["id"]) for c in d["classes"]),
+                         ["c:ListActivity", "c:MainActivity", "c:PremiumHelper", "c:SettingsActivity@paid"])
+        self.assertEqual(sorted(l["name"] for l in d["layouts"]),
+                         ["activity_main", "activity_settings_paid", "item_row", "premium_banner"])
+        item = next(l for l in d["layouts"] if l["name"] == "item_row")
+        self.assertEqual([(v["sourceSet"], v["note"]) for v in item["variants"]], [("main", "shadowed"), ("paid", None)])
+        self.assertTrue(all(x["in"] is None for x in d["classes"] + d["layouts"] + d["edges"]))
+        self.assertEqual(d["outsideRoots"], [])
+
+    def test_html_selection_matches_cli_variant(self):
+        # HTML でバリアントを選んだときに使う in を、--variant の結果と比べる
+        v = self.data["meta"]["variants"].index("freeLatestStaging")
+        has = lambda x: x["in"] is None or v in x["in"]
+        d = scan(VARIANT_SAMPLE, variant="freeLatestStaging")
+        self.assertEqual(sorted(c["id"] for c in self.data["classes"] if has(c)), sorted(c["id"] for c in d["classes"]))
+        self.assertEqual(sorted(l["id"] for l in self.data["layouts"] if has(l)), sorted(l["id"] for l in d["layouts"]))
+        self.assertEqual(sorted((e["f"], e["t"]) for e in self.data["edges"] if has(e)),
+                         sorted((e["f"], e["t"]) for e in d["edges"]))
+        reached = sorted(c["id"] for c in self.data["classes"]
+                         if c["reachedIn"] is None or v in (c["reachedIn"] or []))
+        self.assertEqual(reached, sorted(c["id"] for c in d["classes"] if c["reached"]))
+
+    def test_unknown_variant_is_rejected(self):
+        # ライブラリだけのバリアント名（freeDebug）は受け付けない
+        with self.assertRaises(uf.av.VariantError):
+            scan(VARIANT_SAMPLE, variant="freeDebug")
+        with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()):
+            self.assertEqual(uf.main([VARIANT_SAMPLE, "--variant", "freeDebug", "-o", os.path.join(d, "o.html")]), 2)
+
+    def test_list_variants(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(uf.main([VARIANT_SAMPLE, "--list-variants"]), 0)
+        self.assertIn("アプリ :app: freeDevDebug", out.getvalue())
+
+    def test_without_gradle(self):
+        # Gradle のファイルがなくても、すべてのファイルをまとめて解析する
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src", "com", "x"))
+            os.makedirs(os.path.join(d, "res", "layout"))
+            with open(os.path.join(d, "src", "com", "x", "AActivity.kt"), "w", encoding="utf-8") as f:
+                f.write("package com.x\nclass AActivity : Activity() { fun a() { setContentView(R.layout.a) } }\n")
+            with open(os.path.join(d, "res", "layout", "a.xml"), "w", encoding="utf-8") as f:
+                f.write("<FrameLayout/>")
+            data = scan(d)
+            self.assertEqual([(c["name"], c["in"]) for c in data["classes"]], [("AActivity", None)])
+            self.assertEqual([(e["f"], e["t"], e["in"]) for e in data["edges"]], [("c:com.x.AActivity", "l:a", None)])
+
+    def test_many_variants_are_fast(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            root = os.path.join(tmp, "p")
+            shutil.copytree(VARIANT_SAMPLE, root)
+            path = os.path.join(root, "app", "build.gradle.kts")
+            with open(path, encoding="utf-8") as f:
+                s = f.read()
+            extra = "".join('        create("e%d") { dimension = "env" }\n' % i for i in range(30))
+            s = s.replace('        create("latest") { dimension = "env" }\n',
+                          '        create("latest") { dimension = "env" }\n' + extra)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(s)
+            pkg = os.path.join(root, "app", "src", "main", "java", "com", "example", "v")
+            lay = os.path.join(root, "app", "src", "main", "res", "layout")
+            for i in range(300):
+                with open(os.path.join(pkg, "Gen%dActivity.kt" % i), "w", encoding="utf-8") as f:
+                    f.write("package com.example.v\nclass Gen%dActivity : Activity() {\n"
+                            "  fun a() { setContentView(R.layout.gen_%d); Gen%dFragment() }\n}\n"
+                            "class Gen%dFragment : Fragment(R.layout.gen_%d)\n" % (i, i, (i + 1) % 300, i, i))
+                with open(os.path.join(lay, "gen_%d.xml" % i), "w", encoding="utf-8") as f:
+                    f.write("<FrameLayout/>")
+            t = time.time()
+            data = scan(root)
+            self.assertEqual(len(data["meta"]["variants"]), 2 * 33 * 3)
+            self.assertLess(time.time() - t, 20)
+        finally:
+            shutil.rmtree(tmp)
+
+
+def short_v(i):
+    return i.replace("c:com.example.v.", "c:")
+
+
 class CliTest(unittest.TestCase):
     def test_outputs(self):
         with tempfile.TemporaryDirectory() as d:
@@ -192,6 +342,7 @@ class CliTest(unittest.TestCase):
             with open(csvp, encoding="utf-8-sig", newline="") as f:
                 rows = list(csv.reader(f))
             self.assertEqual(rows[0], uf.CSV_HEADER)
+            self.assertEqual({len(r) for r in rows}, {len(uf.CSV_HEADER)})
             kinds = {r[0] for r in rows[1:]}
             self.assertEqual(kinds, {"クラス", "レイアウト"})
             with open(js, encoding="utf-8") as f:

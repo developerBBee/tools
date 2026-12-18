@@ -6,7 +6,9 @@
 
 - 共通モジュール: [`android-common/android_variants.py`](../android-common/README.md)
 - 検証用サンプル: [`android-common/testdata/variant-sample/`](../android-common/testdata/variant-sample/CASES.md)（ケースの一覧は `CASES.md`）
-- 実装例: [`android-unused-resources/unused_resources.py`](../android-unused-resources/unused_resources.py) の `plan_variants`・`judge`
+- 実装例
+  - 判定するツール: [`android-unused-resources/unused_resources.py`](../android-unused-resources/unused_resources.py) の `plan_variants`・`judge`
+  - 図にするツール: [`android-ui-files/ui_files.py`](../android-ui-files/ui_files.py) の `plan_variants`・`layout_winners`・`build_result`（ビットマスクで全バリアントをまとめて扱う）
 
 ## 1. 原則
 
@@ -35,12 +37,17 @@ loc = index.classify(rel)                             # ファイルごとに 1 
 for name in av.project_variants(modules):             # アプリのバリアント
     plan = av.plan_variant(modules, name)             # モジュールごとのフレーバー・ビルドタイプ（notes に決められなかったもの）
     sets = av.active_source_sets(modules, plan)       # {モジュール: {"main": [...優先度の低い順], "test": [...], ...}}
+
+# 上の 3 行をまとめたもの（selected で 1 つに絞る。読めなければ sets が None の仮のバリアント 1 つ）
+plans, notes = av.variant_plans(modules, selected)    # [(名前, フレーバー, ビルドタイプ, sets)]
+av.describe_variant_set([0, 3], plans)                # 「free × debug」のような説明（すべてなら ""）
 ```
 
 - 判定の単位は「コンテキスト」= (モジュール, ソースセット名) にする。ファイルごとに 1 つ割り当て、どのバリアントにも入らない場所は `"?<ディレクトリ名>"`、`build.gradle` などモジュール単位のファイルは常に有効な `"@build"` にする（unused-resources の `Model.ctx_id`）
 - バリアントごとに「有効なコンテキスト → 優先度」を作り、判定する。同じ組み合わせのバリアントは結果をキャッシュする（unused-resources の `judge` の `cache`）
 - どのバリアントのコンテキストにもならなかったもの（登録されていない場所、アプリが選ばないライブラリのフレーバー）は、P2 の区分に回す
-- `project_variants` が空（Gradle を読めない）のときは、登録されているソースセットをすべて有効にした 1 つの仮のバリアントにして、警告を出す
+- `project_variants` が空（Gradle を読めない）のときは、1 つの仮のバリアントにして、警告を出す。判定するツールは登録されているソースセットだけを有効にする（unused-resources）。図・一覧のツールは、Gradle がまったくないプロジェクトでも従来どおり動くように、すべての場所を有効にする（ui-files）
+- バリアントの集合はビットマスク（`1 << バリアントの添字`）で持つと、辺の有効範囲（両端と参照元の AND）や、到達の判定（全バリアントをまとめて伝える）が簡単で速い（ui-files の `build_result`）。出力の JSON では、添字のリスト（すべてなら `null`、どれにも入らなければ `[]`）と、説明の文字列（`inLabel`）にする
 
 ## 3. ツールの種類ごとの方針
 
@@ -91,6 +98,8 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 - **バリアントをまたいだ到達**: 「ビルド外からのみ参照」の判定を全バリアント合わせた 1 つのグラフで行うと、free の起点から paid の定義の参照をたどるような、存在しない経路ができる。区分の判定も、バリアントごとに行ってから合わせる
 - **状態名の長さ**: 「未使用のリソース・上書きされた定義からのみ参照」のような長い名前や、列を 1 つ足しただけで、HTML の表の定義場所の列が押しつぶされた。状態名は短くし（「使われない定義からのみ参照」）、補足は名前の下や詳細パネルに出す
 - **run-all で同じバリアントを全ツールに配ると意味が変わる**: mermaid 用に選んだ既定のバリアント（freeDevDebug）を unused-resources に渡すと、release でだけ使うリソースが「ほかのバリアントで使用」になり、既定の判定（すべてのバリアント）より情報が減る。ツールごとに `required` / `optional` を分けた
+- **同じ名前のクラスを残すと、名前の解決が壊れる**（ui-files）: 単純名の索引に free と paid の `SettingsActivity` の両方を入れると、「候補が 1 つなら解決する」処理が曖昧と判断し、コードからの参照がどちらにもつながらなくなっていた（改修前から起きていた）。名前の解決は完全修飾名の単位（代表の 1 つ）で行い、つなぐときに、参照元と同時に存在するコピーに広げる（`copies_for`）
+- **HTML で選んだバリアントと `--variant` の結果を一致させる**: HTML でバリアントを選んだときに作り直すツリー・件数は、Python 側の `--variant` の結果と同じでなければならない。`in` で絞った結果と `--variant` の結果を比べるテストを置く（ui-files の `test_html_selection_matches_cli_variant`）
 - **既存の結果を変えない**: パイロットでは、既存の `testdata/sample` の判定がすべて変更前と同じであることを確かめてから、新しい区分を足した。mermaid は共通モジュールに移したあと、既存サンプルの出力が変更前と同じであることを比べた
 
 ## 7. ほかのツールへの展開
@@ -99,7 +108,7 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 
 | 順 | ツール | 見つかった問題 | 方針 |
 |---|---|---|---|
-| 1 | ui-files | 同じ完全修飾名のクラスを `by_fqn` で上書きし、片方のファイルが消える。上書きしたレイアウトのソースセットが表示されない | クラスをソースセットごとに残す（P6）。レイアウトの定義にソースセットを表示し、どのバリアントで使われるかを付ける |
+| 1 | ui-files（**完了**） | 同じ完全修飾名のクラスを `by_fqn` で上書きし、片方のファイルが消える。上書きしたレイアウトのソースセットが表示されない | クラスをソースセットごとに残す（P6）。レイアウトの定義にソースセットを表示し、どのバリアントで使われるかを付ける。`--variant`・HTML のバリアント選択・「ビルド外」の欄を追加。run-all は `optional` |
 | 2 | stale-tests | KTS の `"testFreeImplementation"(...)` を読めず「依存がない」と誤検知。`src/` の外の独自ディレクトリを読まない。`testPaid` から free 専用のクラスを使うテストを見逃す | 依存の設定名の読み取りを直す。テストのバリアントごとに、そのバリアントの本番のソースセットだけで参照を解決する |
 | 3 | depgraph | 同じ完全修飾名のクラスを 1 つのノードにまとめ、存在しない依存の経路や循環ができる | ノードをソースセットごとに分けるか、辺にバリアントを付けて、循環をバリアントごとに判定する。`--variant` を追加する |
 | 4 | code-metrics | フレーバーごとの同じファイルを二重に数える。`--exclude-tests` で `latest` が抜ける | テストの判定を直す。合計の二重計上を明示し、`--variant` で絞れるようにする |

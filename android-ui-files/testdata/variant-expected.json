@@ -1,0 +1,143 @@
+{
+ "_comment": "android-common/testdata/variant-sample を android-ui-files で解析したときの期待結果。inLabel は含まれるバリアント（空 = すべて、「ビルド外」= どのバリアントにも入らない）。ケースの番号は android-common/testdata/variant-sample/CASES.md",
+ "classes": {
+  "c:DebugMenuActivity": {
+   "kind": "activity",
+   "sourceSet": "debug",
+   "inLabel": "debug のみ",
+   "reached": true
+  },
+  "c:LatestFeature": {
+   "kind": "activity",
+   "sourceSet": "latest",
+   "inLabel": "latest のみ",
+   "reached": true
+  },
+  "c:ListActivity": {
+   "kind": "activity",
+   "sourceSet": "main",
+   "inLabel": "",
+   "reached": true
+  },
+  "c:MainActivity": {
+   "kind": "activity",
+   "sourceSet": "main",
+   "inLabel": "",
+   "reached": true
+  },
+  "c:OldScreenActivity": {
+   "kind": "activity",
+   "sourceSet": "old",
+   "inLabel": "ビルド外",
+   "reached": false
+  },
+  "c:SettingsActivity@free": {
+   "kind": "activity",
+   "sourceSet": "free",
+   "inLabel": "free のみ",
+   "reached": true
+  },
+  "c:SettingsActivity@paid": {
+   "kind": "activity",
+   "sourceSet": "paid",
+   "inLabel": "paid のみ",
+   "reached": true
+  },
+  "c:UpsellActivity": {
+   "kind": "activity",
+   "sourceSet": "free",
+   "inLabel": "free のみ",
+   "reached": true
+  },
+  "c:PremiumHelper": {
+   "kind": "other",
+   "sourceSet": "paid",
+   "inLabel": "paid のみ",
+   "reached": false
+  },
+  "c:StagingBanner": {
+   "kind": "other",
+   "sourceSet": "staging",
+   "inLabel": "staging のみ",
+   "reached": false
+  }
+ },
+ "layoutFiles": {
+  "app/src/debug/res/layout/activity_debug_menu.xml": {
+   "inLabel": "debug のみ",
+   "note": null
+  },
+  "app/src/latest/res/layout/activity_latest.xml": {
+   "inLabel": "latest のみ",
+   "note": null
+  },
+  "app/src/main/res/layout/activity_main.xml": {
+   "inLabel": "free のみ",
+   "note": null
+  },
+  "app/src/paid/res/layout/activity_main.xml": {
+   "inLabel": "paid のみ",
+   "note": null
+  },
+  "app/src/free/res/layout/activity_settings_free.xml": {
+   "inLabel": "free のみ",
+   "note": null
+  },
+  "app/src/paid/res/layout/activity_settings_paid.xml": {
+   "inLabel": "paid のみ",
+   "note": null
+  },
+  "app/src/free/res/layout/activity_upsell.xml": {
+   "inLabel": "free のみ",
+   "note": null
+  },
+  "app/src/free/res/layout/item_row.xml": {
+   "inLabel": "free のみ",
+   "note": null
+  },
+  "app/src/main/res/layout/item_row.xml": {
+   "inLabel": "上書きされて使われない",
+   "note": "shadowed"
+  },
+  "app/src/paid/res/layout/item_row.xml": {
+   "inLabel": "paid のみ",
+   "note": null
+  },
+  "app/flavors/paid/res/layout/premium_banner.xml": {
+   "inLabel": "paid のみ",
+   "note": null
+  },
+  "app/src/staging/res/layout/staging_banner.xml": {
+   "inLabel": "staging のみ",
+   "note": null
+  }
+ },
+ "edges": [
+  "c:DebugMenuActivity -> l:activity_debug_menu : debug のみ",
+  "c:LatestFeature -> l:activity_latest : latest のみ",
+  "c:ListActivity -> l:item_row : すべて",
+  "c:MainActivity -> l:activity_main : すべて",
+  "c:OldScreenActivity -> l:activity_main : ビルド外",
+  "c:PremiumHelper -> l:premium_banner : paid のみ",
+  "c:SettingsActivity@free -> l:activity_settings_free : free のみ",
+  "c:SettingsActivity@paid -> l:activity_settings_paid : paid のみ",
+  "c:StagingBanner -> l:staging_banner : staging のみ",
+  "c:UpsellActivity -> l:activity_upsell : free のみ"
+ ],
+ "roots": [
+  "c:DebugMenuActivity",
+  "c:LatestFeature",
+  "c:ListActivity",
+  "c:MainActivity",
+  "c:SettingsActivity@free",
+  "c:SettingsActivity@paid",
+  "c:UpsellActivity"
+ ],
+ "orphanRoots": [
+  "c:PremiumHelper",
+  "c:StagingBanner"
+ ],
+ "outsideRoots": [
+  "c:OldScreenActivity"
+ ]
+}

@@ -166,6 +166,16 @@ class RunAllTest(unittest.TestCase):
                         .endswith("--variant paidProdRelease"))
         self.assertNotIn("--variant", self.unused_line([], only="unused-resources"))
 
+    def test_ui_files_gets_only_explicit_variant(self):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-ui"), "-n",
+                                    "--only", "mermaid,ui-files"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("--variant", next(l for l in printed.splitlines() if "ui_files.py" in l))
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-ui"), "-n",
+                                    "--only", "ui-files", "--variant", "paidProdRelease"])
+        self.assertEqual(code, 0)
+        self.assertTrue(next(l for l in printed.splitlines() if "ui_files.py" in l).endswith("--variant paidProdRelease"))
+
     def test_variant_default_without_terminal(self):
         # 端末から実行していない（テスト）ので、一覧から選ばせずに最初の debug のバリアントを使う
         self.assertTrue(self.mermaid_line([]).endswith("--variant freeDevDebug"))
@@ -207,6 +217,7 @@ class RunAllTest(unittest.TestCase):
                          "すべてのバリアント（それぞれ判定して合わせる）")
         self.assertEqual(run_all.variant_scope(tools["depgraph"], ["x"]), "バリアントを区別しない（すべてのソースセット）")
         self.assertIsNone(run_all.variant_scope(tools["codestyle"], ["x"]))
+        self.assertIn("印を付ける", run_all.variant_scope(tools["ui-files"], ["x"]))
         self.assertEqual(run_all.variant_scope(tools["mermaid"], ["x", "--variant", "a"]), "バリアント a")
 
     def test_safe_name(self):

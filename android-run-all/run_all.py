@@ -78,7 +78,8 @@ TOOLS = [
         "key": "ui-files", "dir": "android-ui-files", "script": "ui_files.py",
         "label": "画面と UI ファイル", "main": "ui-files.html",
         "outputs": [("-o", "ui-files.html"), ("--json", "ui-files.json"), ("--csv", "ui-files.csv")],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけのもの・ビルド外のものに印を付ける）",
     },
     {
         "key": "mermaid", "dir": "android-mermaid", "script": "mermaid_diagrams.py",
@@ -258,7 +259,7 @@ def variant_scope(tool, cmd):
     if "--variant" in cmd:
         return "バリアント %s" % cmd[len(cmd) - 1 - cmd[::-1].index("--variant") + 1]
     if tool.get("variant") == "optional":
-        return "すべてのバリアント（それぞれ判定して合わせる）"
+        return tool.get("variant_all", "すべてのバリアント（それぞれ判定して合わせる）")
     if tool.get("variant") == "required":
         return "既定のバリアント"
     if tool.get("exclude", True):

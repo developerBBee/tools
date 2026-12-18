@@ -109,6 +109,12 @@
   pre.cm { white-space: pre-wrap; background: #fafafa; border: 1px solid var(--line); border-radius: 4px;
            padding: 6px 8px; margin: 4px 0 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
   .close { float: right; }
+  .vt { display: inline-block; font-size: 11px; border: 1px solid #b9dde0; border-radius: 3px; padding: 0 5px;
+        background: #eef8f9; color: #00646e; white-space: nowrap; font-weight: 400; }
+  .vt.warn { border-color: #f0dca8; background: #fff8e6; color: #7a5500; }
+  .vt.ss { border-color: var(--line); background: #fafafa; color: var(--text2); }
+  select { width: 100%; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font: inherit; background: #fff; }
+  .out > .r .nm { color: var(--text2); }
 </style>
 </head>
 <body>
@@ -118,6 +124,11 @@
   <h2>検索</h2>
   <input type="search" id="q" placeholder="クラス名・画面名・ファイル名">
   <div class="hint" style="margin-top:4px">画面ツリーでは、一致するものを含む画面だけを表示します。</div>
+  <div id="varBox" style="display:none">
+    <h2>ビルドバリアント</h2>
+    <select id="fVar"></select>
+    <div class="hint" id="varHint" style="margin-top:4px"></div>
+  </div>
   <div id="filters">
     <h2>種類（一覧の絞り込み）</h2>
     <div id="kinds"></div>
@@ -130,6 +141,9 @@
     <div class="row"><span class="screen sub">ログイン画面</span> レイアウトのコメント（クラス一覧）</div>
     <div class="row"><span class="via">setContentView</span> 関連付けの根拠</div>
     <div class="row"><span class="via code">コード</span> コードで生成・表示している</div>
+    <div class="row"><span class="vt">paid のみ</span> 一部のバリアントだけに入る</div>
+    <div class="row"><span class="vt warn">ビルド外</span> どのバリアントにも入らない場所</div>
+    <div class="row"><span class="vt ss">free</span> ソースセット（main 以外）</div>
   </div>
   <h2>画面名のキーワード</h2>
   <div class="hint" id="kw"></div>
@@ -155,8 +169,45 @@ const DATA = /*__UI_DATA__*/null;
   const nodes = {};
   DATA.classes.forEach(c => { c.type = "class"; nodes[c.id] = c; });
   DATA.layouts.forEach(l => { l.type = "layout"; nodes[l.id] = l; });
-  const outE = {}, inE = {};
-  DATA.edges.forEach(e => { (outE[e.f] = outE[e.f] || []).push(e); (inE[e.t] = inE[e.t] || []).push(e); });
+  // ---------- ビルドバリアント（-1 = すべてのバリアント）
+  const NV = meta.variants.length;
+  const toSet = x => x.in === null ? null : new Set(x.in);
+  [...DATA.classes, ...DATA.layouts, ...DATA.edges].forEach(x => { x.inS = toSet(x); });
+  DATA.layouts.forEach(l => l.variants.forEach(f => { f.inS = toSet(f); }));
+  DATA.classes.forEach(c => { c.rS = c.reachedIn === null ? null : new Set(c.reachedIn); });
+  DATA.layouts.forEach(l => { l.rS = l.reachedIn === null ? null : new Set(l.reachedIn); });
+  const st0 = { v: -1 };
+  const inV = x => st0.v < 0 || x.inS === null || x.inS.has(st0.v);
+  let outE = {}, inE = {}, CLASSES = [], LAYOUTS = [], ROOTS = { roots: [], orphans: [], outside: [] };
+  // 選んだバリアントに入るものだけで、辺・ツリーの根を作り直す（Python 側の build_result と同じ手順）
+  function rebuild() {
+    outE = {}; inE = {};
+    CLASSES = DATA.classes.filter(inV);
+    LAYOUTS = DATA.layouts.filter(inV);
+    const vis = new Set([...CLASSES, ...LAYOUTS].map(n => n.id));
+    DATA.edges.forEach(e => {
+      if (!inV(e) || !vis.has(e.f) || !vis.has(e.t)) return;
+      (outE[e.f] = outE[e.f] || []).push(e); (inE[e.t] = inE[e.t] || []).push(e);
+    });
+    if (st0.v < 0) { ROOTS = { roots: DATA.roots, orphans: DATA.orphanRoots, outside: DATA.outsideRoots || [] }; return; }
+    const acts = CLASSES.filter(c => c.kind === "activity")
+      .sort((a, b) => (a.launcher === b.launcher ? 0 : a.launcher ? -1 : 1) || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0));
+    const seen = new Set();
+    const mark = s => { const st = [s]; while (st.length) { const n = st.pop(); if (seen.has(n)) continue; seen.add(n); (outE[n] || []).forEach(e => st.push(e.t)); } };
+    acts.forEach(c => mark(c.id));
+    const orphans = [];
+    CLASSES.forEach(c => { if (!seen.has(c.id) && !(inE[c.id] || []).length) { orphans.push(c.id); mark(c.id); } });
+    CLASSES.forEach(c => { if (!seen.has(c.id)) { orphans.push(c.id); mark(c.id); } });
+    ROOTS = { roots: acts.map(c => c.id), orphans: orphans, outside: [] };
+  }
+  const reachedNow = n => st0.v < 0 ? n.reached : (n.rS === null || n.rS.has(st0.v));
+  const isOut = n => n.inS !== null && n.inS.size === 0;
+  // 一部のバリアントだけに入るもの・ビルド外の印（バリアントを選んでいるときは出さない）
+  const vtag = (x, title) => (st0.v >= 0 && !x.note) || !x.inLabel ? "" :
+    '<span class="vt' + (isOut(x) || x.note ? " warn" : "") + '" title="' + esc(title || "含まれるバリアント") + '">' + esc(x.inLabel) + "</span>";
+  // ソースセット名が「〇〇 のみ」と同じことを言うときは出さない
+  const sstag = n => n.sourceSet && n.sourceSet !== "main" && n.type === "class" && n.inLabel !== n.sourceSet + " のみ" ?
+    '<span class="vt ss" title="ソースセット">' + esc(n.sourceSet) + "</span>" : "";
   const VIA_ORDER = ["setContentView", "コンストラクタ", "ViewBinding", "DataBinding", "synthetics", "inflate",
     "R.layout", "tools:context", "include", "<fragment>", "FragmentContainerView", "<view>", "カスタム View", "コード"];
   const viaRank = v => { const i = VIA_ORDER.indexOf(v); return i < 0 ? VIA_ORDER.length : i; };
@@ -171,13 +222,13 @@ const DATA = /*__UI_DATA__*/null;
   const label = id => nodes[id] ? (nodes[id].type === "layout" ? nodes[id].name + ".xml" : nodes[id].name) : id;
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
-  const state = { tab: "tree", q: "", kinds: new Set(KIND_IDS), onlyScreen: false, sel: null,
+  const state = { tab: "tree", q: "", kinds: new Set(KIND_IDS.concat(["layout"])), onlyScreen: false, sel: null,
                   showLayouts: true, sort: { classes: ["kind", 1], layouts: ["name", 1] } };
 
   // ---------- 検索
   function hay(n) {
     const parts = [n.name, (n.screen || []).map(s => s.name).join(" ")];
-    if (n.type === "class") parts.push(n.fqn, n.file);
+    if (n.type === "class") parts.push(n.fqn, n.file, n.sourceSet || "");
     else parts.push(n.variants.map(v => v.path).join(" "));
     return parts.join(" ").toLowerCase();
   }
@@ -225,32 +276,36 @@ const DATA = /*__UI_DATA__*/null;
     document.getElementById("warn").innerHTML = "<h2>警告</h2>" +
       meta.warnings.map(w => '<div class="hint" style="margin-bottom:4px">' + esc(w) + "</div>").join("");
   }
-  const cards = meta.kinds.filter(k => k.count).map(k =>
-    '<div class="card" style="border-top-color:var(--k-' + k.id + ')"><div class="num">' + k.count +
-    '</div><div class="lbl">' + esc(k.label) + "</div></div>");
-  cards.push('<div class="card" style="border-top-color:var(--k-layout)"><div class="num">' + DATA.layouts.length +
-    '</div><div class="lbl">レイアウト</div></div>');
-  const nScreen = Object.values(nodes).filter(n => n.screen.length).length;
-  cards.push('<div class="card" style="border-top-color:#e0a800"><div class="num">' + nScreen +
-    '</div><div class="lbl">画面名あり</div></div>');
-  document.getElementById("cards").innerHTML = cards.join("");
-
-  document.getElementById("kinds").innerHTML = meta.kinds.map(k =>
-    '<label class="chk"><input type="checkbox" data-kind="' + k.id + '" checked> <span class="badge ' + k.id + '">' +
-    esc(k.label) + '</span><span class="n">' + k.count + "</span></label>").join("") +
-    '<label class="chk"><input type="checkbox" data-kind="layout" checked> <span class="badge layout">layout</span>' +
-    '<span class="n">' + DATA.layouts.length + "</span></label>";
-  state.kinds.add("layout");
-
-  // 未関連付け
+  // カードと種類の件数・未関連付けの一覧は、選んだバリアントで数え直す
+  let noLayout = [], unusedLayouts = [], unreached = [], TABS = [];
   const hasLayout = id => (outE[id] || []).some(e => e.t.startsWith("l:"));
-  const noLayout = DATA.classes.filter(c => ["activity", "fragment", "dialog"].includes(c.kind) && !hasLayout(c.id));
-  const unusedLayouts = DATA.layouts.filter(l => !(inE[l.id] || []).length);
-  const unreached = DATA.classes.filter(c => c.kind !== "activity" && !c.reached);
+  function recount() {
+    const cnt = {}; CLASSES.forEach(c => { cnt[c.kind] = (cnt[c.kind] || 0) + 1; });
+    const cards = meta.kinds.filter(k => cnt[k.id]).map(k =>
+      '<div class="card" style="border-top-color:var(--k-' + k.id + ')"><div class="num">' + cnt[k.id] +
+      '</div><div class="lbl">' + esc(k.label) + "</div></div>");
+    cards.push('<div class="card" style="border-top-color:var(--k-layout)"><div class="num">' + LAYOUTS.length +
+      '</div><div class="lbl">レイアウト</div></div>');
+    const nScreen = [...CLASSES, ...LAYOUTS].filter(n => n.screen.length).length;
+    cards.push('<div class="card" style="border-top-color:#e0a800"><div class="num">' + nScreen +
+      '</div><div class="lbl">画面名あり</div></div>');
+    const nOut = st0.v < 0 ? [...CLASSES, ...LAYOUTS].filter(isOut).length : 0;
+    if (nOut) cards.push('<div class="card" style="border-top-color:#e0b84a"><div class="num">' + nOut +
+      '</div><div class="lbl">ビルド外</div></div>');
+    document.getElementById("cards").innerHTML = cards.join("");
+    document.getElementById("kinds").innerHTML = meta.kinds.map(k =>
+      '<label class="chk"><input type="checkbox" data-kind="' + k.id + '"' + (state.kinds.has(k.id) ? " checked" : "") +
+      '> <span class="badge ' + k.id + '">' + esc(k.label) + '</span><span class="n">' + (cnt[k.id] || 0) + "</span></label>").join("") +
+      '<label class="chk"><input type="checkbox" data-kind="layout"' + (state.kinds.has("layout") ? " checked" : "") +
+      '> <span class="badge layout">layout</span><span class="n">' + LAYOUTS.length + "</span></label>";
+    noLayout = CLASSES.filter(c => ["activity", "fragment", "dialog"].includes(c.kind) && !hasLayout(c.id));
+    unusedLayouts = LAYOUTS.filter(l => !(inE[l.id] || []).length);
+    unreached = CLASSES.filter(c => c.kind !== "activity" && !reachedNow(c) && !(st0.v < 0 && isOut(c)));
+    TABS = [["tree", "画面ツリー", ROOTS.roots.length], ["classes", "クラス一覧", CLASSES.length],
+            ["layouts", "レイアウト一覧", LAYOUTS.length],
+            ["orphans", "未関連付け", noLayout.length + unusedLayouts.length + unreached.length]];
+  }
 
-  const TABS = [["tree", "画面ツリー", DATA.roots.length], ["classes", "クラス一覧", DATA.classes.length],
-                ["layouts", "レイアウト一覧", DATA.layouts.length],
-                ["orphans", "未関連付け", noLayout.length + unusedLayouts.length + unreached.length]];
   function renderTabs() {
     document.getElementById("tabs").innerHTML = TABS.map(t =>
       '<button data-tab="' + t[0] + '" class="' + (state.tab === t[0] ? "on" : "") + '">' + t[1] +
@@ -282,18 +337,18 @@ const DATA = /*__UI_DATA__*/null;
     return out.filter(k => !seen.has(k.id) && seen.add(k.id));
   }
 
-  function nodeEl(id, via, path, depth, autoDepth) {
+  function nodeEl(id, via, path, depth, autoDepth, edge) {
     const n = nodes[id];
     const el = document.createElement("div");
-    el.className = "node";
+    el.className = "node" + (st0.v < 0 && isOut(n) ? " out" : "");
     const cyc = path.has(id);
     const ch = cyc ? [] : kids(id, path);
     const r = document.createElement("div");
     r.className = "r" + (state.sel === id ? " sel" : "");
     r.dataset.id = id;
     r.innerHTML = '<span class="tg">' + (ch.length ? "▶" : "") + "</span>" + badge(n) +
-      (n.launcher ? '<span class="badge launch" title="ランチャー">起動</span>' : "") + nameHtml(n) + screens(n) +
-      (via ? vias(via) : "") + (cyc ? '<span class="cyc">↻ 上位と同じ（循環）</span>' : "");
+      (n.launcher ? '<span class="badge launch" title="ランチャー">起動</span>' : "") + nameHtml(n) + sstag(n) + vtag(n) + screens(n) +
+      (via ? vias(via) : "") + (edge && edge.inLabel !== n.inLabel ? vtag(edge, "この関連付けが含まれるバリアント") : "") + (cyc ? '<span class="cyc">↻ 上位と同じ（循環）</span>' : "");
     el.appendChild(r);
     if (ch.length) {
       const box = document.createElement("div");
@@ -305,7 +360,7 @@ const DATA = /*__UI_DATA__*/null;
       const open = (on, auto) => {
         if (on && !built) {
           const p2 = new Set(path); p2.add(id);
-          ch.forEach(k => box.appendChild(nodeEl(k.id, k.via, p2, depth + 1, auto)));
+          ch.forEach(k => box.appendChild(nodeEl(k.id, k.via, p2, depth + 1, auto, k.edge)));
           built = true;
         }
         box.style.display = on ? "" : "none";
@@ -333,7 +388,8 @@ const DATA = /*__UI_DATA__*/null;
     if (autoDepth === undefined) autoDepth = searching ? 30 : 3;
     const v = document.getElementById("view");
     v.innerHTML = "";
-    const sections = [["Activity", DATA.roots], ["Activity から到達しないもの", DATA.orphanRoots]];
+    const sections = [["Activity", ROOTS.roots], ["Activity から到達しないもの", ROOTS.orphans],
+                      ["ビルド外（どのバリアントにも入らない場所）", ROOTS.outside]];
     let shown = 0;
     sections.forEach(([title, roots]) => {
       const rs = searching ? roots.filter(r => [...reach(r)].some(id => matches(id, t))) : roots;
@@ -384,7 +440,7 @@ const DATA = /*__UI_DATA__*/null;
     document.getElementById("toolbar").innerHTML = '<span class="hint">行をクリックすると詳細を表示します。見出しをクリックすると並べ替えます。</span>';
     const getters = { kind: c => KIND_IDS.indexOf(c.kind), name: c => c.name.toLowerCase(),
                       screen: c => c.screen.length ? c.screen[0].name : "￿", module: c => c.module, file: c => c.file };
-    const rows = sortRows(DATA.classes.filter(passes), state.sort.classes[0], state.sort.classes[1], getters);
+    const rows = sortRows(CLASSES.filter(passes), state.sort.classes[0], state.sort.classes[1], getters);
     const v = document.getElementById("view");
     if (!rows.length) { v.innerHTML = '<div class="empty">該当するクラスがありません</div>'; return; }
     v.innerHTML = '<table class="grid"><thead><tr>' + th("classes", "kind", "種類") + th("classes", "name", "クラス") +
@@ -393,7 +449,7 @@ const DATA = /*__UI_DATA__*/null;
       rows.map(c => {
         const outs = outE[c.id] || [];
         return '<tr data-id="' + esc(c.id) + '" class="' + (state.sel === c.id ? "sel" : "") + '"><td>' + badge(c) +
-          (c.launcher ? ' <span class="badge launch">起動</span>' : "") + '</td><td class="nm-cell">' + hl(c.name) + "</td><td>" + screens(c) + layoutScreens(c) +
+          (c.launcher ? ' <span class="badge launch">起動</span>' : "") + '</td><td class="nm-cell">' + hl(c.name) + ((sstag(c) + vtag(c)) ? "<div>" + sstag(c) + " " + vtag(c) + "</div>" : "") + "</td><td>" + screens(c) + layoutScreens(c) +
           "</td><td>" + edgeList(outs.filter(e => e.t.startsWith("l:")), "t", true) +
           "</td><td>" + edgeList(outs.filter(e => e.t.startsWith("c:")), "t", false) +
           "</td><td>" + edgeList(inE[c.id] || [], "f", false) + "</td><td>" + esc(c.module) +
@@ -405,21 +461,22 @@ const DATA = /*__UI_DATA__*/null;
     document.getElementById("toolbar").innerHTML = '<span class="hint">修飾子違い（layout-land など）の同名レイアウトは 1 行にまとめています。</span>';
     const getters = { name: l => l.name, screen: l => l.screen.length ? l.screen[0].name : "￿",
                       used: l => -(inE[l.id] || []).length, module: l => l.modules.join(",") };
-    const rows = sortRows(DATA.layouts.filter(passes), state.sort.layouts[0], state.sort.layouts[1], getters);
+    const rows = sortRows(LAYOUTS.filter(passes), state.sort.layouts[0], state.sort.layouts[1], getters);
     const v = document.getElementById("view");
     if (!rows.length) { v.innerHTML = '<div class="empty">該当するレイアウトがありません</div>'; return; }
     v.innerHTML = '<table class="grid"><thead><tr>' + th("layouts", "name", "レイアウト") + th("layouts", "screen", "画面名") +
       "<th>使用しているクラス</th><th>含むレイアウト</th>" + th("layouts", "used", "使われている場所") +
-      "<th>バリアント</th>" + th("layouts", "module", "モジュール") + "</tr></thead><tbody>" +
+      "<th>ファイル（修飾子・ソースセット）</th>" + th("layouts", "module", "モジュール") + "</tr></thead><tbody>" +
       rows.map(l => {
         const outs = outE[l.id] || [];
         return '<tr data-id="' + esc(l.id) + '" class="' + (state.sel === l.id ? "sel" : "") + '"><td class="nm-cell">' +
-          hl(l.name + ".xml") + (l.dataBinding ? ' <span class="via">DataBinding</span>' : "") + "</td><td>" + screens(l) + "</td><td>" +
+          hl(l.name + ".xml") + (l.dataBinding ? ' <span class="via">DataBinding</span>' : "") + (vtag(l) ? "<div>" + vtag(l) + "</div>" : "") +
+          "</td><td>" + screens(l) + "</td><td>" +
           edgeList(outs.filter(e => e.t.startsWith("c:")), "t", false) +
           (l.external.length ? '<div class="ext">' + l.external.map(x => esc(x.split(".").pop())).join(", ") + "</div>" : "") +
           "</td><td>" + edgeList(outs.filter(e => e.t.startsWith("l:")), "t", true) +
           "</td><td>" + edgeList(inE[l.id] || [], "f", true) + "</td><td>" +
-          l.variants.map(x => esc(x.qualifier ? "layout-" + x.qualifier : "layout")).join("<br>") +
+          l.variants.map(fileLabel).join("<br>") +
           "</td><td>" + esc(l.modules.join(", ")) + "</td></tr>";
       }).join("") + "</tbody></table>";
   }
@@ -431,7 +488,7 @@ const DATA = /*__UI_DATA__*/null;
       return '<div class="sec">' + esc(title) + "（" + rows.length + "）</div>" + '<div class="hint" style="margin-bottom:6px">' + esc(desc) + "</div>" +
         (rows.length ? '<table class="grid"><tbody>' + rows.map(n =>
           '<tr data-id="' + esc(n.id) + '"><td style="width:90px">' + badge(n) + '</td><td class="nm-cell">' +
-          hl(n.type === "layout" ? n.name + ".xml" : n.name) + "</td><td>" + screens(n) + '</td><td class="path">' +
+          hl(n.type === "layout" ? n.name + ".xml" : n.name) + " " + sstag(n) + " " + vtag(n) + "</td><td>" + screens(n) + '</td><td class="path">' +
           esc(n.type === "layout" ? n.variants.map(x => x.path).join(", ") : n.file + ":" + n.line) + "</td></tr>").join("") +
           "</tbody></table>" : '<div class="empty" style="padding:4px 0 8px">なし</div>');
     };
@@ -441,16 +498,22 @@ const DATA = /*__UI_DATA__*/null;
       block("Activity から到達しないクラス", "Activity から、レイアウトやコードの参照をたどっても到達しませんでした。基底クラスや、Navigation で表示する Fragment などが含まれます。", unreached);
   }
 
+  const fileLabel = x => (x.qualifier ? esc("layout-" + x.qualifier) + " " : "") + esc(x.sourceSet || "-") +
+    (x.inLabel === x.sourceSet + " のみ" ? "" : " " + vtag(x, "このファイルが使われるバリアント"));
+
   // ---------- 詳細
   function refHtml(e, key) {
     return '<div class="ref"><div class="row">' + badgeMini(e[key]) + nodeLink(e[key]) + " " + vias(e.via) + "</div>" +
-      e.refs.map(r => '<div class="path">' + esc(r.via) + ": " + esc(r.file) + ":" + r.line + "</div>").join("") + "</div>";
+      e.refs.map(r => '<div class="path">' + esc(r.via) + ": " + esc(r.file) + ":" + r.line + "</div>").join("") +
+      (e.inLabel ? '<div class="row">' + vtag(e, "この関連付けが含まれるバリアント") + "</div>" : "") + "</div>";
   }
+  const vrow = n => NV > 1 && !meta.variant ? "<dt>バリアント</dt><dd>" + esc(n.inLabel || "すべて") +
+    (n.reached && n.reachedLabel ? "（Activity から到達: " + esc(n.reachedLabel) + "）" : "") + "</dd>" : "";
   function showDetail(id) {
     state.sel = id;
     const n = nodes[id];
     const d = document.getElementById("detail");
-    if (!n) { d.classList.remove("open"); return; }
+    if (!n || !inV(n)) { state.sel = null; d.classList.remove("open"); return; }
     const outs = (outE[id] || []), ins = (inE[id] || []);
     let h = '<button class="close" id="dclose">×</button>' + '<div class="row">' + badge(n) +
       (n.launcher ? '<span class="badge launch">起動</span>' : "") + "</div>" +
@@ -463,9 +526,10 @@ const DATA = /*__UI_DATA__*/null;
     if (n.type === "class") {
       h += "<dt>完全修飾名</dt><dd>" + esc(n.fqn) + "</dd><dt>ファイル</dt><dd>" + esc(n.file) + ":" + n.line + "</dd>" +
         "<dt>モジュール</dt><dd>" + esc(n.module) + "</dd>" +
+        "<dt>ソースセット</dt><dd>" + esc(n.sourceSet || "") + "</dd>" + vrow(n) +
         (n.chain.length ? "<dt>継承</dt><dd>" + n.chain.map(esc).join(" → ") + "</dd>" : "");
     } else {
-      h += "<dt>ファイル</dt><dd>" + n.variants.map(x => esc(x.path)).join("<br>") + "</dd>" +
+      h += "<dt>ファイル</dt><dd>" + n.variants.map(x => esc(x.path) + "<br>" + fileLabel(x)).join("<br>") + "</dd>" + vrow(n) +
         "<dt>ルート要素</dt><dd>" + esc(n.root || "") + (n.dataBinding ? "（DataBinding）" : "") + "</dd>" +
         "<dt>モジュール</dt><dd>" + esc(n.modules.join(", ")) + "</dd>";
       if (n.external.length) h += "<dt>外部のクラス</dt><dd>" + n.external.map(esc).join("<br>") + "</dd>";
@@ -536,6 +600,32 @@ const DATA = /*__UI_DATA__*/null;
     const a = ev.target.closest("[data-go]");
     if (a) showDetail(a.dataset.go);
   });
+  // ---------- バリアントの選択
+  if (meta.variant) {
+    document.getElementById("varBox").style.display = "";
+    document.getElementById("fVar").outerHTML = '<div><code>' + esc(meta.variant) + "</code></div>";
+    document.getElementById("varHint").textContent = "このバリアントに入るものだけを解析しました（--variant）。";
+  } else if (NV > 1) {
+    document.getElementById("varBox").style.display = "";
+    const sel = document.getElementById("fVar");
+    sel.innerHTML = '<option value="-1">すべてのバリアント（' + NV + " 個）</option>" +
+      meta.variants.map((v, i) => '<option value="' + i + '">' + esc(v) + "</option>").join("");
+    const hint = () => {
+      document.getElementById("varHint").textContent = st0.v < 0
+        ? "すべてのバリアントを合わせて表示します。一部のバリアントだけに入るものには、そのバリアントを付けます。"
+        : "このバリアントに入るものだけで、ツリーと一覧を作り直します。";
+    };
+    hint();
+    sel.addEventListener("change", ev => {
+      st0.v = +ev.target.value;
+      hint();
+      rebuild(); recount();
+      if (state.sel && !inV(nodes[state.sel])) showDetail(null);
+      render();
+      if (state.sel) showDetail(state.sel);
+    });
+  }
+  rebuild(); recount();
   render();
 })();
 </script>
