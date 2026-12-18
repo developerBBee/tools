@@ -6,6 +6,8 @@ Android プロジェクトの `test` / `androidTest` ソースセットから、
 - **ネットワーク通信をしません**。出力される HTML も、外部 CDN やネット接続を使いません
 - 対象プロジェクトのファイルは読むだけで、削除や書き換えはしません。直すか消すかは、レポートを見て開発者が判断します
 - ビルドせずに、ソース・リソース・Gradle ファイルを直接解析します。ビルドが通らない状態のプロジェクトにも使えます
+- **ビルドバリアント（フレーバー × ビルドタイプ）を考慮します**。テストを、それがコンパイルされるバリアントごとに判定して合わせます（下記「ビルドバリアントの扱い」）
+- 同じリポジトリの `android-common/` を使います。`android-stale-tests/` だけをコピーせず、リポジトリごと（少なくとも `android-common/` も一緒に）置いてください
 
 ## 使い方
 
@@ -17,13 +19,15 @@ open stale-tests.html   # macOS の場合
 | オプション | 説明 |
 |---|---|
 | `-o, --output` | 出力する HTML のパス（既定: `stale-tests.html`） |
-| `--csv PATH` | 検出結果を CSV でも出力します。検出 1 件ごとに 1 行で、検出のないファイルも 1 行出します（BOM 付き UTF-8） |
+| `--csv PATH` | 検出結果を CSV でも出力します。検出 1 件ごとに 1 行で、検出のないファイルも 1 行出します（BOM 付き UTF-8）。「コンパイルされるバリアント」「指摘が当てはまるバリアント」の列は、すべてのバリアントなら空です |
 | `--json PATH` | すべての判定結果を JSON でも出力します |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。複数指定できます（例: `--exclude 'legacy/*'`） |
 | `--project-package PKG` | プロジェクトのパッケージとして扱う接頭辞を追加します。複数指定できます（下記） |
 | `--external-package PKG` | プロジェクト外（社内ライブラリなど）として扱うパッケージの接頭辞です。複数指定できます（下記） |
 | `--git` | git の履歴から各ファイルの最終更新日を読み、テスト対象より長く更新されていないテストを示します |
 | `--stale-days N` | `--git` で「対象より古い」とする最終更新日の差（既定: 365 日） |
+| `--variant NAME` | このビルドバリアント（例: `freeDevDebug`）でコンパイルされるテストだけを、このバリアントで判定します。省略すると、すべてのバリアントでそれぞれ判定して合わせます。アプリモジュールのバリアント名だけを指定できます。知らない名前のときは候補を表示して終了します（終了コード 2） |
+| `--list-variants` | モジュールごとのビルドバリアントの一覧を表示して終了します |
 | `--title` | HTML に表示するタイトル（既定: ルートディレクトリ名） |
 | `-q` | 進捗とサマリーの表示を抑制します |
 
@@ -32,7 +36,8 @@ open stale-tests.html   # macOS の場合
 ## 解析の対象
 
 - モジュール: `build.gradle` / `build.gradle.kts` があるディレクトリ
-- テストのソースセット: `src/test*`（`testDebug` など）、`src/androidTest*`、`src/sharedTest*`。`build.gradle` の `srcDirs` に `src/<名前>/` として書かれたソースセットは、`test` と `androidTest` の共有として扱います
+- テストのソースセット: `src/test*`（`testDebug`・`testFreeDebug` など）、`src/androidTest*`、`src/sharedTest*`。`sourceSets { test.java.srcDirs += ... }` で追加したディレクトリ（`src/` の外を含む）も読みます。`test` と `androidTest` の両方に登録されたディレクトリは、両方の共有として扱います
+- どのソースセットに属するかは、`android-common` で Gradle のフレーバー・ビルドタイプ・`sourceSets` を読んで決めます（ディレクトリ名の文字列では決めません）
 - 参照先として読むもの: すべてのソースセットの Kotlin / Java / AIDL、`res/`（values・layout・navigation など）、`AndroidManifest.xml`、Gradle ファイル、バージョンカタログ（`gradle/*.versions.toml`）、`buildSrc` や `build-logic` などのビルドロジック
 - `build/` などの生成物のディレクトリは読みません
 
@@ -45,7 +50,7 @@ open stale-tests.html   # macOS の場合
 | 見つからない import | プロジェクト内のパッケージを指しているのに、クラス・関数・パッケージが見つからない |
 | 参照できないクラス | クラスはあるが、別のモジュールのテストや別のテストソースセット（`test` から `androidTest` のクラスなど）にしかない |
 | 生成元がない生成クラス | ViewBinding（`XxxBinding`）のレイアウトや、Safe Args（`XxxDirections` / `XxxArgs`）の遷移先が見つからない |
-| 存在しないメンバー | `Foo.bar` / `Foo::bar` のように、プロジェクト内のクラス・object・companion・enum・Kotlin のファイル（`FooKt`）にないメンバーを使っている |
+| 存在しないメンバー | `Foo.bar` / `Foo::bar` / `Foo().bar` / `new Foo().bar` のように、プロジェクト内のクラス・object・companion・enum・Kotlin のファイル（`FooKt`）にないメンバーを使っている |
 | android.support の残り | AndroidX に移行済み（`android.useAndroidX=true` か androidx の依存がある）なのに `android.support` を import している |
 | Kotlin synthetics | `kotlinx.android.synthetic` を使っている（プラグインを適用している場合は警告） |
 | 古い testInstrumentationRunner | AndroidX に移行済みなのに `android.support.test` のランナーを指定している（ソースセット単位） |
@@ -62,6 +67,7 @@ open stale-tests.html   # macOS の場合
 | Robolectric なしの Android テスト | `src/test` で `AndroidJUnit4`・`ApplicationProvider`・`InstrumentationRegistry` を使っているのに Robolectric の依存がない |
 | android.test の古い API | `AndroidTestCase` などの `android.test` の API。API 28 以降は `useLibrary 'android.test.base'` などが必要（指定がある場合は情報） |
 | testInstrumentationRunner がない | `androidTest` があるのに `testInstrumentationRunner` の指定がない（ソースセット単位） |
+| ビルドに含まれないテスト | どのソースセットにも登録されていないディレクトリ（`src/sharedTest` を `srcDirs` に足していないなど）や、どのバリアントのテストにも使われないソースセット（存在しないフレーバー名の `src/testOld` や、`testBuildType` でない `src/androidTestRelease` など）にあるテスト。コンパイル・実行されないので、他の判定はしません |
 
 ### 情報（メンテナンス状態の手がかり）
 
@@ -95,6 +101,24 @@ open stale-tests.html   # macOS の場合
 
 社内ライブラリなど、プロジェクトと同じ接頭辞の外部のパッケージがある場合は、`--external-package` で除外してください。
 
+## ビルドバリアントの扱い
+
+Android のテストは、バリアントごとにコンパイルされます。`src/testFree/` のテストは `free` のバリアントの単体テストにだけ入り、`src/androidTest/` は `testBuildType`（既定は `debug`）のバリアントにだけ入ります。テストから見えるプロダクションコード・依存関係も、バリアントで変わります（[ビルド バリアントを設定する](https://developer.android.com/build/build-variants)、[テストの詳細設定](https://developer.android.com/studio/test/advanced-test-setup)、[ビルド依存関係を追加する](https://developer.android.com/build/dependencies)）。
+
+そのため、このツールは次のように判定します。
+
+1. `build.gradle(.kts)` からバリアントの一覧と、各バリアントに入るソースセットを求めます（`android-common`）
+2. テストのファイルごとに、そのファイルがコンパイルされるバリアントを求めます
+3. import・クラス名・メンバー・依存ライブラリを、**それぞれのバリアントで**、そのバリアントに入るソースセット（`main`・フレーバー・ビルドタイプ・その組み合わせ）と、そのバリアントで有効な依存関係（`testFreeImplementation` など）から解決します
+4. 一部のバリアントでだけ解決できないものは、「（paid のバリアントで発生）」のように**どのバリアントで起きるか**を付けて報告します
+
+たとえば、`src/test/` のテストが `src/free/` にだけあるクラスを使っていると、`paid` のバリアントでは単体テストがコンパイルできません。従来の「全ソースセットを足し合わせる」判定では見逃していたものです。逆に、`src/testPaid/` のテストが `src/paid/` のクラスを使うのは正しいので、指摘しません。
+
+- **既定（`--variant` なし）**: すべてのバリアントで判定して合わせます。一部のバリアントでだけ当てはまる指摘と、そのファイルがコンパイルされるバリアントを表示します
+- **`--variant NAME`**: そのバリアントでコンパイルされるテストだけを、そのバリアントで判定します。他のバリアントだけにあるテスト・ビルド外のテストは出しません
+- HTML の左の欄の「ビルドバリアント」で選んだ結果は、`--variant` で出力した結果と同じになります
+- Gradle ファイルからバリアントを読めない場合は、従来どおりすべてのソースセットを合わせて判定します
+
 ## HTML レポートの操作
 
 | タブ | 内容 |
@@ -104,7 +128,8 @@ open stale-tests.html   # macOS の場合
 | ルール別 | ルールごとの件数と説明。行をクリックすると、そのルールで検出されたファイルに絞り込みます |
 
 - 上部の状態のカードをクリックすると、その状態の表示を切り替えます（「問題は見つからない」は既定で非表示です）
-- 左の欄で、検出ルール・種類（テスト / ヘルパー）・ソースセット・モジュールで絞り込めます
+- 左の欄で、ビルドバリアント・検出ルール・種類（テスト / ヘルパー）・ソースセット・モジュールで絞り込めます。バリアントを選ぶと、そのバリアントでコンパイルされるテストと、そのバリアントで当てはまる指摘だけで状態と件数を数え直します
+- 一部のバリアントでだけコンパイルされるファイル・当てはまる指摘には、バリアントの印を付けます。ビルドに含まれないファイルには「ビルド外」の印を付けます
 - 「CSV」ボタンで、現在の絞り込み結果を書き出します
 - `/` で検索欄へ移動します
 
@@ -115,7 +140,10 @@ open stale-tests.html   # macOS の場合
 - 「見つからないクラス名」は、外部のパッケージのワイルドカード import（`import io.mockk.*` など）があるファイルでは調べません。`import org.junit.Assert.*` のようなクラスのワイルドカードは対象です
 - 「存在しないメンバー（変数経由）」は、ファイル内で型が 1 つに決まる変数だけを対象にします。ラムダの `it`、`verify(repo).load()` のような戻り値経由の呼び出しは調べません
 - アノテーションプロセッサ・KSP などで生成されるクラス（`R`・`BuildConfig`・`Dagger〜`・`Hilt_〜`・`〜_Factory`・`〜_Impl`・`〜JsonAdapter` など）は、存在するものとみなします。ViewBinding と Safe Args だけは生成元を確認します
-- 生成されたソース（`build/generated`）や、`sourceSets` で `src/` の外に追加したソースディレクトリは読みません
+- 生成されたソース（`build/generated`）は読みません
+- バリアントごとの判定は、クラス・メンバー・依存ライブラリが対象です。リソース（`R.string.x`）とトップレベルの関数・import のパッケージの存在は、すべてのソースセットを合わせて判定します
+- `buildSrc`・`build-logic`・`apply from:` などで追加するフレーバーやソースセットの設定は読みません（依存関係は、すべてのモジュールにあるものとみなします）。Gradle の読み方の限界は `android-common/README.md` を参照してください
+- `--variant` はアプリモジュールのバリアント名で指定します。ライブラリモジュールのテストは、そのバリアントから選ばれるライブラリのバリアント（`matchingFallbacks` などを考慮）で判定します
 - 存在しないリソースは、プロジェクトの `res/` だけを見ます。ライブラリのリソースを `R` 経由で参照している場合は誤検出になるため、警告にしています。`resValue` で生成するリソースも対象外です
 - 依存関係は、モジュールの Gradle ファイル・バージョンカタログ・`ext` の値・`project(...)` の依存先をたどって、ライブラリ名のキーワードで照合します。ルートの `subprojects {}`・`buildSrc`・`build-logic`・`apply from:` で読む Gradle ファイルに書かれた依存は、すべてのモジュールにあるものとみなします。解決できない書き方の依存がある場合は、判定しません
 - モジュール間の依存（`app` が `core` に依存しているか）は見ません。プロダクションコードのクラスは、どのモジュールからも参照できるものとして扱います
@@ -127,7 +155,7 @@ open stale-tests.html   # macOS の場合
 python3 -m unittest -v test_stale_tests.py
 ```
 
-`testdata/sample/` はテスト用のダミーのプロジェクトです。各テストファイルの期待する状態・種類・テスト数・検出ルールを `testdata/sample/expected.json` に書いていて、実際の判定と完全に一致することを確かめます。判定のしかたを変えたときは、サンプルと期待値も更新してください。
+`testdata/sample/` はテスト用のダミーのプロジェクトです。ビルドバリアントの判定は、`android-common/testdata/variant-sample/`（ケースは `CASES.md`）に対する期待値を `testdata/variant-expected.json` に書いて確かめます。各テストファイルの期待する状態・種類・テスト数・検出ルールを `testdata/sample/expected.json` に書いていて、実際の判定と完全に一致することを確かめます。判定のしかたを変えたときは、サンプルと期待値も更新してください。
 
 ## ファイル構成
 

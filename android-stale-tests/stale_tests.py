@@ -17,9 +17,18 @@ android-stale-tests: Android プロジェクトの test / androidTest ソース�
   - @Ignore / @Disabled、テストがないファイル、雛形のテスト、テスト対象が見つからないテスト
   - （--git）テスト対象より長く更新されていないテスト
 
+- ビルドバリアント（フレーバー × ビルドタイプ）を考慮する（../android-common/android_variants.py を使う）
+  - テストのファイルごとに、コンパイルされるバリアント（testFree なら free のバリアント）を求め、
+    参照するクラス・メンバー・依存関係が、そのバリアントで使えるかを判定する
+  - 一部のバリアントだけで見つからないもの（src/test から free にしかないクラスを使うなど）は、
+    そのバリアントを付けて指摘する
+  - sourceSets で追加したディレクトリ（flavors/paid/java など）も読む
+  - --variant を指定すると、そのバリアントでコンパイルされるテストだけを、そのバリアントで判定する
+
 使い方:
     python3 stale_tests.py <プロジェクトのルート> [-o 出力.html] [--csv 出力.csv] [--json 出力.json]
                            [--exclude 'legacy/*'] [--project-package com.example] [--git]
+                           [--variant freeDebug] [--list-variants]
 """
 import argparse
 import csv
@@ -34,12 +43,18 @@ import time
 from collections import Counter, OrderedDict, defaultdict
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+try:
+    import android_variants as av
+except ImportError:
+    raise SystemExit("android-common/android_variants.py が見つかりません。"
+                     "android-stale-tests と android-common を同じディレクトリに置いてください。")
+
 TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 DATA_MARKER = "/*__STALE_TESTS_DATA__*/null"
 
-ALWAYS_SKIP_DIRS = {".git", ".gradle", ".idea", ".kotlin", ".cxx", ".externalNativeBuild",
-                    "node_modules", ".svn", ".hg", "__pycache__"}
-OUTSIDE_SRC_SKIP_DIRS = {"build", "out", "generated", "intermediates"}
+ALWAYS_SKIP_DIRS = av.ALWAYS_SKIP_DIRS
+OUTSIDE_SRC_SKIP_DIRS = av.OUTSIDE_SRC_SKIP_DIRS
 BUILD_LOGIC_DIRS = {"buildSrc", "build-logic", "buildLogic", "build-conventions", "convention-plugins"}
 
 SEV_ORDER = {"error": 0, "warning": 1, "info": 2}
@@ -76,6 +91,9 @@ RULES = OrderedDict([
                                    "androidTest があるのに testInstrumentationRunner の指定が見つからない")),
     ("old-instrumentation-runner", ("error", "古い testInstrumentationRunner",
                                     "AndroidX に移行済みなのに android.support.test のランナーを指定している")),
+    ("not-in-build", ("warning", "ビルドに含まれないテスト",
+                      "どのビルドバリアントのテスト用ソースセットにも入らない場所にあり、コンパイル・実行されない"
+                      "（Gradle を読み取れていない場合もある）")),
     ("ignored", ("info", "無効化されたテスト", "@Ignore / @Disabled が付いている")),
     ("no-tests", ("info", "テストがない", "テストらしい名前なのに @Test などのテストが 1 つもない")),
     ("template-test", ("info", "雛形のテスト", "Android Studio がプロジェクト作成時に生成するサンプルのテスト")),
@@ -510,9 +528,11 @@ class Decl(object):
 
 class FileCtx(object):
     __slots__ = ("rel", "module", "sset", "skind", "kotlin", "text", "code", "pkg", "imports", "explicit",
-                 "wildcards", "decls", "toplevel", "lines")
+                 "wildcards", "decls", "toplevel", "lines", "mask", "outside")
 
     def __init__(self, **kw):
+        self.mask = 0          # 本番のファイル: 宣言が存在するバリアント。テストのファイル: コンパイルされるバリアント
+        self.outside = False   # どのバリアントのソースセットにも入らない場所
         for k, v in kw.items():
             setattr(self, k, v)
 
@@ -766,10 +786,21 @@ def parse_catalog(text):
     return cat
 
 
-DEP_RE = re.compile(r"(?:^|[{;])[ \t]*([A-Za-z]\w*)[ \t]*(?:\(|[ \t])[ \t]*([^\n;{}]*)", re.MULTILINE)
+# KTS の "testFreeImplementation"(...) のような引用符付きの設定名も読む
+DEP_RE = re.compile(r"(?:^|[{;])[ \t]*(?:\"([A-Za-z]\w*)\"[ \t]*(?=\()|([A-Za-z]\w*))[ \t]*(?:\(|[ \t])[ \t]*([^\n;{}]*)",
+                    re.MULTILINE)
+CONFIG_SUFFIX_RE = re.compile(r"(Implementation|Api|CompileOnly|RuntimeOnly|Compile)$")
 PROJECT_DEP_RE = re.compile(r"project\s*\(\s*(?:path\s*[:=]\s*)?[\"']([^\"']+)[\"']")
 DOTTED_RE = re.compile(r"(?<![\w.$])([A-Za-z]\w*)((?:\.[A-Za-z_]\w*)+)")
 EXT_VALUE_RE = re.compile(r"[\"']?([A-Za-z_]\w*)[\"']?\s*[:=]\s*[\"']([^\"'$\s]+:[^\"'\s]+)[\"']")
+
+
+def dep_source_set(cfg):
+    """設定名から、依存関係を追加するソースセットの名前（testFreeImplementation → testFree、implementation → main）。"""
+    base = CONFIG_SUFFIX_RE.sub("", cfg) if cfg[:1].islower() else cfg
+    if base == cfg:
+        base = re.sub(r"(implementation|api|compileOnly|runtimeOnly|compile)$", "", cfg)
+    return base or "main"
 
 
 def dep_category(cfg):
@@ -791,21 +822,23 @@ class Module(object):
         self.name = module_name(mdir)
         self.text = text
         self.norm = norm_dep(text)
-        self.deps = defaultdict(list)          # 区分 → [照合用の文字列]
+        self.deps = defaultdict(list)          # 区分 → [(照合用の文字列, ソースセット名)]
         self.unresolved = set()                # 解決できない参照がある区分
-        self.project_refs = defaultdict(set)   # 区分 → {モジュール名}
+        self.project_refs = defaultdict(set)   # 区分 → {(モジュール名, ソースセット名)}
         self.shared_sets = set(re.findall(r"src/(\w+)/", text))
 
 
 def parse_dependencies(mod, catalogs, ext_values):
     for m in DEP_RE.finditer(mod.text):
-        cat = dep_category(m.group(1))
+        cfg = m.group(1) or m.group(2)
+        cat = dep_category(cfg)
         if cat is None:
             continue
-        raw = m.group(2)
+        sset = dep_source_set(cfg)
+        raw = m.group(3)
         coords = re.findall(r"[\"']([^\"']+)[\"']", raw)
         for pm in PROJECT_DEP_RE.finditer(raw):
-            mod.project_refs[cat].add(pm.group(1) if pm.group(1).startswith(":") else ":" + pm.group(1))
+            mod.project_refs[cat].add((pm.group(1) if pm.group(1).startswith(":") else ":" + pm.group(1), sset))
         stripped = re.sub(r"[\"'][^\"']*[\"']", " ", PROJECT_DEP_RE.sub("", raw))
         for dm in DOTTED_RE.finditer(stripped):
             acc, rest = dm.group(1), dm.group(2)[1:]
@@ -820,7 +853,7 @@ def parse_dependencies(mod, catalogs, ext_values):
                 else:
                     mod.unresolved.add(cat)
             elif acc == "projects":
-                mod.project_refs[cat].add("~" + re.sub(r"[-_:.]", "", rest.lower()))
+                mod.project_refs[cat].add(("~" + re.sub(r"[-_:.]", "", rest.lower()), sset))
             elif acc in ("platform", "enforcedPlatform", "kotlin", "files", "fileTree"):
                 continue
             else:
@@ -829,7 +862,7 @@ def parse_dependencies(mod, catalogs, ext_values):
                     coords.append(ext_values[last])
                 else:
                     mod.unresolved.add(cat)
-        mod.deps[cat].append(norm_dep(raw + " " + " ".join(coords)))
+        mod.deps[cat].append((norm_dep(raw + " " + " ".join(coords)), sset))
 
 
 # ---------------------------------------------------------------------------
@@ -858,6 +891,46 @@ class Project(object):
         self.external_prefixes = []
         self.androidx = False
         self.memo = {}
+        # ビルドバリアント
+        self.variants = [("(すべて)", (), None)]
+        self.all_mask = 1
+        self.set_masks = {}       # (モジュール, ソースセット名) → {"main" / "test" / "androidTest" / "testFixtures": マスク}
+        self.kind_universe = {}   # (モジュール, テストの種類) → その種類のテストがあり得るバリアント
+
+    # --- ビルドバリアント ---
+    def set_mask(self, module, set_name, kind):
+        """モジュールのソースセットが、kind（main / test / androidTest / testFixtures）として入るバリアント。"""
+        m = self.set_masks.get((module, set_name))
+        if m is None:
+            return 0
+        return m.get(kind, 0)
+
+    def universe(self, ctx):
+        """ctx の種類のファイルがあり得るバリアント（androidTest なら testBuildType のバリアント）。"""
+        if ctx.skind == "androidTest":
+            return self.kind_universe.get((ctx.module, "androidTest"), 0) or self.all_mask
+        return self.all_mask
+
+    def vlabel(self, mask):
+        if mask == self.all_mask:
+            return ""
+        if not mask:
+            return "ビルド外"
+        return av.describe_variant_set([i for i in range(len(self.variants)) if mask >> i & 1], self.variants)
+
+    def where_missing(self, missing, ctx):
+        """一部のバリアントだけで見つからないときの補足（すべてなら空）。"""
+        if missing == ctx.mask or not missing:
+            return ""
+        return "（%s のバリアントで発生）" % self.vlabel(missing)
+
+    def avail(self, decls, ctx):
+        """decls のうち ctx から参照できるものが存在する、ctx のバリアントのマスク。"""
+        m = 0
+        for d in decls:
+            if self.kind_visible(d, ctx):
+                m |= d.ctx.mask
+        return m & ctx.mask
 
     # --- 型の解決 ---
     def is_project_scoped(self, fq):
@@ -897,6 +970,11 @@ class Project(object):
         return []
 
     def visible(self, d, ctx):
+        """ctx のコンパイルされるバリアントのどれかで、d を参照できるか。"""
+        return self.kind_visible(d, ctx) and bool(d.ctx.mask & ctx.mask)
+
+    def kind_visible(self, d, ctx):
+        """ソースセットの種類（main / test / androidTest）とモジュールだけで見た、参照できるか。"""
         dk = d.ctx.skind
         if dk in ("main", "fixtures"):
             return True
@@ -935,7 +1013,9 @@ class Project(object):
             if not cands:
                 closed = False
                 continue
-            sms, sclosed = self.members_of(cands[0], guard)
+            # 同じ完全修飾名の親が複数のソースセットにあるときは、同時に存在するものを選ぶ
+            same = [c for c in cands if c.ctx.mask & d.ctx.mask] or cands
+            sms, sclosed = self.members_of(same[0], guard)
             ms |= sms
             closed = closed and sclosed
         self.memo[key] = (ms, closed)
@@ -1004,12 +1084,19 @@ def collect_values(text, proj):
 
 
 def scan_project(root, excludes=(), project_packages=(), external_packages=(), use_git=False, stale_days=365,
-                 verbose=True):
+                 verbose=True, variant=None):
     t0 = time.time()
     proj = Project()
     proj.external_prefixes = list(external_packages)
     warnings = []
     entries = walk(root, list(excludes))
+    av_modules = av.find_modules(os.path.abspath(root), list(excludes))
+    for am in av_modules.values():
+        warnings.extend(am.warnings)
+    index = av.SourceSetIndex(os.path.abspath(root), av_modules)
+    av.variant_plans(av_modules, variant)   # 見つからないバリアント名なら VariantError
+    # 「どのバリアントにも入らない」はすべてのバリアントで決めるため、--variant のときも全バリアントで求めてから絞る
+    plans, notes = av.variant_plans(av_modules)
 
     # ビルドロジック（buildSrc や includeBuild したディレクトリ）
     logic_roots = set()
@@ -1047,7 +1134,7 @@ def scan_project(root, excludes=(), project_packages=(), external_packages=(), u
             props_texts.append(read_text(path))
         elif name.endswith(".versions.toml"):
             catalogs[name[:-len(".versions.toml")]] = parse_catalog(read_text(path))
-        elif name.endswith((".kt", ".java", ".aidl")) and "src" in rel.split("/"):
+        elif name.endswith((".kt", ".java", ".aidl")) and ("src" in rel.split("/") or index.classify(rel).registered):
             sources.append((path, rel))
         elif name.endswith(".xml") and "/res/" in "/" + rel and len(rel.split("/")) >= 3 \
                 and rel.split("/")[-3] == "res":
@@ -1098,17 +1185,53 @@ def scan_project(root, excludes=(), project_packages=(), external_packages=(), u
         for im in re.finditer(r"@\+id/([\w.]+)", text):
             proj.resources["id"].add(im.group(1).replace(".", "_"))
 
+    # ビルドバリアント: (モジュール, ソースセット) ごとに、入るバリアントのマスク
+    for n in notes:
+        warnings.append("バリアントの対応を決められません: " + n)
+    proj.variants = [(name, flavors, bt) for name, flavors, bt, _ in plans]
+    proj.all_mask = (1 << len(plans)) - 1
+    fallback = plans[0][3] is None
+    if fallback and any(m.has_android for m in av_modules.values()):
+        warnings.append("ビルドバリアントを読み取れなかったため、すべてのソースセットをまとめて判定しました")
+    for v, (_, _, _, sets) in enumerate(plans):
+        for mrel, kinds in (sets or {}).items():
+            for kind, names in kinds.items():
+                for n in names:
+                    d = proj.set_masks.setdefault((mrel, n), {})
+                    d[kind] = d.get(kind, 0) | (1 << v)
+                if names:
+                    proj.kind_universe[(mrel, kind)] = proj.kind_universe.get((mrel, kind), 0) | (1 << v)
+
     # ソース
     for path, rel in sources:
         mdir = module_of(rel, proj.module_dirs)
         mod = proj.modules.get(mdir)
-        sset = source_set_of(rel)
-        skind = set_kind(sset, mod.shared_sets if mod else ())
+        locs = [l for l in index.classify_all(rel) if l.registered]
+        if locs:
+            kinds = {l.test_kind for l in locs}
+            if "test" in kinds and "androidTest" in kinds:
+                skind = "shared"
+            else:
+                skind = {"test": "test", "androidTest": "androidTest", "testFixtures": "fixtures"}.get(
+                    next(iter(kinds)), "main")
+            sset = source_set_of(rel) if skind == "shared" else locs[0].source_set
+        else:
+            sset = source_set_of(rel)
+            skind = set_kind(sset, mod.shared_sets if mod else ())
         text = read_text(path)
         if rel.endswith(".aidl"):
             ctx = parse_aidl(text, rel, mdir, sset, skind)
         else:
             ctx = parse_source(text, rel, mdir, sset, skind, rel.endswith(".kt"), proj.ext, proj.generic_ext)
+        if fallback:
+            ctx.mask = proj.all_mask
+        else:
+            for l in locs:
+                ctx.mask |= proj.set_mask(l.module, l.source_set, l.test_kind or "main")
+            if not ctx.mask:
+                ctx.outside = "inactive" if locs else "unregistered"
+                if skind in TEST_KINDS:
+                    ctx.mask = proj.all_mask   # コンパイルされないテストも、ほかの点はすべてのバリアントで調べる
         proj.ctxs.append(ctx)
         if ctx.pkg:
             proj.packages.add(ctx.pkg)
@@ -1131,12 +1254,16 @@ def scan_project(root, excludes=(), project_packages=(), external_packages=(), u
     for pkg in proj.packages:
         if pkg.count(".") >= 2:
             proj.scope_roots.add(pkg)
+    if variant:
+        narrow_to_variant(proj, [p[0] for p in plans].index(variant))
 
     if verbose:
         print("ソース %d ファイル / リソース %d ファイル / モジュール %d を読み込みました"
               % (len(sources), len(res_files), len(proj.modules)), file=sys.stderr)
 
     test_ctxs = [c for c in proj.ctxs if c.skind in TEST_KINDS and not c.rel.endswith(".aidl")]
+    if variant:
+        test_ctxs = [c for c in test_ctxs if not c.outside and c.mask]   # 指定したバリアントでコンパイルされるテストだけ
     files = [analyze_test(proj, c) for c in test_ctxs]
 
     git_times = {}
@@ -1158,7 +1285,21 @@ def scan_project(root, excludes=(), project_packages=(), external_packages=(), u
     for f in files:
         finalize(f)
     files.sort(key=lambda f: (list(STATUS_LABELS).index(f["status"]), f["path"]))
-    return build_result(root, proj, files, sets, warnings, t0, use_git, len(sources))
+    return build_result(root, proj, files, sets, warnings, t0, use_git, len(sources), variant)
+
+
+def narrow_to_variant(proj, sel):
+    """全バリアントで求めたマスクを、sel 番目のバリアント 1 つ（ビット 0）に絞る。"""
+    pick = lambda m: (m >> sel) & 1
+    for d in proj.set_masks.values():
+        for k in d:
+            d[k] = pick(d[k])
+    for k in proj.kind_universe:
+        proj.kind_universe[k] = pick(proj.kind_universe[k])
+    for c in proj.ctxs:
+        c.mask = pick(c.mask)
+    proj.variants = [proj.variants[sel]]
+    proj.all_mask = 1
 
 
 def fmt_date(ts):
@@ -1192,37 +1333,59 @@ def finding(rule, line, msg, code, sev=None):
     return {"rule": rule, "sev": sev or RULES[rule][0], "line": line, "msg": msg, "code": code}
 
 
+DEP_KIND = {"unit": "test", "android": "androidTest", "prod": "main", "fixtures": "testFixtures"}
+
+
+def dep_mask(proj, mod, cat, sset):
+    """依存関係の設定（モジュール mod の cat 区分、ソースセット sset 用）が効くバリアント。"""
+    if (mod.dir, sset) not in proj.set_masks:
+        return proj.all_mask   # ソースセットとして分からない設定（独自の configuration など）はすべてに効くとみなす
+    return proj.set_mask(mod.dir, sset, DEP_KIND[cat])
+
+
 def dep_status(proj, ctx, keywords):
-    """'ok' / 'other'（別のテストソースセット用にしかない）/ 'missing' / 'unknown'"""
+    """(状態, 見つからないバリアントのマスク)。状態は 'ok' / 'other'（別のテストソースセット用にしかない）/
+    'missing' / 'unknown'。テストがコンパイルされるバリアントごとに、そのバリアントで効く依存関係だけで判定する。"""
     mod = proj.modules.get(ctx.module)
     if mod is None:
-        return "unknown"
+        return "unknown", 0
     cats = {"test": ("unit", "prod", "fixtures"), "androidTest": ("android", "prod", "fixtures"),
             "shared": ("unit", "android", "prod", "fixtures")}[ctx.skind]
     kws = [norm_dep(k) for k in keywords]
+    if any(k in proj.shared_text for k in kws):
+        return "ok", 0
 
-    def texts(m, cs, guard):
+    def entries(m, cs, guard):
+        """[(照合用の文字列, 効くバリアント)]"""
         if m.dir in guard:
             return []
         guard.add(m.dir)
         out = []
         for c in cs:
-            out += m.deps.get(c, [])
-            for ref in m.project_refs.get(c, ()):
+            for text, sset in m.deps.get(c, []):
+                out.append((text, dep_mask(proj, m, c, sset)))
+            for ref, sset in m.project_refs.get(c, ()):
                 target = find_module(proj, ref)
                 if target is not None:
-                    out += texts(target, ("prod", "fixtures"), guard) + [target.norm]
+                    mask = dep_mask(proj, m, c, sset)
+                    out += [(t, mask) for t, _ in entries(target, ("prod", "fixtures"), guard)]
+                    out.append((target.norm, mask))
         return out
 
-    found = texts(mod, cats, set())
-    if any(k in t for k in kws for t in found + [proj.shared_text]):
-        return "ok"
+    ok = 0
+    for t, mask in entries(mod, cats, set()):
+        if any(k in t for k in kws):
+            ok |= mask
+    missing = ctx.mask & ~ok
+    if not missing:
+        return "ok", 0
     if any(c in mod.unresolved for c in cats):
-        return "unknown"
-    other = {"test": ("android",), "androidTest": ("unit",), "shared": ()}[ctx.skind]
-    if any(k in t for k in kws for t in texts(mod, other, set())):
-        return "other"
-    return "missing"
+        return "unknown", 0
+    if missing == ctx.mask:
+        other = {"test": ("android",), "androidTest": ("unit",), "shared": ()}[ctx.skind]
+        if any(k in t for k in kws for t, _ in entries(mod, other, set())):
+            return "other", missing
+    return "missing", missing
 
 
 def find_module(proj, ref):
@@ -1256,8 +1419,9 @@ def classify_import(proj, ctx, imp):
         return "external", None
     decls = proj.types_by_fqn.get(fq)
     if decls:
-        if not any(proj.visible(d, ctx) for d in decls):
-            return "invisible", decls[0]
+        missing = ctx.mask & ~proj.avail(decls, ctx)
+        if missing:
+            return "invisible", (best_decl(proj, decls, ctx), missing)
         return "ok", None
     segs = fq.split(".")
     pkg, last = (".".join(segs[:-1]), segs[-1])
@@ -1286,6 +1450,12 @@ def classify_import(proj, ctx, imp):
     return "external", None
 
 
+def best_decl(proj, decls, ctx):
+    """見つからない理由の説明に使う宣言: 種類としては参照できる（別のバリアントにある）ものを優先する。"""
+    return next((d for d in decls if proj.kind_visible(d, ctx) and d.ctx.mask), None) or \
+        next((d for d in decls if proj.kind_visible(d, ctx)), None) or decls[0]
+
+
 def check_generated(proj, name):
     if name.endswith("Binding") and name != "Binding":
         if name in proj.custom_bindings or name in {binding_name(l) for l in proj.layouts}:
@@ -1306,9 +1476,20 @@ def analyze_test(proj, ctx):
     findings = []
     base_name = os.path.basename(ctx.rel).rsplit(".", 1)[0]
 
-    def add(rule, pos_or_line, msg, sev=None, is_line=False):
+    def add(rule, pos_or_line, msg, sev=None, is_line=False, miss=None):
+        """miss: 見つからないバリアントのマスク（テストがコンパイルされるバリアントの一部だけなら、そのバリアントを付ける）。"""
         line = pos_or_line if is_line else line_at(code, pos_or_line)
-        findings.append(finding(rule, line, msg, ctx.line_text(line), sev))
+        f = finding(rule, line, msg + (proj.where_missing(miss, ctx) if miss else ""), ctx.line_text(line), sev)
+        if miss and miss != ctx.mask:
+            f["in"] = [i for i in range(len(proj.variants)) if miss >> i & 1]
+            f["inLabel"] = proj.vlabel(miss)
+        findings.append(f)
+
+    if ctx.outside == "unregistered":
+        add("not-in-build", 1, "%s はどのソースセットにも登録されていないため、コンパイル・実行されません"
+            "（build-logic などで追加している場合は問題ありません）" % (os.path.dirname(ctx.rel) or "."), is_line=True)
+    elif ctx.outside:
+        add("not-in-build", 1, "ソースセット %s は、どのビルドバリアントのテストにも使われません" % ctx.sset, is_line=True)
 
     # --- import ---
     external_wildcard = False
@@ -1324,8 +1505,10 @@ def analyze_test(proj, ctx):
             add("unresolved-import", line, "import %s%s: %s" % (fq, ".*" if imp["wildcard"] else "", detail),
                 is_line=True)
         elif kind == "invisible":
+            decl, miss = detail
             add("invisible-class", line, "%s は %s（%s）にしかありません"
-                % (fq, detail.ctx.rel, where_label(proj, detail.ctx)), is_line=True)
+                % (fq, decl.ctx.rel, where_label(proj, decl.ctx)), is_line=True, miss=miss,
+                sev="warning" if decl.ctx.outside else None)
         elif kind == "generated-missing":
             add("missing-generated", line, detail, is_line=True)
         elif kind == "external":
@@ -1357,10 +1540,10 @@ def analyze_test(proj, ctx):
             ("（非推奨）" if has_lib else "（API 28 以降は useLibrary 'android.test.base' などの指定が必要）"),
             sev="info" if has_lib else "warning", is_line=True)
     for prefix, (lib, line, fq) in libs_used.items():
-        st = dep_status(proj, ctx, lib[2])
+        st, miss = dep_status(proj, ctx, lib[2])
         if st == "missing":
             add("missing-dependency", line, "%s（%s）の依存関係が %s に見つかりません"
-                % (lib[1], prefix, module_name(ctx.module)), is_line=True)
+                % (lib[1], prefix, module_name(ctx.module)), is_line=True, miss=miss)
         elif st == "other":
             other = "androidTest" if ctx.skind == "test" else "test"
             add("missing-dependency", line, "%s（%s）は %s 用の依存関係にしかありません"
@@ -1420,7 +1603,7 @@ def analyze_test(proj, ctx):
     if ctx.skind == "test":
         m = re.search(r"(?<![\w.])(AndroidJUnit4|ApplicationProvider|InstrumentationRegistry)\b", code)
         if m and not support_lines and "org.robolectric" not in libs_used and \
-                dep_status(proj, ctx, ["robolectric"]) in ("missing", "other"):
+                dep_status(proj, ctx, ["robolectric"])[0] in ("missing", "other"):
             add("android-in-unit-test", m.start(),
                 "src/test で %s を使っていますが、Robolectric の依存関係が見つかりません（実行時に失敗します）"
                 % m.group(1))
@@ -1431,13 +1614,22 @@ def analyze_test(proj, ctx):
     check_members(proj, ctx, body, imported_names, add)
     check_resources(proj, ctx, body, add)
 
+    universe = proj.universe(ctx)
     return {"path": ctx.rel, "module": module_name(ctx.module), "set": ctx.sset or "", "setKind": ctx.skind,
+            "in": [] if ctx.outside else (None if ctx.mask == proj.all_mask else
+                                          [i for i in range(len(proj.variants)) if ctx.mask >> i & 1]),
+            "inLabel": "ビルド外" if ctx.outside else ("" if ctx.mask in (proj.all_mask, universe)
+                                                     else proj.vlabel(ctx.mask)),
             "lang": "kotlin" if kotlin else "java", "kind": kind, "tests": test_count, "kotest": kotest,
             "ignored": ignored, "classIgnored": class_ignored, "findings": findings, "line0": line0,
             "subjectPath": subject_path}
 
 
 def where_label(proj, c):
+    if c.outside:
+        return "%s の %s、どのバリアントにも入らない場所" % (module_name(c.module), c.sset or "?")
+    if c.mask not in (proj.all_mask, proj.universe(c)) and proj.vlabel(c.mask) != c.sset:
+        return "%s の %s、%s のバリアント" % (module_name(c.module), c.sset or "?", proj.vlabel(c.mask))
     return "%s の %s" % (module_name(c.module), c.sset or "?")
 
 
@@ -1509,20 +1701,22 @@ def check_types(proj, ctx, body, imported_names, external_wildcard, add):
             continue
         cands = proj.resolve_type(name, ctx)
         if cands:
-            if not any(proj.visible(d, ctx) for d in cands):
-                reported[name] = [m.start(), 1, cands[0]]
+            miss = ctx.mask & ~proj.avail(cands, ctx)
+            if miss:
+                reported[name] = [m.start(), 1, best_decl(proj, cands, ctx), miss]
             else:
                 known.add(name)
             continue
         if any(name in proj.toplevel.get(w, ()) for w in ctx.wildcards):
             known.add(name)
             continue
-        reported[name] = [m.start(), 1, None]
-    for name, (pos, count, decl) in reported.items():
+        reported[name] = [m.start(), 1, None, None]
+    for name, (pos, count, decl, miss) in reported.items():
         extra = "（%d 箇所）" % count if count > 1 else ""
         if decl is not None:
             add("invisible-class", pos, "%s は %s（%s）にしかありません%s"
-                % (name, decl.ctx.rel, where_label(proj, decl.ctx), extra))
+                % (name, decl.ctx.rel, where_label(proj, decl.ctx), extra), miss=miss,
+                sev="warning" if decl.ctx.outside else None)
         else:
             add("unresolved-type", pos, "%s が見つかりません（import も同じパッケージの宣言もありません）%s"
                 % (name, extra))
@@ -1539,18 +1733,50 @@ def check_members(proj, ctx, body, imported_names, add):
             return False
         return member not in proj.ext_names_for(decl)
 
+    def miss_mask(cands, member, static):
+        """型が存在するバリアントのうち、メンバーが見つからないバリアント（同じ名前の型がフレーバーごとにあるときは
+        それぞれのメンバーで判定する）。"""
+        have = there = 0
+        for d in cands:
+            there |= d.ctx.mask
+            if not missing(d, member, static):
+                have |= d.ctx.mask
+        return there & ctx.mask & ~have
+
+    def visible_types(name):
+        return [d for d in proj.resolve_type(name, ctx) if proj.visible(d, ctx)]
+
     # 静的なアクセス（Foo.bar / Foo::bar）
     reported = set()
     for m in re.finditer(r"(?<![\w.$])([A-Z]\w*)\s*(\.|::)\s*([A-Za-z_]\w*)", body):
         tname, member = m.group(1), m.group(3)
         if (tname, member) in reported or member in STATIC_EXTRA:
             continue
-        cands = [d for d in proj.resolve_type(tname, ctx) if proj.visible(d, ctx)]
+        cands = visible_types(tname)
         if not cands:
             continue
-        if all(missing(d, member, True) for d in cands):
+        miss = miss_mask(cands, member, True)
+        if miss:
             reported.add((tname, member))
-            add("missing-member", m.start(1), "%s に %s が見つかりません" % (cands[0].display, member))
+            d = next((x for x in cands if x.ctx.mask & miss), cands[0])
+            add("missing-member", m.start(1), "%s に %s が見つかりません" % (d.display, member), miss=miss)
+
+    # コンストラクタの呼び出しに続くアクセス（Kotlin: Foo().bar()、Java: new Foo().bar()）
+    ctor = (r"(?<![\w.$])([A-Z]\w*)" if ctx.kotlin else r"\bnew\s+([A-Z]\w*)") + \
+        r"\s*\((?:[^()]|\([^()]*\))*\)\s*(?:\?|!!)?\s*\.\s*([A-Za-z_]\w*)"
+    for m in re.finditer(ctor, body):
+        tname, member = m.group(1), m.group(2)
+        if (tname + "()", member) in reported:
+            continue
+        cands = [d for d in visible_types(tname) if not (d.kinds & {"facade", "annotation", "object"})]
+        if not cands:
+            continue
+        miss = miss_mask(cands, member, False)
+        if miss:
+            reported.add((tname + "()", member))
+            d = next((x for x in cands if x.ctx.mask & miss), cands[0])
+            add("missing-member", m.start(1), "%s() の %s: %s に %s が見つかりません"
+                % (tname, member, d.display, member), miss=miss)
 
     # 変数経由のアクセス
     var_types = defaultdict(set)
@@ -1568,7 +1794,7 @@ def check_members(proj, ctx, body, imported_names, add):
         if len(types) != 1:
             continue
         t = next(iter(types))
-        cands = [d for d in proj.resolve_type(t, ctx) if proj.visible(d, ctx)]
+        cands = visible_types(t)
         if cands and not (cands[0].kinds & {"facade", "annotation"}):
             resolved[var] = cands
     if not resolved:
@@ -1581,10 +1807,12 @@ def check_members(proj, ctx, body, imported_names, add):
         if (var, member) in reported:
             continue
         cands = resolved[var]
-        if all(missing(d, member, False) for d in cands):
+        miss = miss_mask(cands, member, False)
+        if miss:
             reported.add((var, member))
+            d = next((x for x in cands if x.ctx.mask & miss), cands[0])
             add("missing-instance-member", m.start(1), "%s.%s: %s に %s が見つかりません"
-                % (var, member, cands[0].display, member))
+                % (var, member, d.display, member), miss=miss)
 
 
 def check_resources(proj, ctx, body, add):
@@ -1662,7 +1890,7 @@ def finalize(f):
     f.pop("line0", None)
 
 
-def build_result(root, proj, files, sets, warnings, t0, use_git, n_sources):
+def build_result(root, proj, files, sets, warnings, t0, use_git, n_sources, variant=None):
     by_path = {f["path"]: f for f in files}
     set_rows = []
     for s in sets:
@@ -1700,6 +1928,10 @@ def build_result(root, proj, files, sets, warnings, t0, use_git, n_sources):
             "statuses": [{"id": k, "label": v, "count": status_counts.get(k, 0)} for k, v in STATUS_LABELS.items()],
             "rules": [{"id": k, "sev": v[0], "label": v[1], "desc": v[2], "count": rule_counts.get(k, 0),
                        "files": rule_files.get(k, 0)} for k, v in RULES.items()],
+            "variants": [v[0] for v in proj.variants],
+            "variant": variant,
+            "partialFindings": sum(1 for f in files for x in f["findings"] if x.get("in")),
+            "notInBuild": sum(1 for f in files if f["inLabel"] == "ビルド外"),
             "testFiles": sum(1 for f in files if f["kind"] == "test"),
             "helperFiles": sum(1 for f in files if f["kind"] == "helper"),
             "tests": sum(f["tests"] for f in files),
@@ -1725,7 +1957,7 @@ def write_html(data, out_path):
 
 
 CSV_HEADER = ["状態", "種類", "モジュール", "ソースセット", "ファイル", "テスト数", "重要度", "ルール", "行",
-              "内容", "コード"]
+              "内容", "コード", "コンパイルされるバリアント", "指摘が当てはまるバリアント"]
 SEV_LABELS = {"error": "エラー", "warning": "警告", "info": "情報"}
 
 
@@ -1737,14 +1969,16 @@ def write_csv(data, out_path):
         for x in data["files"]:
             head = [STATUS_LABELS[x["status"]], "テスト" if x["kind"] == "test" else "ヘルパー", x["module"],
                     x["set"], x["path"], x["tests"]]
+            file_in = x.get("inLabel") or "すべて"
             if not x["findings"]:
-                w.writerow(head + ["", "", "", "", ""])
+                w.writerow(head + ["", "", "", "", "", file_in, ""])
             for fd in x["findings"]:
-                w.writerow(head + [SEV_LABELS[fd["sev"]], rules[fd["rule"]], fd["line"] or "", fd["msg"], fd["code"]])
+                w.writerow(head + [SEV_LABELS[fd["sev"]], rules[fd["rule"]], fd["line"] or "", fd["msg"], fd["code"],
+                                   file_in, fd.get("inLabel") or ""])
         for s in data["sets"]:
             for fd in s["findings"]:
                 w.writerow(["", "ソースセット", s["module"], s["set"], "", s["tests"], SEV_LABELS[fd["sev"]],
-                            rules[fd["rule"]], "", fd["msg"], ""])
+                            rules[fd["rule"]], "", fd["msg"], "", "", ""])
 
 
 def write_json(data, out_path):
@@ -1765,6 +1999,11 @@ def print_summary(data, out=None):
         print("検出したもの:", file=out)
         for r in top:
             print("  [%s] %s: %d 件" % (SEV_LABELS[r["sev"]], r["label"], r["count"]), file=out)
+    if meta["variant"]:
+        print("バリアント: %s（このバリアントでコンパイルされるテストを、このバリアントで判定）" % meta["variant"], file=out)
+    elif len(meta["variants"]) > 1:
+        print("バリアント: %d 個（それぞれで判定して合わせる。一部のバリアントだけで起きる指摘: %d 件）"
+              % (len(meta["variants"]), meta["partialFindings"]), file=out)
     for w in meta["warnings"]:
         print("警告: " + w, file=out)
 
@@ -1787,14 +2026,27 @@ def main(argv=None):
                     help="git の履歴から最終更新日を読み、テスト対象より長く更新されていないテストを示す")
     ap.add_argument("--stale-days", type=int, default=365, metavar="N",
                     help="--git で「対象より古い」とする日数の差（既定: 365）")
+    ap.add_argument("--variant", metavar="NAME",
+                    help="このビルドバリアント（例: freeDebug）でコンパイルされるテストだけを、このバリアントで判定する。"
+                         "既定はすべてのバリアントでそれぞれ判定して合わせる")
+    ap.add_argument("--list-variants", action="store_true", help="ビルドバリアントの一覧を表示して終了する")
     ap.add_argument("--title", help="HTML に表示するタイトル（既定: ルートディレクトリ名）")
     ap.add_argument("-q", "--quiet", action="store_true", help="進捗とサマリーの表示を抑制する")
     args = ap.parse_args(argv)
 
     if not os.path.isdir(args.project):
         ap.error("ディレクトリが見つかりません: %s" % args.project)
-    data = scan_project(args.project, args.exclude, args.project_package, args.external_package,
-                        use_git=args.git, stale_days=args.stale_days, verbose=not args.quiet)
+    if args.list_variants:
+        lines = av.describe_variants(av.find_modules(os.path.abspath(args.project), args.exclude))
+        print("\n".join(lines) if lines else "ビルドバリアントが見つかりません")
+        return 0
+    try:
+        data = scan_project(args.project, args.exclude, args.project_package, args.external_package,
+                            use_git=args.git, stale_days=args.stale_days, verbose=not args.quiet,
+                            variant=args.variant)
+    except av.VariantError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     if args.title:
         data["meta"]["title"] = args.title
     write_html(data, args.output)

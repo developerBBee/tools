@@ -176,6 +176,16 @@ class RunAllTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(next(l for l in printed.splitlines() if "ui_files.py" in l).endswith("--variant paidProdRelease"))
 
+    def test_stale_tests_gets_only_explicit_variant(self):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-st"), "-n",
+                                    "--only", "stale-tests"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("--variant", next(l for l in printed.splitlines() if "stale_tests.py" in l))
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-st"), "-n",
+                                    "--only", "stale-tests", "--variant", "paidProdRelease"])
+        self.assertEqual(code, 0)
+        self.assertTrue(next(l for l in printed.splitlines() if "stale_tests.py" in l).endswith("--variant paidProdRelease"))
+
     def test_variant_default_without_terminal(self):
         # 端末から実行していない（テスト）ので、一覧から選ばせずに最初の debug のバリアントを使う
         self.assertTrue(self.mermaid_line([]).endswith("--variant freeDevDebug"))

@@ -51,7 +51,7 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 | `android-code-metrics/` | Kotlin / Java のコードの規模（行数・Java の割合）と複雑さ（複雑度・関数の長さ・ネスト）を計測し、ツリーマップ付きの単一 HTML / CSV / JSON で可視化する。`--compare` で前回と比べられる |
 | `android-ui-files/` | Activity / Fragment / View などのクラスとレイアウトファイルを関連付け、画面ツリーと一覧（「〇〇画面」のコメントから拾った画面名つき）を単一 HTML / CSV / JSON で出力する。同じクラスをソースセットごとに残し、一部のバリアントだけのもの・ビルド外のものに印を付ける。`--variant` で 1 つに絞れる |
 | `android-mermaid/` | Kotlin / Java のソースから、Mermaid のクラス図・画面遷移図・ER 図（Realm / SQLite）と、Retrofit の API ドキュメント（OpenAPI）を作る。ビルドバリアントを指定でき（`android-common` を使う）、`--html` で単一 HTML も出力する |
-| `android-stale-tests/` | test / androidTest から、メンテされておらずコンパイル・実行できない可能性が高いテスト（存在しない import・メンバー・リソース、依存関係にないライブラリ、無効化されたテストなど）を検出し、単一 HTML / CSV / JSON で一覧化する |
+| `android-stale-tests/` | test / androidTest から、メンテされておらずコンパイル・実行できない可能性が高いテスト（存在しない import・メンバー・リソース、依存関係にないライブラリ、無効化されたテスト、ビルドに含まれないテストなど）を検出し、単一 HTML / CSV / JSON で一覧化する。テストがコンパイルされるビルドバリアントごとに判定して合わせ、一部のバリアントだけの指摘に印を付ける。`--variant` で 1 つに絞れる |
 | `android-hotspots/` | git の履歴の変更の多さと複雑さ（`android-code-metrics` の JSON かコード行数）を掛け合わせてホットスポットを順位付けし、一緒に変わるファイルの組・担当者の偏りとともに単一 HTML / CSV / JSON で出力する |
 | `android-codestyle/` | `.idea/codeStyles/Project.xml` と `codeStyleConfig.xml` を解析し、コードスタイルの設定（言語ごとのインデント・折り返し・import の並び・並び替えルールなど）を日本語の説明つきで単一 HTML / CSV / JSON / テキストで表示する |
 | `android-run-all/` | 上の解析ツールを 1 つのプロジェクトに対してまとめて実行し、`output/<プロジェクト名>/<実行日時>/<ツール名>/` に結果と一覧の `index.html` を出力する。前回の結果があれば自動で比較する |

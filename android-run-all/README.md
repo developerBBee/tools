@@ -14,7 +14,7 @@ open output/AndroidProject/20261214-153012/index.html   # macOS の場合
 ```
 
 ビルドフレーバーのあるプロジェクトでは、`--variant` を省略すると、解析するバリアントを一覧から選ぶように聞かれます（`mermaid` に渡します）。
-`unused-resources`・`ui-files` は、`--variant` を明示したときだけそのバリアントを基準にし、省略したときはすべてのバリアントを合わせます。
+`unused-resources`・`ui-files`・`stale-tests` は、`--variant` を明示したときだけそのバリアントを基準にし、省略したときはすべてのバリアントを合わせます。
 
 ```sh
 python3 android-run-all/run_all.py /path/to/AndroidProject --list-variants        # バリアントの一覧
@@ -74,7 +74,7 @@ output/
 | `--skip TOOL,...` | 実行しないツールをカンマ区切りで指定します |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。`codestyle` 以外の全ツールに渡します。複数指定できます |
 | `--exclude-tests` | テスト用のソースセットを除外します。対応するツール（`code-metrics`・`deprecation-scan`・`hotspots`）にだけ渡します |
-| `--variant NAME` | 解析するビルドバリアント（例: `freeProdDebug`）。対応するツール（`mermaid`・`unused-resources`・`ui-files`）にだけ渡します。省略すると、対象プロジェクトの `build.gradle(.kts)` から見つけたバリアントを番号つきで表示し、選ばせます（Enter だけなら既定 = 最初の debug のバリアント）。選んだバリアントを渡すのは `mermaid` だけで、`unused-resources`・`ui-files` はすべてのバリアントを合わせます |
+| `--variant NAME` | 解析するビルドバリアント（例: `freeProdDebug`）。対応するツール（`mermaid`・`unused-resources`・`ui-files`・`stale-tests`）にだけ渡します。省略すると、対象プロジェクトの `build.gradle(.kts)` から見つけたバリアントを番号つきで表示し、選ばせます（Enter だけなら既定 = 最初の debug のバリアント）。選んだバリアントを渡すのは `mermaid` だけで、`unused-resources`・`ui-files`・`stale-tests` はすべてのバリアントを合わせます |
 | `--list-variants` | 対象プロジェクトのバリアントをモジュールごとに表示して終了します |
 | `-y, --yes` | 確認せずに進めます。`--variant` を省略したときは、一覧から選ばずに既定のバリアントを使います |
 | `--title TITLE` | 各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名） |
@@ -94,6 +94,7 @@ output/
   - `mermaid`: 1 つのバリアント（`--variant` か、一覧から選んだもの）
   - `unused-resources`: 既定はすべてのバリアントをそれぞれ判定して合わせる。`--variant` を明示したときはそのバリアントを基準にする
   - `ui-files`: 既定はすべてのバリアントを合わせ、一部のバリアントだけのもの・ビルド外のものに印を付ける。`--variant` を明示したときはそのバリアントに入るものだけで作る
+  - `stale-tests`: 既定はすべてのバリアントでテストを判定して合わせ、一部のバリアントだけで当てはまる指摘・ビルド外のテストに印を付ける。`--variant` を明示したときはそのバリアントでコンパイルされるテストだけを判定する
   - そのほかのツール: バリアントを区別せず、すべてのソースセットを解析する
 - バリアントの一覧は `android-mermaid` の Gradle の解析（正規表現ベース）で作ります。端末から実行していないとき（パイプ・CI など）は一覧から選ばず、既定のバリアントを使います
 - 古い実行結果は自動では消しません。不要になったら `output/` の中を手で削除してください

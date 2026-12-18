@@ -13,14 +13,16 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from collections import defaultdict
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 
 import stale_tests as st
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLE = os.path.join(HERE, "testdata", "sample")
+VARIANT_SAMPLE = os.path.join(HERE, os.pardir, "android-common", "testdata", "variant-sample")
 
 
 def scan(root=SAMPLE, **kw):
@@ -193,6 +195,19 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(st.dep_category("testFixturesApi"), "fixtures")
         self.assertIsNone(st.dep_category("kaptTest"))
 
+    def test_dep_source_set(self):
+        self.assertEqual(st.dep_source_set("testFreeImplementation"), "testFree")
+        self.assertEqual(st.dep_source_set("implementation"), "main")
+        self.assertEqual(st.dep_source_set("freeImplementation"), "free")
+        self.assertEqual(st.dep_source_set("androidTestImplementation"), "androidTest")
+        self.assertEqual(st.dep_source_set("testFixturesApi"), "testFixtures")
+
+    def test_quoted_kts_configuration(self):
+        # ケース 14: KTS の "testFreeImplementation"(...)
+        mod = st.Module("app", 'dependencies {\n    "testFreeImplementation"("org.mockito:mockito-core:5.0.0")\n}\n')
+        st.parse_dependencies(mod, {}, {})
+        self.assertEqual([(sset, "mockito" in t) for t, sset in mod.deps["unit"]], [("testFree", True)])
+
     def test_set_kind(self):
         self.assertEqual(st.set_kind("test"), "test")
         self.assertEqual(st.set_kind("testDebug"), "test")
@@ -201,6 +216,121 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(st.set_kind("testFixtures"), "fixtures")
         self.assertEqual(st.set_kind("debug"), "main")
         self.assertEqual(st.set_kind("testCommon", {"testCommon"}), "shared")
+
+
+class BuildVariantTest(unittest.TestCase):
+    """android-common/testdata/variant-sample（ケースの番号は CASES.md）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data = scan(VARIANT_SAMPLE)
+        with open(os.path.join(HERE, "testdata", "variant-expected.json"), encoding="utf-8") as f:
+            cls.expected = json.load(f)
+        cls.files = {f["path"].rsplit("/", 1)[-1]: f for f in cls.data["files"]}
+
+    def test_matches_expected(self):
+        actual = {f["path"]: {"set": f["set"], "status": f["status"], "inLabel": f["inLabel"],
+                              "findings": sorted(x["rule"] + ("@" + x["inLabel"] if x.get("inLabel") else "")
+                                                 for x in f["findings"])} for f in self.data["files"]}
+        self.assertEqual(actual, self.expected["files"])
+        self.assertEqual({s["set"]: sorted(x["rule"] for x in s["findings"]) for s in self.data["sets"]},
+                         self.expected["sets"])
+
+    def test_kts_quoted_dependency_is_read(self):
+        # ケース 14: testFree の Mockito は "testFreeImplementation"(...) で追加している
+        self.assertEqual(self.files["FeatureGateTest.kt"]["findings"], [])
+
+    def test_custom_source_dir_is_read(self):
+        # ケース 3: PremiumHelper は flavors/paid/java にある
+        self.assertEqual(self.files["PremiumTest.kt"]["status"], "ok")
+
+    def test_shared_test_using_flavor_class(self):
+        # ケース 12: src/test は全バリアント共通。free にしかない UpsellActivity は paid でコンパイルできない
+        f = self.files["CrossVariantTest.kt"]
+        x = next(x for x in f["findings"] if x["rule"] == "invisible-class")
+        self.assertEqual((f["status"], x["sev"], x["inLabel"]), ("broken", "error", "paid"))
+        self.assertIn("paid のバリアントで発生", x["msg"])
+        self.assertEqual(len(x["in"]), 9)
+
+    def test_flavor_test_using_other_flavor(self):
+        # ケース 13: testPaid から free にしかないメンバー（FeatureGate.legacy）とクラスを使う
+        f = self.files["PaidWrongTest.kt"]
+        self.assertEqual(f["status"], "broken")
+        self.assertEqual(f["inLabel"], "paid")
+        msgs = {x["rule"]: x["msg"] for x in f["findings"]}
+        self.assertIn("legacy", msgs["missing-member"])
+        self.assertIn("UpsellActivity", msgs["invisible-class"])
+        self.assertTrue(all("in" not in x for x in f["findings"]))  # このテストのバリアントすべてで当てはまる
+
+    def test_selected_variant(self):
+        free = scan(VARIANT_SAMPLE, variant="freeDevDebug")
+        st_free = {f["path"].rsplit("/", 1)[-1]: f["status"] for f in free["files"]}
+        self.assertEqual(st_free, {"CrossVariantTest.kt": "ok", "UtilTest.kt": "ok", "FeatureGateTest.kt": "ok",
+                                   "DebugMenuTest.kt": "suspect"})
+        paid = scan(VARIANT_SAMPLE, variant="paidProdRelease")
+        st_paid = {f["path"].rsplit("/", 1)[-1]: f["status"] for f in paid["files"]}
+        # release では androidTest はコンパイルされない（testBuildType は debug）
+        self.assertEqual(st_paid, {"CrossVariantTest.kt": "broken", "UtilTest.kt": "ok", "PaidWrongTest.kt": "broken",
+                                   "PremiumTest.kt": "ok"})
+        self.assertEqual(paid["meta"]["variant"], "paidProdRelease")
+
+    def test_html_selection_matches_cli_variant(self):
+        # HTML でバリアントを選んだときの絞り込み（in で絞って状態を数え直す）が、--variant の結果と同じになる
+        for name in ("freeLatestStaging", "paidDevDebug"):
+            v = self.data["meta"]["variants"].index(name)
+            expected = {f["path"]: f["status"] for f in scan(VARIANT_SAMPLE, variant=name)["files"]}
+            actual = {}
+            for f in self.data["files"]:
+                if f["in"] is not None and v not in f["in"]:
+                    continue
+                fs = [x for x in f["findings"] if x.get("in") is None or v in x["in"]]
+                sevs = {x["sev"] for x in fs}
+                disabled = f["classIgnored"] or (f["tests"] and f["ignored"] >= f["tests"])
+                actual[f["path"]] = ("broken" if "error" in sevs else "suspect" if "warning" in sevs
+                                     else "disabled" if disabled else "ok")
+            self.assertEqual(actual, expected, name)
+
+    def test_unknown_variant_is_rejected(self):
+        with self.assertRaises(st.av.VariantError):
+            scan(VARIANT_SAMPLE, variant="freeDebug")   # ライブラリだけのバリアント名
+        with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()):
+            self.assertEqual(st.main([VARIANT_SAMPLE, "--variant", "freeDebug", "-o", os.path.join(d, "o.html")]), 2)
+
+    def test_list_variants(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(st.main([VARIANT_SAMPLE, "--list-variants"]), 0)
+        self.assertIn("アプリ :app: freeDevDebug", out.getvalue())
+
+    def test_many_variants_are_fast(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            root = os.path.join(tmp, "p")
+            shutil.copytree(VARIANT_SAMPLE, root)
+            path = os.path.join(root, "app", "build.gradle.kts")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            extra = "".join('        create("e%d") { dimension = "env" }\n' % i for i in range(30))
+            text = text.replace('        create("latest") { dimension = "env" }\n',
+                                '        create("latest") { dimension = "env" }\n' + extra)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            files = {}
+            for i in range(200):
+                files["app/src/main/java/com/example/v/Gen%d.kt" % i] = (
+                    "package com.example.v\nclass Gen%d { fun a() = %d }\n" % (i, i))
+                files["app/src/test/java/com/example/v/Gen%dTest.kt" % i] = (
+                    "package com.example.v\nimport org.junit.Test\n"
+                    "class Gen%dTest { @Test fun a() { Gen%d().a(); Gen%d().b() } }\n" % (i, i, i))
+            write_files(root, files)
+            t = time.time()
+            data = scan(root)
+            self.assertEqual(len(data["meta"]["variants"]), 2 * 33 * 3)
+            self.assertLess(time.time() - t, 20)
+            gen = next(f for f in data["files"] if f["path"].endswith("/Gen0Test.kt"))
+            self.assertEqual([x["rule"] for x in gen["findings"]], ["missing-member"])
+        finally:
+            shutil.rmtree(tmp)
 
 
 class ScenarioTest(unittest.TestCase):
@@ -307,6 +437,54 @@ class ScenarioTest(unittest.TestCase):
         f = files["StringsTest.java"]
         self.assertEqual(self.rules(f), ["missing-member"])
         self.assertIn("StringsKt に gone", f["findings"][0]["msg"])
+
+    def test_dependency_only_for_one_flavor(self):
+        # src/test（全バリアント）で、testFreeImplementation にしかない MockK を使う → paid のバリアントで見つからない
+        files = self.run_scan({
+            "app/build.gradle": "plugins { id 'com.android.application' }\n"
+                                "android { namespace 'com.acme.app'\n  flavorDimensions 'tier'\n"
+                                "  productFlavors { free { dimension 'tier' }\n paid { dimension 'tier' } } }\n"
+                                "dependencies {\n  testImplementation 'junit:junit:4.13.2'\n"
+                                "  testFreeImplementation 'io.mockk:mockk:1.13.0'\n}\n",
+            "app/src/test/java/com/acme/app/RepoTest.kt": (
+                "package com.acme.app\n\nimport org.junit.Test\nimport io.mockk.mockk\n\n"
+                "class RepoTest { @Test fun a() { mockk<Repo>() } }\n")})
+        x = next(x for x in files["RepoTest.kt"]["findings"] if x["rule"] == "missing-dependency")
+        self.assertEqual(x["inLabel"], "paid")
+
+    def test_unregistered_and_unused_test_dirs(self):
+        # 登録されていない src/testOld と、testBuildType 以外の androidTestRelease はコンパイルされない
+        files = self.run_scan({
+            "app/build.gradle": "plugins { id 'com.android.application' }\nandroid { namespace 'com.acme.app' }\n"
+                                "dependencies { testImplementation 'junit:junit:4.13.2'\n"
+                                "  androidTestImplementation 'junit:junit:4.13.2' }\n",
+            "app/src/testOld/java/com/acme/app/RepoTest.kt": (
+                "package com.acme.app\n\nimport org.junit.Test\n\nclass RepoTest { @Test fun a() { Repo().load() } }\n"),
+            "app/src/androidTestRelease/java/com/acme/app/BaseTest.kt": (
+                "package com.acme.app\n\nimport org.junit.Test\n\nclass BaseTest { @Test fun a() { Repo().load() } }\n")})
+        for name in ("RepoTest.kt", "BaseTest.kt"):
+            self.assertEqual(self.rules(files[name]), ["not-in-build"], name)
+            self.assertEqual(files[name]["inLabel"], "ビルド外")
+
+    def test_shared_test_dir_registered_in_both(self):
+        files = self.run_scan({
+            "app/build.gradle": "plugins { id 'com.android.application' }\nandroid { namespace 'com.acme.app'\n"
+                                "  sourceSets {\n    test { java.srcDirs += 'src/sharedTest/java' }\n"
+                                "    androidTest { java.srcDirs += 'src/sharedTest/java' }\n  }\n}\n"
+                                "dependencies { testImplementation 'junit:junit:4.13.2'\n"
+                                "  androidTestImplementation 'junit:junit:4.13.2' }\n",
+            "app/src/sharedTest/java/com/acme/app/ExtTest.kt": (
+                "package com.acme.app\n\nimport org.junit.Test\n\nclass ExtTest { @Test fun a() { Repo().load() } }\n")})
+        f = files["ExtTest.kt"]
+        self.assertEqual((f["setKind"], f["findings"]), ("shared", []))
+
+    def test_member_after_constructor_call(self):
+        files = self.run_scan({"app/src/test/java/com/acme/app/RepoTest.kt": (
+            "package com.acme.app\n\nimport org.junit.jupiter.api.Test\n\n"
+            "class RepoTest { @Test fun a() { Repo().load(); Repo().gone(); Repo().baseCall() } }\n")})
+        msgs = [x["msg"] for x in files["RepoTest.kt"]["findings"] if x["rule"] == "missing-member"]
+        self.assertEqual(len(msgs), 1)
+        self.assertIn("gone", msgs[0])
 
 
 if __name__ == "__main__":

@@ -91,7 +91,8 @@ TOOLS = [
         "key": "stale-tests", "dir": "android-stale-tests", "script": "stale_tests.py",
         "label": "メンテされていないテスト", "main": "stale-tests.html",
         "outputs": [("-o", "stale-tests.html"), ("--json", "stale-tests.json"), ("--csv", "stale-tests.csv")],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけで当てはまる指摘・ビルド外のテストに印を付ける）",
     },
     {
         "key": "codestyle", "dir": "android-codestyle", "script": "codestyle.py",
