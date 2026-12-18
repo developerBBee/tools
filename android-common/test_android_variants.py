@@ -239,6 +239,20 @@ class ClassifyTest(unittest.TestCase):
         self.assertIsNone(loc.source_set)
         self.assertTrue(loc.is_test)
 
+    def test_classify_all_shared_registration(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "app"))
+            with open(os.path.join(d, "app", "build.gradle"), "w", encoding="utf-8") as f:
+                f.write("plugins { id 'com.android.application' }\nandroid {\n  sourceSets {\n"
+                        "    test { java.srcDirs += 'src/sharedTest/java' }\n"
+                        "    androidTest { java.srcDirs += 'src/sharedTest/java' }\n  }\n}\n")
+            modules = av.find_modules(d)
+            index = av.SourceSetIndex(d, modules)
+            locs = index.classify_all("app/src/sharedTest/java/A.kt")
+            self.assertEqual(sorted(l.source_set for l in locs), ["androidTest", "test"])
+            self.assertEqual([l.source_set for l in index.classify_all("app/src/main/java/A.kt")], ["main"])
+            self.assertEqual([l.source_set for l in index.classify_all("app/src/old/A.kt")], [None])
+
 
 if __name__ == "__main__":
     unittest.main()

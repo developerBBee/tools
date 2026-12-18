@@ -878,6 +878,22 @@ class SourceSetIndex:
         dir_name = parts[1] if len(parts) > 2 and parts[0] == "src" else None
         return SourceLocation(mod, None, None, dir_name)
 
+    def classify_all(self, rel):
+        """classify と同じだが、同じディレクトリが複数のソースセットに登録されているとき（test と androidTest の
+        両方に追加した src/sharedTest/java など）は、そのすべてを返す。どこにも属さなければ classify の結果 1 つ。"""
+        rel = rel.replace(os.sep, "/")
+        hit = None
+        out = []
+        for p, mrel, name, kind in self.entries:
+            if hit is not None and len(p) < len(hit):
+                break
+            if (kind == "manifest" and rel == p) or (kind != "manifest" and rel.startswith(p + "/")):
+                if hit is None:
+                    hit = p
+                if p == hit and not any(o.source_set == name and o.module == mrel for o in out):
+                    out.append(SourceLocation(mrel, name, kind))
+        return out or [self.classify(rel)]
+
     def set_names(self, module_rel):
         mod = self.modules.get(module_rel)
         return mod.all_source_set_names() if mod else []

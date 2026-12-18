@@ -25,6 +25,7 @@ Android プロジェクトのビルドバリアントとソースセットを扱
 | `describe_variant_set(indices, variants)` | バリアントの添字の集合を `free × debug`・`debug/staging` のような短い説明にする（すべてなら `""`、直積で表せなければ名前を並べる） |
 | `active_source_sets(modules, plan)` | バリアントに含まれるソースセット（本番・`test`・`androidTest`・`testFixtures`、優先度の低い順） |
 | `SourceSetIndex(root, modules).classify(rel)` | ファイルの所属（`SourceLocation`: モジュール・ソースセット・種類）。どのバリアントのソースセットにも属さなければ `source_set` が `None` |
+| `SourceSetIndex(root, modules).classify_all(rel)` | `classify` と同じだが、同じディレクトリが複数のソースセットに登録されている（`src/sharedTest` を `test` と `androidTest` の両方に足しているなど）ときに、そのすべての `SourceLocation` を返す |
 | `test_kind(name)` / `is_test_source_set(name)` | テスト用のソースセットか（`test`・`androidTest`・`testFixtures` で始まり、続きが大文字のもの。`latest` はテストではない） |
 | `describe_variants(modules)` | `--list-variants` 用の行 |
 
