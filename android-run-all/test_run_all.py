@@ -152,6 +152,20 @@ class RunAllTest(unittest.TestCase):
     def test_variant_is_passed_to_mermaid_only(self):
         self.assertTrue(self.mermaid_line(["--variant", "paidProdRelease"]).endswith("--variant paidProdRelease"))
 
+    def unused_line(self, argv, only="mermaid,unused-resources"):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-u"), "-n",
+                                    "--only", only] + argv)
+        self.assertEqual(code, 0)
+        return next(l for l in printed.splitlines() if "unused_resources.py" in l)
+
+    def test_unused_resources_gets_only_explicit_variant(self):
+        # 既定（一覧から選んだ・既定のバリアント）は mermaid だけに渡し、unused-resources はすべてのバリアントで判定する
+        self.assertNotIn("--variant", self.unused_line([]))
+        self.assertTrue(self.unused_line(["--variant", "paidProdRelease"]).endswith("--variant paidProdRelease"))
+        self.assertTrue(self.unused_line(["--variant", "paidProdRelease"], only="unused-resources")
+                        .endswith("--variant paidProdRelease"))
+        self.assertNotIn("--variant", self.unused_line([], only="unused-resources"))
+
     def test_variant_default_without_terminal(self):
         # 端末から実行していない（テスト）ので、一覧から選ばせずに最初の debug のバリアントを使う
         self.assertTrue(self.mermaid_line([]).endswith("--variant freeDevDebug"))
@@ -179,9 +193,21 @@ class RunAllTest(unittest.TestCase):
         self.assertEqual(code, 0)
         run_dir = os.path.join(out, "sample", os.listdir(os.path.join(out, "sample"))[0])
         with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["variant"], "paidDevDebug")
+            summary = json.load(f)
+        self.assertEqual(summary["variant"], "paidDevDebug")
+        self.assertEqual(summary["tools"][0]["variant"], "バリアント paidDevDebug")
         with open(os.path.join(run_dir, "index.html"), encoding="utf-8") as f:
-            self.assertIn("<code>paidDevDebug</code>", f.read())
+            page = f.read()
+        self.assertIn("<code>paidDevDebug</code>", page)
+        self.assertIn("解析範囲: バリアント paidDevDebug", page)
+
+    def test_variant_scope(self):
+        tools = {t["key"]: t for t in run_all.TOOLS}
+        self.assertEqual(run_all.variant_scope(tools["unused-resources"], ["x"]),
+                         "すべてのバリアント（それぞれ判定して合わせる）")
+        self.assertEqual(run_all.variant_scope(tools["depgraph"], ["x"]), "バリアントを区別しない（すべてのソースセット）")
+        self.assertIsNone(run_all.variant_scope(tools["codestyle"], ["x"]))
+        self.assertEqual(run_all.variant_scope(tools["mermaid"], ["x", "--variant", "a"]), "バリアント a")
 
     def test_safe_name(self):
         self.assertEqual(run_all.safe_name("My App/../x"), "My_App_.._x")
