@@ -1,0 +1,438 @@
+{
+ "withTests": {
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/src/androidTestDebug/java/com/example/v/DebugMenuTest.kt": [
+    "androidTestDebug",
+    true,
+    "debug のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    false,
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    false,
+    "ビルド外"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    false,
+    "latest のみ"
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    false,
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    false,
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    false,
+    "staging のみ"
+   ],
+   "app/src/test/java/com/example/v/CrossVariantTest.kt": [
+    "test",
+    true,
+    ""
+   ],
+   "app/src/test/java/com/example/v/UtilTest.kt": [
+    "test",
+    true,
+    ""
+   ],
+   "app/src/testFree/java/com/example/v/FeatureGateTest.kt": [
+    "testFree",
+    true,
+    "free のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PaidWrongTest.kt": [
+    "testPaid",
+    true,
+    "paid のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PremiumTest.kt": [
+    "testPaid",
+    true,
+    "paid のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    false,
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    false,
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    false,
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ]
+  },
+  "totals": {
+   "files": 19,
+   "codeLines": 137,
+   "functions": 19,
+   "classes": 20,
+   "testCodeLines": 54,
+   "outsideFiles": 4,
+   "outsideCodeLines": 24,
+   "variantSpecificCodeLines": 103
+  },
+  "variantTotals": {
+   "freeDevDebug": [
+    12,
+    93
+   ],
+   "freeDevRelease": [
+    10,
+    79
+   ],
+   "freeDevStaging": [
+    12,
+    87
+   ],
+   "freeProdDebug": [
+    12,
+    93
+   ],
+   "freeProdRelease": [
+    10,
+    79
+   ],
+   "freeProdStaging": [
+    12,
+    87
+   ],
+   "freeLatestDebug": [
+    13,
+    101
+   ],
+   "freeLatestRelease": [
+    11,
+    87
+   ],
+   "freeLatestStaging": [
+    13,
+    95
+   ],
+   "paidDevDebug": [
+    12,
+    80
+   ],
+   "paidDevRelease": [
+    10,
+    66
+   ],
+   "paidDevStaging": [
+    12,
+    74
+   ],
+   "paidProdDebug": [
+    12,
+    80
+   ],
+   "paidProdRelease": [
+    10,
+    66
+   ],
+   "paidProdStaging": [
+    12,
+    74
+   ],
+   "paidLatestDebug": [
+    13,
+    88
+   ],
+   "paidLatestRelease": [
+    11,
+    74
+   ],
+   "paidLatestStaging": [
+    13,
+    82
+   ]
+  }
+ },
+ "excludeTests": {
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    false,
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    false,
+    "ビルド外"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    false,
+    "latest のみ"
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    false,
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    false,
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    false,
+    "staging のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    false,
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    false,
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    false,
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    false,
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    false,
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    false,
+    "paid のみ"
+   ]
+  },
+  "totals": {
+   "files": 19,
+   "codeLines": 137,
+   "functions": 19,
+   "classes": 20,
+   "testCodeLines": 0,
+   "outsideFiles": 4,
+   "outsideCodeLines": 24,
+   "variantSpecificCodeLines": 103
+  },
+  "variantTotals": {
+   "freeDevDebug": [
+    12,
+    93
+   ],
+   "freeDevRelease": [
+    10,
+    79
+   ],
+   "freeDevStaging": [
+    12,
+    87
+   ],
+   "freeProdDebug": [
+    12,
+    93
+   ],
+   "freeProdRelease": [
+    10,
+    79
+   ],
+   "freeProdStaging": [
+    12,
+    87
+   ],
+   "freeLatestDebug": [
+    13,
+    101
+   ],
+   "freeLatestRelease": [
+    11,
+    87
+   ],
+   "freeLatestStaging": [
+    13,
+    95
+   ],
+   "paidDevDebug": [
+    12,
+    80
+   ],
+   "paidDevRelease": [
+    10,
+    66
+   ],
+   "paidDevStaging": [
+    12,
+    74
+   ],
+   "paidProdDebug": [
+    12,
+    80
+   ],
+   "paidProdRelease": [
+    10,
+    66
+   ],
+   "paidProdStaging": [
+    12,
+    74
+   ],
+   "paidLatestDebug": [
+    13,
+    88
+   ],
+   "paidLatestRelease": [
+    11,
+    74
+   ],
+   "paidLatestStaging": [
+    13,
+    82
+   ]
+  }
+ }
+}

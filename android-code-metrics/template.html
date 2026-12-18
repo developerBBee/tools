@@ -89,6 +89,8 @@
   .tag.kt { background: var(--kt); color: #2d1a66; } .tag.java { background: var(--java); color: #5c3100; }
   .tag.test { background: #dfeefc; color: #134a85; }
   .tag.compose { background: #d9f2e3; color: #14532d; }
+  .tag.vt { background: #dff3ef; color: #0f5047; }
+  .tag.vt.out { background: #eeeeee; color: #555; border: 1px dashed #999; }
   .bar { display: flex; height: 9px; border-radius: 2px; overflow: hidden; min-width: 90px; background: #f1f1f1; }
   .bar i { display: block; height: 100%; }
   .ccbar { display: inline-block; height: 8px; border-radius: 2px; vertical-align: middle; min-width: 2px; }
@@ -143,6 +145,13 @@
   <h2>検索</h2>
   <input type="search" id="q" placeholder="関数・クラス・パス（/ で移動）">
   <div class="hint">一覧のタブに適用します。</div>
+
+  <div id="varBox" style="display:none">
+    <h2>ビルドバリアント</h2>
+    <select id="fVar"></select>
+    <label class="hint" id="outRow" style="display:block;margin-top:4px"><input type="checkbox" id="showOut"> ビルド外のファイルも表示（<span id="outCnt">0</span>）</label>
+    <div class="hint" id="varHint"></div>
+  </div>
 
   <h2>モジュール</h2>
   <select id="fMod"></select>
@@ -220,6 +229,10 @@ const CLS = D.classes.map((a, i) => {
   return c;
 });
 const SOURCE_SETS = [...new Set(FILES.map(f => f.s))].sort();
+// ビルドバリアント: f.vs = 含まれるバリアントの集合（null = すべて）、f.out = どのバリアントにも入らない（ビルド外）
+const VARS = D.meta.variants || [];
+FILES.forEach(f => { f.vs = f.v ? new Set(f.v) : null; f.out = !!(f.v && !f.v.length); });
+const OUT_FILES = FILES.filter(f => f.out);
 
 function overKeys(fn) {
   const o = [];
@@ -248,7 +261,7 @@ function ccColor(cc) { return cc ? CC_BUCKETS[ccBucket(cc)].color : "var(--none)
 // 状態
 // ---------------------------------------------------------------------------
 const S = {
-  tab: "map", mod: "", ss: "prod", lang: "", q: "",
+  tab: "map", mod: "", ss: "prod", lang: "", q: "", variant: -1, showOut: false,
   color: "cc", fnOver: "", clsOver: false, zoom: [],
   sort: { fns: ["cc", true], cls: ["lines", true], files: ["c", true], mods: ["c", true] },
   limit: 300, sel: null,
@@ -260,6 +273,8 @@ const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
 const base = p => p.slice(p.lastIndexOf("/") + 1);
 
 function fileVisible(f) {
+  if (f.out && !(S.variant < 0 && S.showOut)) return false;
+  if (S.variant >= 0 && f.vs && !f.vs.has(S.variant)) return false;
   if (S.mod !== "" && f.m !== +S.mod) return false;
   if (S.ss === "prod" && f.t) return false;
   if (S.ss === "test" && !f.t) return false;
@@ -267,7 +282,7 @@ function fileVisible(f) {
   if (S.lang && f.k !== S.lang) return false;
   return true;
 }
-function isDefaultFilter() { return S.mod === "" && S.ss === "prod" && !S.lang; }
+function isDefaultFilter() { return S.mod === "" && S.ss === "prod" && !S.lang && S.variant < 0 && !S.showOut; }
 function matchQ(...xs) {
   if (!S.q) return true;
   const q = S.q.toLowerCase();
@@ -287,7 +302,10 @@ function initSide() {
   const parts = [esc(m.generated) + " 計測 (" + m.elapsed + " 秒)"];
   parts.push(m.includeTests ? "テストのソースセットを含む" : "テストのソースセットを除外");
   if (m.excludes.length) parts.push("除外: " + m.excludes.map(esc).join(", "));
+  if (m.variant) parts.push("バリアント: " + esc(m.variant) + "（このバリアントに入るファイルだけ）");
   if (D.baseline) parts.push("比較: " + esc(D.baseline.path) + "（" + esc(D.baseline.generated) + "）");
+  if (D.baseline && !D.baseline.variantAware && D.totals.outsideFiles)
+    parts.push('<span style="color:var(--bad)">前回の結果はビルド外のファイルも合計に含めていたため、増減にその分が含まれます</span>');
   $("meta").innerHTML = parts.join("<br>");
   (m.warnings || []).forEach(w => { $("meta").innerHTML += '<br><span style="color:var(--bad)">' + esc(w) + "</span>"; });
 
@@ -305,11 +323,38 @@ function initSide() {
   });
   $("fLang").addEventListener("change", e => { S.lang = e.target.value; S.zoom = []; render(); });
   $("reset").addEventListener("click", () => {
-    Object.assign(S, { mod: "", ss: "prod", lang: "", q: "", fnOver: "", clsOver: false, zoom: [] });
+    Object.assign(S, { mod: "", ss: "prod", lang: "", q: "", fnOver: "", clsOver: false, zoom: [], variant: -1, showOut: false });
     $("q").value = ""; $("fMod").value = ""; $("fSs").value = "prod"; $("fLang").value = "";
+    $("fVar").value = "-1"; $("showOut").checked = false; varHint();
     render();
   });
   $("csv").addEventListener("click", downloadCsv);
+  initVariant();
+}
+function initVariant() {
+  if (VARS.length <= 1 && !OUT_FILES.length) return;
+  $("varBox").style.display = "";
+  const sel = $("fVar");
+  sel.innerHTML = `<option value="-1">${D.meta.variant ? esc(D.meta.variant) : `すべてのバリアント（${VARS.length} 個）`}</option>` +
+    (D.meta.variant ? "" : VARS.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join(""));
+  sel.disabled = !!D.meta.variant || VARS.length <= 1;
+  $("outCnt").textContent = fmt(OUT_FILES.length);
+  $("outRow").style.display = OUT_FILES.length ? "block" : "none";
+  sel.addEventListener("change", () => { S.variant = +sel.value; S.zoom = []; S.limit = 300; varHint(); render(); });
+  $("showOut").addEventListener("change", e => { S.showOut = e.target.checked; S.zoom = []; render(); });
+  varHint();
+}
+function varHint() {
+  $("varHint").textContent = D.meta.variant ? ""
+    : S.variant < 0 ? "すべてのバリアントのファイルを数えます。フレーバーごとの同じ名前のファイルは、それぞれ数えます。"
+      : "このバリアントに入るファイルだけを数えます。";
+  $("showOut").disabled = S.variant >= 0;
+  $("outRow").style.opacity = S.variant >= 0 ? 0.4 : 1;
+}
+// 一部のバリアントだけ・ビルド外のファイルの印（すべてのバリアントを表示しているときだけ）
+function vTag(f) {
+  if (S.variant >= 0 || !f.vl) return "";
+  return `<span class="tag vt${f.out ? " out" : ""}" title="${f.out ? "どのバリアントのソースセットにも入らない場所" : "このバリアントだけに入るファイル"}">${esc(f.vl)}</span>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +381,25 @@ function deltaHtml(cur, prev, digits, neutral) {
   const cls = neutral ? "zero" : d > 0 ? "up" : "down";
   return `<span class="delta ${cls}">${d > 0 ? "+" : ""}${digits ? d.toFixed(digits) : fmt(d)}</span>`;
 }
+function variantSub() {
+  const out = [];
+  if (S.variant < 0 && VARS.length > 1) {
+    const part = visFiles().filter(f => f.v && f.v.length).reduce((a, f) => a + f.c, 0);
+    out.push(`うち一部のバリアントだけ ${fmt(part)} 行`);
+  }
+  if (OUT_FILES.length && S.variant < 0 && !S.showOut) {
+    const o = OUT_FILES.reduce((a, f) => a + (fileVisibleIgnoringVariant(f) ? f.c : 0), 0);
+    if (o) out.push(`ビルド外 ${fmt(o)} 行（含めていません）`);
+  }
+  return out.map(x => `<div class="sub">${x}</div>`).join("");
+}
+function fileVisibleIgnoringVariant(f) {
+  const v = S.variant, so = S.showOut;
+  S.variant = -1; S.showOut = true;
+  const r = fileVisible(f);
+  S.variant = v; S.showOut = so;
+  return r;
+}
 function renderCards() {
   const t = totalsOf(visFiles(), visFns(), visCls());
   const b = D.baseline && isDefaultFilter() ? D.baseline.totals : {};
@@ -347,7 +411,7 @@ function renderCards() {
   const cards = [
     `<div class="card"><div class="num">${fmt(t.code)}${deltaHtml(t.code, b.codeLines, 0, true)}</div>` +
       `<div class="lbl">コード行</div><div class="sub">Kotlin ${pct(t.kt, t.code)}% / Java ${pct(t.java, t.code)}%` +
-      (b.javaCodeLines !== undefined ? ` （Java ${deltaHtml(t.java, b.javaCodeLines)}）` : "") + `</div>${langBar}</div>`,
+      (b.javaCodeLines !== undefined ? ` （Java ${deltaHtml(t.java, b.javaCodeLines)}）` : "") + `</div>${langBar}` + variantSub() + `</div>`,
     `<div class="card"><div class="num">${fmt(t.files)}${deltaHtml(t.files, b.files, 0, true)}</div><div class="lbl">ファイル</div></div>`,
     `<div class="card"><div class="num">${fmt(t.functions)}</div><div class="lbl">関数</div>` +
       `<div class="sub">平均の複雑度 ${t.avg.toFixed(1)}${deltaHtml(t.avg, b.avgComplexity, 2)}</div>` +
@@ -421,11 +485,11 @@ function table(id, cols, rows, onRow) {
 }
 
 function fileCell(f, line) {
-  return `<span class="path">${esc(f.p)}${line ? ":" + line : ""}</span>${f.t ? '<span class="tag test">test</span>' : ""}`;
+  return `<span class="path">${esc(f.p)}${line ? ":" + line : ""}</span>${f.t ? '<span class="tag test">test</span>' : ""}${vTag(f)}`;
 }
 // 関数・クラスの一覧では、ファイル名と行だけを表示する（パス全体はツールチップ）
 function shortFileCell(f, line) {
-  return `<span class="path nowrap" title="${esc(f.p)}">${esc(base(f.p))}:${line}</span>${f.t ? '<span class="tag test">test</span>' : ""}`;
+  return `<span class="path nowrap" title="${esc(f.p)}">${esc(base(f.p))}:${line}</span>${f.t ? '<span class="tag test">test</span>' : ""}${vTag(f)}`;
 }
 function composeTag(fn) { return fn.compose ? '<span class="tag compose" title="@Composable（ネストと引数の数は Compose 用の閾値で判定）">Compose</span>' : ""; }
 function langTag(f) { return `<span class="tag ${f.k}">${f.k === "kt" ? "Kotlin" : "Java"}</span>`; }
@@ -771,7 +835,7 @@ function showFile(f, cls) {
   const top = f.fns.slice().sort((a, b) => b.cc - a.cc);
   openDetail(
     `<h3 class="path">${esc(f.p)}</h3>` +
-    `<div class="row"><button class="small" data-copy="${esc(f.p)}">パスをコピー</button>${langTag(f)}${f.t ? '<span class="tag test">test</span>' : ""}</div>` +
+    `<div class="row"><button class="small" data-copy="${esc(f.p)}">パスをコピー</button>${langTag(f)}${f.t ? '<span class="tag test">test</span>' : ""}${vTag(f)}</div>` +
     `<div class="kv"><div>モジュール</div><div>${esc(D.modules[f.m])}</div><div>ソースセット</div><div>${esc(f.s || "(なし)")}</div>` +
     `<div>パッケージ</div><div class="name">${esc(f.pkg || "(なし)")}</div>` +
     `<div>行数</div><div>${fmt(f.n)}（コード ${fmt(f.c)} / コメント ${fmt(f.cm)} / 空行 ${fmt(f.b)}）</div>` +
@@ -826,14 +890,14 @@ function downloadCsv() {
   let header, rows;
   if (S.tab === "fns" || S.tab === "map") {
     const list = S.tab === "fns" && CURRENT ? CURRENT.rows : visFns();
-    header = ["module", "sourceSet", "file", "class", "function", "line", "endLine", "lines", "complexity", "nesting", "params", "composable", "over"];
-    rows = list.map(fn => { const f = FILES[fn.f]; return [D.modules[f.m], f.s, f.p, fn.cls, fn.name, fn.line, fn.end, fn.lines, fn.cc, fn.nest, fn.params, fn.compose ? 1 : 0, fn.ov.map(k => LIMIT_LABEL[k]).join(" ")]; });
+    header = ["module", "sourceSet", "file", "class", "function", "line", "endLine", "lines", "complexity", "nesting", "params", "composable", "over", "variants"];
+    rows = list.map(fn => { const f = FILES[fn.f]; return [D.modules[f.m], f.s, f.p, fn.cls, fn.name, fn.line, fn.end, fn.lines, fn.cc, fn.nest, fn.params, fn.compose ? 1 : 0, fn.ov.map(k => LIMIT_LABEL[k]).join(" "), f.vl || ""]; });
   } else if (S.tab === "cls") {
-    header = ["module", "sourceSet", "file", "class", "kind", "line", "endLine", "lines", "functions", "complexity", "maxComplexity"];
-    rows = CURRENT.rows.map(c => { const f = FILES[c.f]; return [D.modules[f.m], f.s, f.p, c.name, c.kind, c.line, c.end, c.lines, c.nfun, c.sumcc, c.maxcc]; });
+    header = ["module", "sourceSet", "file", "class", "kind", "line", "endLine", "lines", "functions", "complexity", "maxComplexity", "variants"];
+    rows = CURRENT.rows.map(c => { const f = FILES[c.f]; return [D.modules[f.m], f.s, f.p, c.name, c.kind, c.line, c.end, c.lines, c.nfun, c.sumcc, c.maxcc, f.vl || ""]; });
   } else if (S.tab === "files") {
-    header = ["module", "sourceSet", "language", "file", "package", "lines", "code", "comment", "blank", "functions", "maxComplexity", "sumComplexity", "overFunctions"];
-    rows = CURRENT.rows.map(f => [D.modules[f.m], f.s, f.k === "kt" ? "kotlin" : "java", f.p, f.pkg, f.n, f.c, f.cm, f.b, f.fns.length, f.maxcc, f.sumcc, f.over]);
+    header = ["module", "sourceSet", "language", "file", "package", "lines", "code", "comment", "blank", "functions", "maxComplexity", "sumComplexity", "overFunctions", "variants"];
+    rows = CURRENT.rows.map(f => [D.modules[f.m], f.s, f.k === "kt" ? "kotlin" : "java", f.p, f.pkg, f.n, f.c, f.cm, f.b, f.fns.length, f.maxcc, f.sumcc, f.over, f.vl || ""]);
   } else {
     header = ["module", "files", "codeLines", "kotlinCodeLines", "javaCodeLines", "functions", "avgComplexity", "overFunctions", "overClassLines"];
     rows = CURRENT.rows.map(r => [r.name, r.files, r.code, r.kt, r.java, r.functions, r.avg.toFixed(2), r.over, r.overClassLines]);

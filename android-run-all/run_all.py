@@ -52,7 +52,8 @@ TOOLS = [
         "label": "コードの規模と複雑さ", "main": "code-metrics.html",
         "outputs": [("-o", "code-metrics.html"), ("--json", "code-metrics.json"),
                     ("--csv", "functions.csv"), ("--csv-files", "files.csv")],
-        "exclude_tests": True, "compare": "code-metrics.json",
+        "exclude_tests": True, "compare": "code-metrics.json", "variant": "optional",
+        "variant_all": "すべてのバリアント（ビルド外のファイルは合計に含めず、一部のバリアントだけのファイルに印を付ける）",
     },
     {
         "key": "deprecation-scan", "dir": "android-deprecation-scan", "script": "deprecation_scan.py",
