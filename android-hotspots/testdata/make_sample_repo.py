@@ -18,6 +18,7 @@ android-hotspots のテスト用のダミーの git リポジトリを作る。
 - server/Server.kt: プロジェクトの外（対象外）
 """
 import os
+import shutil
 import subprocess
 import sys
 
@@ -143,6 +144,50 @@ def make(path):
     r.append(SERVER, "// server change")
     r.commit("carol", "2026-06-01", "Server change")
     return formatting
+
+
+V_FREE_GATE = "app/src/free/java/com/example/v/FeatureGate.kt"
+V_PAID_GATE = "app/flavors/paid/java/com/example/v/FeatureGate.kt"
+V_LATEST = "app/src/latest/java/com/example/v/LatestFeature.kt"
+V_OLD = "app/src/old/java/com/example/v/OldThing.kt"
+V_MAIN = "app/src/main/java/com/example/v/MainActivity.kt"
+
+
+def make_variant(path, sample_dir, extra_files=()):
+    """android-common の variant-sample をコピーして git リポジトリにし、バリアントを確かめる履歴を作る。
+
+    - 2026-01-05: すべてを追加
+    - free と paid の FeatureGate.kt を 5 回一緒に変更（同じバリアントに入らない組の変更の結合）
+    - LatestFeature.kt（latest はテストではない）を 3 回、src/old の OldThing.kt（ビルド外）を 4 回変更
+    - MainActivity.kt を 1 回変更
+    """
+    shutil.copytree(sample_dir, path)
+    for rel, text in extra_files:
+        full = os.path.join(path, rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(text)
+    r = Repo(path)
+
+    def touch(rel, n):
+        with open(os.path.join(path, rel), "a", encoding="utf-8") as f:
+            f.write("// change %d\n" % n)
+
+    r.commit("alice", "2026-01-05", "Import variant sample")
+    day = 6
+    for i in range(5):
+        touch(V_FREE_GATE, i)
+        touch(V_PAID_GATE, i)
+        r.commit("bob", "2026-01-%02d" % day, "Change feature gates %d" % i)
+        day += 1
+    for i in range(4):
+        touch(V_OLD, i)
+        if i < 3:
+            touch(V_LATEST, i)
+        r.commit("carol", "2026-01-%02d" % day, "fix: latest and old %d" % i)
+        day += 1
+    touch(V_MAIN, 0)
+    r.commit("alice", "2026-01-%02d" % day, "Change main")
 
 
 if __name__ == "__main__":

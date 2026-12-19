@@ -1,0 +1,58 @@
+{
+ "_comment": "android-common/testdata/variant-sample を android-stale-tests で解析したときの期待結果。inLabel はテストがコンパイルされるバリアント（空 = すべて）、findings の値は「ルール@当てはまるバリアント」（すべてなら「@」以降なし）。ケースの番号は android-common/testdata/variant-sample/CASES.md",
+ "files": {
+  "app/src/test/java/com/example/v/CrossVariantTest.kt": {
+   "set": "test",
+   "status": "broken",
+   "inLabel": "",
+   "findings": [
+    "invisible-class@paid",
+    "subject-missing"
+   ]
+  },
+  "app/src/testPaid/java/com/example/v/PaidWrongTest.kt": {
+   "set": "testPaid",
+   "status": "broken",
+   "inLabel": "paid",
+   "findings": [
+    "invisible-class",
+    "missing-member",
+    "subject-missing"
+   ]
+  },
+  "app/src/androidTestDebug/java/com/example/v/DebugMenuTest.kt": {
+   "set": "androidTestDebug",
+   "status": "suspect",
+   "inLabel": "",
+   "findings": [
+    "missing-dependency"
+   ]
+  },
+  "app/src/test/java/com/example/v/UtilTest.kt": {
+   "set": "test",
+   "status": "ok",
+   "inLabel": "",
+   "findings": []
+  },
+  "app/src/testFree/java/com/example/v/FeatureGateTest.kt": {
+   "set": "testFree",
+   "status": "ok",
+   "inLabel": "free",
+   "findings": []
+  },
+  "app/src/testPaid/java/com/example/v/PremiumTest.kt": {
+   "set": "testPaid",
+   "status": "ok",
+   "inLabel": "paid",
+   "findings": []
+  }
+ },
+ "sets": {
+  "androidTestDebug": [
+   "no-instrumentation-runner"
+  ],
+  "test": [],
+  "testFree": [],
+  "testPaid": []
+ }
+}

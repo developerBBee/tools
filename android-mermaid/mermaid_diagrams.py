@@ -17,7 +17,6 @@ android-mermaid: Android プロジェクト (Kotlin / Java) のソースから�
 import argparse
 import datetime
 import fnmatch
-import itertools
 import json
 import os
 import re
@@ -26,6 +25,12 @@ import xml.etree.ElementTree as ET
 from collections import OrderedDict, defaultdict
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+try:
+    import android_variants as av  # noqa: E402
+except ImportError:
+    raise SystemExit("android-common/android_variants.py が見つかりません。"
+                     "このツールは android-common と同じ階層に置いて実行してください。")
 TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 MERMAID_JS_PATH = os.path.join(TOOL_DIR, "vendor", "mermaid.min.js")
 
@@ -262,317 +267,36 @@ def unescape(s):
 
 
 # ---------------------------------------------------------------------------
-# Gradle の解析（ビルドバリアントとソースセット）
+# Gradle の解析（ビルドバリアントとソースセット）は android-common/android_variants.py を使う
 # ---------------------------------------------------------------------------
-GRADLE_CHILD_RE = re.compile(
-    r"(?:(?:create|register|maybeCreate|getByName|named)\s*\(\s*[\"'](\w+)[\"']\s*\)|"
-    r"[\"']?([A-Za-z_]\w*)[\"']?)\s*\{")
-
-
-def gradle_block(text, name, start=0, end=None):
-    """`name {` のブロック本体の範囲 (開始, 終了) を返す（最初の 1 つ）。"""
-    end = len(text) if end is None else end
-    m = re.compile(r"(?<![\w.])%s\s*\{" % re.escape(name)).search(text, start, end)
-    if not m:
-        return None
-    ob = m.end() - 1
-    cb = match_paren(text, ob, "{", "}")
-    return ob + 1, min(cb, end)
-
-
-def gradle_children(raw, text, start, end):
-    """ブロック本体の直下にある子ブロック [(名前, 開始, 終了)]。
-
-    KTS の create("x") の名前は text では空白になっているので raw で探し、
-    コメントや文字列の中（text で空白になっている位置）は飛ばす。"""
-    out = []
-    i = start
-    while i < end:
-        m = GRADLE_CHILD_RE.search(raw, i, end)
-        if not m:
-            break
-        if text[m.start()] != raw[m.start()] or text[m.end() - 1] != "{":
-            i = m.start() + 1
-            continue
-        ob = m.end() - 1
-        cb = match_paren(text, ob, "{", "}")
-        # 直下かどうか（start から m.start() までの { } が釣り合っている）
-        seg = text[start:m.start()]
-        if seg.count("{") == seg.count("}"):
-            name = m.group(1) or m.group(2)
-            if name not in ("java", "kotlin", "res", "manifest", "assets", "if", "else"):
-                out.append((name, ob + 1, cb))
-            i = cb + 1
-        else:
-            i = m.end()
-    return out
-
-
-def read_statement(raw, i):
-    """i から文の終わり（括弧の外の改行 or ;）までを返す。"""
-    depth = 0
-    j = i
-    while j < len(raw):
-        c = raw[j]
-        if c in "([":
-            depth += 1
-        elif c in ")]":
-            depth -= 1
-            if depth < 0:
-                break
-        elif (c == "\n" and depth <= 0) or c == ";":
-            break
-        j += 1
-    return raw[i:j]
-
-
-def build_config_fields(raw, text, start, end):
-    out = {}
-    for m in re.finditer(r"buildConfigField\b", text[start:end]):
-        stmt = read_statement(raw, start + m.end())
-        lits = string_literals(stmt)
-        if len(lits) >= 3:
-            val = unescape(lits[2]).strip()
-            if len(val) >= 2 and val[0] == val[-1] == '"':
-                val = val[1:-1]
-            out[lits[1]] = val
-    return out
-
-
-def clean_gradle_path(p):
-    p = p.strip()
-    p = re.sub(r"^\$\{?projectDir\}?/?", "", p)
-    p = re.sub(r"^\$\{?project\.projectDir\}?/?", "", p)
-    return p
-
-
-class Module:
-    def __init__(self, rel_dir):
-        self.rel_dir = rel_dir                 # ルートからの相対パス（ルートは ""）
-        self.name = ":" + rel_dir.replace("/", ":") if rel_dir else ":"
-        self.dimensions = []
-        self.flavors = OrderedDict()          # name -> {"dimension":, "fields":}
-        self.build_types = OrderedDict([("debug", {}), ("release", {})])
-        self.default_fields = {}
-        self.namespace = None
-        self.application_id = None
-        # source set name -> {"java": (replace?, [dirs]), "res": ..., "manifest": path}
-        self.source_sets = defaultdict(dict)
-        self.warnings = []
-        self.has_android = False
-
-    def variants(self):
-        dims = self.dimensions or []
-        groups = []
-        if self.flavors:
-            if not dims:
-                dims = sorted({f["dimension"] or "" for f in self.flavors.values()})
-            for d in dims:
-                g = [n for n, f in self.flavors.items() if (f["dimension"] or "") == d or
-                     (len(dims) == 1 and not f["dimension"])]
-                if g:
-                    groups.append(g)
-        out = []
-        for combo in itertools.product(*groups) if groups else [()]:
-            for bt in self.build_types:
-                name = "".join([combo[0]] + [c[:1].upper() + c[1:] for c in combo[1:]]) if combo else ""
-                vname = (name + bt[:1].upper() + bt[1:]) if name else bt
-                out.append((vname, tuple(combo), bt))
-        return out
-
-    def source_set_names(self, flavors, build_type):
-        """バリアントに含まれるソースセット（優先度の低い順）。"""
-        cap = lambda x: x[:1].upper() + x[1:]
-        combined = (flavors[0] + "".join(cap(f) for f in flavors[1:])) if flavors else ""
-        # 1 つ目の次元のフレーバーほど優先度が高い（後ろに置く）
-        names = ["main"] + list(reversed(flavors))
-        if len(flavors) > 1:
-            names.append(combined)
-        if build_type:
-            names.append(build_type)
-            if combined:
-                names.append(combined + cap(build_type))
-        out = []
-        for n in names:
-            if n not in out:
-                out.append(n)
-        return out
-
-    def dirs_for(self, set_name, kind):
-        """ソースセットの java/kotlin, res のディレクトリ（モジュールからの相対パス）。"""
-        conf = self.source_sets.get(set_name, {})
-        if kind == "java":
-            dirs = []
-            for k in ("java", "kotlin"):
-                own = ["src/%s/%s" % (set_name, k)]
-                if k in conf:
-                    replace, vals = conf[k]
-                    own = list(vals) if replace else own + list(vals)
-                dirs += [d for d in own if d not in dirs]
-            return dirs
-        if kind == "res":
-            dirs = ["src/%s/res" % set_name]
-            if "res" in conf:
-                replace, vals = conf["res"]
-                dirs = (vals if replace else dirs + vals)
-            return dirs
-        if kind == "manifest":
-            return [conf.get("manifest") or "src/%s/AndroidManifest.xml" % set_name]
-        return []
-
-    def fields_for(self, flavors, build_type):
-        """buildConfigField の値（build type > 1 番目の flavor > … > defaultConfig）。"""
-        out = dict(self.default_fields)
-        for f in reversed(flavors):
-            out.update(self.flavors.get(f, {}).get("fields", {}))
-        out.update(self.build_types.get(build_type, {}) or {})
-        return out
-
-
-def parse_gradle(module, path):
-    raw, _ = read_text(path)
-    text = strip_code(raw, kotlin=True)
-    blk = gradle_block(text, "android")
-    if not blk:
-        return
-    module.has_android = True
-    a0, a1 = blk
-    m = re.search(r"namespace\s*=?\s*[\"']([\w.]+)[\"']", raw[a0:a1])
-    if m:
-        module.namespace = m.group(1)
-    m = re.search(r"applicationId\s*=?\s*[\"']([\w.]+)[\"']", raw[a0:a1])
-    if m:
-        module.application_id = m.group(1)
-    for m in re.finditer(r"flavorDimensions", text[a0:a1]):
-        stmt = read_statement(raw, a0 + m.end())
-        for d in string_literals(stmt):
-            if d not in module.dimensions:
-                module.dimensions.append(d)
-    dc = gradle_block(text, "defaultConfig", a0, a1)
-    if dc:
-        module.default_fields = build_config_fields(raw, text, *dc)
-    pf = gradle_block(text, "productFlavors", a0, a1)
-    if pf:
-        for name, s, e in gradle_children(raw, text, *pf):
-            dm = re.search(r"dimension\s*=?\s*\(?\s*[\"'](\w+)[\"']", raw[s:e])
-            module.flavors[name] = {"dimension": dm.group(1) if dm else None,
-                                    "fields": build_config_fields(raw, text, s, e)}
-    bt = gradle_block(text, "buildTypes", a0, a1)
-    if bt:
-        for name, s, e in gradle_children(raw, text, *bt):
-            module.build_types[name] = build_config_fields(raw, text, s, e)
-    if len(module.flavors) and not module.dimensions:
-        dims = {f["dimension"] for f in module.flavors.values() if f["dimension"]}
-        module.dimensions = sorted(dims)
-    # sourceSets
-    ss = gradle_block(text, "sourceSets", a0, a1)
-
-    def apply(set_name, kind, op, stmt):
-        vals = [clean_gradle_path(v) for v in string_literals(stmt)]
-        if "$" in stmt.replace("$projectDir", "").replace("${projectDir}", "") or \
-                (not vals and stmt.strip()):
-            module.warnings.append("%s の sourceSets.%s.%s を読み取れませんでした: %s"
-                                   % (module.name, set_name, kind, stmt.strip()[:80]))
-        if kind == "manifest":
-            if vals:
-                module.source_sets[set_name]["manifest"] = vals[0]
-            return
-        key = kind
-        replace = op in ("=", "setSrcDirs")
-        prev = module.source_sets[set_name].get(key, (False, []))
-        if replace:
-            module.source_sets[set_name][key] = (True, vals)
-        else:
-            module.source_sets[set_name][key] = (prev[0], prev[1] + vals)
-
-    prop_re = r"(srcDirs|srcDir|srcFile|setSrcDirs)\s*(\+=|=|\(|(?=[\"'\[]))"
-    # 平らな書き方: main.java.srcDirs = [...] / sourceSets.main.java.srcDir "x"
-    flat = re.compile(r"(?:getByName\(\s*[\"'](\w+)[\"']\s*\)|(?<![\w.])(?:sourceSets\s*\.\s*)?(\w+))"
-                      r"\s*\.\s*(java|kotlin|res|manifest)\s*\.\s*" + prop_re)
-    for m in flat.finditer(raw, a0, a1):
-        if text[m.start()] == " ":
-            continue
-        name = m.group(1) or m.group(2)
-        if name == "sourceSets":
-            continue
-        op = "=" if m.group(5) == "=" or m.group(4) == "setSrcDirs" else "+"
-        apply(name, m.group(3), op, read_statement(raw, m.end()))
-    if ss:
-        for name, s, e in gradle_children(raw, text, *ss):
-            body_raw = raw[s:e]
-            for m in re.finditer(r"(?<![\w.])(java|kotlin|res|manifest)\s*\.\s*" + prop_re, body_raw):
-                if text[s + m.start()] == " ":
-                    continue
-                op = "=" if m.group(3) == "=" or m.group(2) == "setSrcDirs" else "+"
-                apply(name, m.group(1), op, read_statement(raw, s + m.end()))
-            for kind in ("java", "kotlin", "res", "manifest"):
-                kb = gradle_block(text, kind, s, e)
-                if not kb:
-                    continue
-                for m in re.finditer(r"(?<![\w.])" + prop_re, raw[kb[0]:kb[1]]):
-                    if text[kb[0] + m.start()] == " ":
-                        continue
-                    op = "=" if m.group(2) == "=" or m.group(1) == "setSrcDirs" else "+"
-                    apply(name, kind, op, read_statement(raw, kb[0] + m.end()))
-
-
-def find_modules(root, excludes):
-    modules = {}
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-        rel = "" if rel == "." else rel
-        dirnames[:] = sorted(d for d in dirnames if d not in ALWAYS_SKIP_DIRS and
-                             d not in OUTSIDE_SRC_SKIP_DIRS and d != "src" and
-                             not any(fnmatch.fnmatch((rel + "/" + d).lstrip("/"), p) for p in excludes))
-        for f in ("build.gradle.kts", "build.gradle"):
-            if f in filenames:
-                mod = Module(rel)
-                parse_gradle(mod, os.path.join(dirpath, f))
-                modules[rel] = mod
-                break
-    if not modules:
-        # Gradle のない Eclipse ADT 構成
-        mod = Module("")
-        mod.source_sets["main"] = {"java": (True, ["src"]), "res": (True, ["res"]),
-                                   "manifest": "AndroidManifest.xml"}
-        mod.has_android = True
-        modules[""] = mod
-    return modules
+Module = av.Module
+parse_gradle = av.parse_gradle
+find_modules = av.find_modules
 
 
 def choose_variant(modules, requested, quiet):
-    """モジュールごとに (flavors, buildType) を決める。"""
-    all_variants = OrderedDict()
-    for mod in modules.values():
-        if not mod.has_android:
-            continue
-        for vname, flavors, bt in mod.variants():
-            all_variants.setdefault(vname, (flavors, bt))
-    if requested:
-        if requested not in all_variants:
-            raise SystemExit("バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
-                             "\n見つかったバリアント: %s" % (requested, ", ".join(all_variants) or "(なし)"))
-        chosen = requested
-    else:
-        flavored = [v for v, (f, bt) in all_variants.items() if f]
-        if flavored:
-            debug = [v for v in flavored if all_variants[v][1] == "debug"]
-            chosen = (debug or flavored)[0]
+    """モジュールごとに (flavors, buildType) を決める。
+
+    戻り値: (選んだバリアント名, {バリアント名: (モジュール, フレーバー, ビルドタイプ)}, {モジュール: ModuleVariant})"""
+    all_variants = av.project_variants(modules)
+    if not all_variants:
+        return requested or "debug", all_variants, {rel: av.ModuleVariant((), None) for rel in modules}
+    chosen = requested
+    if not chosen:
+        chosen = av.default_variant(modules)
+        if any(f for _, f, _ in all_variants.values()):
             log("注意: --variant の指定がないため、%s を解析します（--list-variants で一覧を表示できます）"
                 % chosen, quiet)
-        else:
-            chosen = "debug"
-    req_flavors, req_bt = all_variants.get(chosen, ((), "debug"))
-    per_module = {}
-    for rel, mod in modules.items():
-        if not mod.has_android:
-            per_module[rel] = ((), None)
-            continue
-        # 要求されたバリアントの flavor のうち、このモジュールにあるものだけを使う
-        fl = tuple(f for f in req_flavors if f in mod.flavors)
-        bt = req_bt if req_bt in mod.build_types else None
-        per_module[rel] = (fl, bt)
-    return chosen, all_variants, per_module
+    try:
+        plan = av.plan_variant(modules, chosen)
+    except av.VariantError as e:
+        # ほかのツールと同じく、バリアント名の誤りは「エラー: 」で始めて終了コード 2 にする
+        print("エラー: %s\n--list-variants で一覧を確認してください。" % e, file=sys.stderr)
+        raise SystemExit(2)
+    for mv in plan.values():
+        for note in mv.notes:
+            log("注意: " + note, quiet)
+    return chosen, all_variants, plan
 
 
 def is_excluded(root, path, excludes):
@@ -3551,11 +3275,8 @@ def main(argv=None):
         raise SystemExit("ディレクトリが見つかりません: %s" % opts.root)
     if opts.list_variants:
         modules = find_modules(root, opts.exclude)
-        for _, mod in sorted(modules.items()):
-            if not mod.has_android:
-                continue
-            vs = [v for v, _, _ in mod.variants()]
-            print("%s: %s" % (mod.name, ", ".join(vs)))
+        for line in av.describe_variants(modules):
+            print(line)
         return 0
     out_dir = os.path.abspath(opts.output)
     if out_dir == root or out_dir.startswith(root + os.sep):

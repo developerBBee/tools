@@ -7,10 +7,15 @@ android-depgraph: Android プロジェクト (Kotlin / Java) のクラス依存�
 - 正規表現ベースの軽量パーサ（コンパイルは不要）
 - build/ 配下などの生成コードは無視
 - プロジェクト外のクラス（android.*, androidx.*, サードパーティ等）は無視
+- ビルドバリアント（フレーバー × ビルドタイプ）を考慮する（android-common を使う）
+  - 同じ完全修飾名のクラスがソースセットごとにあるときは、ソースセットごとに別のノードにする
+  - ノードと依存には、含まれるバリアントを付ける。どのバリアントにも入らない場所（登録されていない
+    src/old など）のクラスは「ビルド外」とする
+  - 循環依存は、バリアントごとに判定して合わせる（存在しない組み合わせの循環を出さない）
 
 使い方:
     python3 depgraph.py <プロジェクトのルート> [-o 出力.html] [--json 出力.json]
-                        [--include-tests] [--exclude GLOB ...]
+                        [--include-tests] [--exclude GLOB ...] [--variant NAME] [--list-variants]
 """
 import argparse
 import fnmatch
@@ -23,12 +28,16 @@ from collections import defaultdict
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+try:
+    import android_variants as av
+except ImportError:  # pragma: no cover
+    raise SystemExit("android-common/android_variants.py が見つかりません。"
+                     "android-depgraph と android-common を同じディレクトリに置いてください。")
 
-# どこにあってもスキップするディレクトリ
-ALWAYS_SKIP_DIRS = {".git", ".gradle", ".idea", ".kotlin", ".cxx", ".externalNativeBuild",
-                    "node_modules", ".svn", ".hg", "__pycache__"}
-# src/ 配下以外にあるときだけスキップするディレクトリ（パッケージ名として使われ得るため）
-OUTSIDE_SRC_SKIP_DIRS = {"build", "out", "generated"}
+# どこにあってもスキップするディレクトリ / src/ 配下以外にあるときだけスキップするディレクトリ
+ALWAYS_SKIP_DIRS = av.ALWAYS_SKIP_DIRS
+OUTSIDE_SRC_SKIP_DIRS = av.OUTSIDE_SRC_SKIP_DIRS
 
 EDGE_EXTENDS = 1
 EDGE_IMPLEMENTS = 2
@@ -325,11 +334,13 @@ def parse_supers(header, kotlin):
 
 
 class SourceFile:
-    def __init__(self, path, rel, module, kotlin):
+    def __init__(self, path, rel, module, kotlin, ctx=None, mask=0):
         self.path = path
         self.rel = rel
         self.module = module
         self.kotlin = kotlin
+        self.ctx = ctx          # (モジュールの相対ディレクトリ, ソースセット名 or "?<ディレクトリ名>")
+        self.mask = mask        # このファイルが含まれるバリアントのビットマスク（0 = ビルド外）
         self.text = ""
         self.pkg = ""
         self.imports = []      # (fqn, alias or None, star)
@@ -442,8 +453,8 @@ def parse_file(sf):
 # ---------------------------------------------------------------------------
 # プロジェクト走査
 # ---------------------------------------------------------------------------
-def find_sources(root, include_tests, excludes):
-    module_dirs = set()
+def find_sources(root, include_tests, excludes, index):
+    """[(絶対パス, 相対パス, [SourceLocation, ...])]。テスト用のソースセットは include_tests のときだけ。"""
     sources = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
@@ -455,55 +466,102 @@ def find_sources(root, include_tests, excludes):
                 continue
             if not in_src and d in OUTSIDE_SRC_SKIP_DIRS:
                 continue
-            rel_child = os.path.join(rel_dir, d) if parts else d
-            if any(fnmatch.fnmatch(rel_child.replace(os.sep, "/"), pat) for pat in excludes):
+            rel_child = "/".join(parts + [d])
+            if any(fnmatch.fnmatch(rel_child, pat) for pat in excludes):
                 continue
             keep.append(d)
         dirnames[:] = sorted(keep)
-        if any(f in ("build.gradle", "build.gradle.kts") for f in filenames):
-            module_dirs.add(rel_dir if parts else "")
-        for f in filenames:
+        for f in sorted(filenames):
             if not (f.endswith(".kt") or f.endswith(".java")):
                 continue
-            rel = (os.path.join(rel_dir, f) if parts else f).replace(os.sep, "/")
+            rel = "/".join(parts + [f])
             if any(fnmatch.fnmatch(rel, pat) for pat in excludes):
                 continue
-            if not include_tests and is_test_path(rel):
+            locs = index.classify_all(rel)
+            if not include_tests and any(loc.is_test for loc in locs):
                 continue
-            sources.append((os.path.join(dirpath, f), rel))
-    return sources, module_dirs
+            sources.append((os.path.join(dirpath, f), rel, locs))
+    return sources
 
 
-def is_test_path(rel):
-    parts = rel.split("/")
-    if "src" in parts:
-        i = parts.index("src")
-        if i + 1 < len(parts) and "test" in parts[i + 1].lower():
-            return True
-    return False
+def ctx_of(loc):
+    """ファイルのコンテキスト: (モジュールの相対ディレクトリ, ソースセット名)。どのソースセットにも属さなければ "?<名前>"。"""
+    return (loc.module, loc.source_set or "?" + (loc.dir_name or ""))
 
 
-def module_of(rel, module_dirs):
-    parts = rel.split("/")
-    for k in range(len(parts) - 1, -1, -1):
-        cand = "/".join(parts[:k])
-        if cand in module_dirs:
-            return ":" + cand.replace("/", ":") if cand else ":"
-    return "(no-gradle)"
+SET_KINDS = ("main", "test", "androidTest", "testFixtures")
+
+
+def plan_masks(modules, ctxs, warnings):
+    """(バリアントの並び [(名前, フレーバー, ビルドタイプ)], コンテキスト → 含まれるバリアントのビットマスク)。"""
+    plans, notes = av.variant_plans(modules)
+    for n in notes:
+        warnings.append("バリアントの対応を決められません: " + n)
+    variants = [(name, flavors, bt) for name, flavors, bt, _ in plans]
+    fallback = plans[0][3] is None
+    if fallback and ctxs:
+        warnings.append("ビルドバリアントを読み取れなかったため、すべての場所のファイルをまとめて解析しました")
+    mask = {}
+    for ctx in ctxs:
+        mrel, name = ctx
+        m = 0
+        for v, (_, _, _, sets) in enumerate(plans):
+            if fallback:
+                m |= 1 << v
+            elif not name.startswith("?") and mrel in sets and any(name in sets[mrel][k] for k in SET_KINDS):
+                m |= 1 << v
+        mask[ctx] = m
+    return variants, mask
+
+
+def module_name(modules, rel, root):
+    if rel == "" and not any(os.path.isfile(os.path.join(root, g)) for g in ("build.gradle", "build.gradle.kts")):
+        return "(no-gradle)"   # Gradle のない構成（従来と同じ表示）
+    return av.module_label(modules, rel)
+
+
+def mask_list(m, all_mask, n):
+    """ビットマスク → バリアントの添字のリスト（すべてなら None）。"""
+    if m == all_mask:
+        return None
+    return [i for i in range(n) if m >> i & 1]
+
+
+def mask_label(m, all_mask, variants):
+    """「free × dev のみ」のような説明（すべてなら ""、どれにも入らなければ「ビルド外」）。"""
+    if m == all_mask:
+        return ""
+    if not m:
+        return "ビルド外"
+    return av.describe_variant_set([i for i in range(len(variants)) if m >> i & 1], variants) + " のみ"
 
 
 # ---------------------------------------------------------------------------
 # グラフ構築
 # ---------------------------------------------------------------------------
-def build_graph(root, include_tests, excludes, verbose=True):
+def build_graph(root, include_tests, excludes, verbose=True, variant=None):
     t0 = time.time()
-    sources, module_dirs = find_sources(root, include_tests, excludes)
+    modules = av.find_modules(root, excludes)
+    index = av.SourceSetIndex(root, modules)
+    if variant:
+        av.variant_plans(modules, variant)   # 見つからないバリアント名なら VariantError
+    sources = find_sources(root, include_tests, excludes, index)
     if verbose:
         print("ソースファイル: %d 件" % len(sources), file=sys.stderr)
 
+    warnings = []
+    ctxs = sorted({ctx_of(loc) for _, _, locs in sources for loc in locs}, key=lambda c: (c[0] or "", c[1]))
+    variants, ctx_mask = plan_masks(modules, ctxs, warnings)
+    nv = len(variants)
+    all_mask = (1 << nv) - 1
+
     files = []
-    for path, rel in sources:
-        sf = SourceFile(path, rel, module_of(rel, module_dirs), rel.endswith(".kt"))
+    for path, rel, locs in sources:
+        m = 0
+        for loc in locs:
+            m |= ctx_mask[ctx_of(loc)]
+        sf = SourceFile(path, rel, module_name(modules, locs[0].module, root), rel.endswith(".kt"),
+                        ctx_of(locs[0]), m)
         try:
             parse_file(sf)
         except Exception as e:  # 1 ファイルの失敗で全体を止めない
@@ -511,37 +569,70 @@ def build_graph(root, include_tests, excludes, verbose=True):
             continue
         files.append(sf)
 
+    # 同じ完全修飾名のクラスがどのソースセット（コンテキスト）にあるか。複数あればノードを分ける
+    fqn_ctxs = defaultdict(list)
+    for sf in files:
+        for d in sf.decls:
+            if sf.ctx not in fqn_ctxs[d.fqn]:
+                fqn_ctxs[d.fqn].append(sf.ctx)
+
+    def ctx_suffix(fqn, ctx):
+        cs = fqn_ctxs[fqn]
+        if len(cs) == 1:
+            return ""
+        if len({c[0] for c in cs}) > 1:
+            return "@%s/%s" % (av.module_label(modules, ctx[0]), ctx[1])
+        return "@" + ctx[1]
+
     nodes = []
     node_by_id = {}
+    node_fqn = []      # ノード → 完全修飾名（ファイルのノードは "file:<パス>"）
+    node_mask = []     # ノード → 含まれるバリアントのビットマスク
 
-    def add_node(nid, name, kind, pkg, module, rel, line):
+    def add_node(nid, name, kind, pkg, module, rel, line, fqn=None, sf=None):
         if nid in node_by_id:
-            nd = nodes[node_by_id[nid]]
+            idx = node_by_id[nid]
+            nd = nodes[idx]
             loc = "%s:%d" % (rel, line)
             if loc not in nd["f"]:
                 nd["f"].append(loc)
-            return node_by_id[nid]
+            if sf is not None:
+                node_mask[idx] |= sf.mask
+            return idx
         idx = len(nodes)
-        nodes.append({"id": nid, "n": name, "k": kind, "p": pkg, "m": module,
-                      "f": ["%s:%d" % (rel, line)], "t": None})
+        nd = {"id": nid, "n": name, "k": kind, "p": pkg, "m": module,
+              "f": ["%s:%d" % (rel, line)], "t": None}
+        if sf is not None:
+            nd["s"] = sf.ctx[1]
+        nodes.append(nd)
         node_by_id[nid] = idx
+        node_fqn.append(fqn or nid)
+        node_mask.append(sf.mask if sf is not None else all_mask)
         return idx
 
-    classes = {}                                   # fqn -> node idx
+    classes = {}                                   # fqn -> node idx（代表の 1 つ）
+    copies = defaultdict(list)                     # fqn -> [node idx]（ソースセットごと）
     pkg_classes = defaultdict(dict)                # pkg -> simple -> idx (トップレベルのみ)
     pkg_members = defaultdict(lambda: defaultdict(list))  # pkg -> name -> [(idx, kind)]
 
     for sf in files:
         for d in sf.decls:
             local = d.fqn[len(sf.pkg) + 1:] if sf.pkg else d.fqn
-            d.node = add_node(d.fqn, local, d.kind, sf.pkg, sf.module, sf.rel, d.line)
-            classes[d.fqn] = d.node
+            d.node = add_node(d.fqn + ctx_suffix(d.fqn, sf.ctx), local, d.kind, sf.pkg, sf.module, sf.rel,
+                              d.line, d.fqn, sf)
+            if d.node not in copies[d.fqn]:
+                copies[d.fqn].append(d.node)
+            classes.setdefault(d.fqn, d.node)
             if d.parent is None:
-                pkg_classes[sf.pkg][d.name] = d.node
+                pkg_classes[sf.pkg].setdefault(d.name, d.node)
         if sf.kotlin and sf.top_members:
             ensure_file_node(sf, add_node)
             for name, kind in sf.top_members.items():
                 pkg_members[sf.pkg][name].append((sf.file_node, kind))
+    for fqn, cs in copies.items():
+        if len(cs) > 1:
+            for i in cs:
+                nodes[i]["d"] = 1      # 同じ完全修飾名のノードがほかにもある（表示名にソースセットを付ける）
 
     for sf in files:
         for d in sf.decls:
@@ -554,29 +645,73 @@ def build_graph(root, include_tests, excludes, verbose=True):
 
     edges = defaultdict(lambda: [0, 0])  # (src, dst) -> [kinds, count]
 
-    def add_edge(s, t, kind):
-        if s is None or t is None or s == t:
+    def expand(targets, s):
+        """依存先の候補を、同じ完全修飾名のコピーに広げ、参照元と同時に存在するものに絞る（なければすべて）。
+        参照元がビルド外のときは、参照元と同じ場所（モジュール・ソースセット）のものを優先する。"""
+        out = []
+        for t in targets:
+            cs = copies.get(node_fqn[t]) if not node_fqn[t].startswith("file:") else None
+            for x in (cs or [t]):
+                if x not in out:
+                    out.append(x)
+        if len(out) > 1:
+            smask = node_mask[s]
+            if smask:
+                both = [x for x in out if node_mask[x] & smask]
+            else:
+                src = nodes[s]
+                both = [x for x in out if nodes[x]["m"] == src["m"] and nodes[x].get("s") == src.get("s")]
+            return both or out
+        return out
+
+    def add_edge(s, targets, kind):
+        if s is None:
             return
-        e = edges[(s, t)]
-        e[0] |= kind
-        e[1] += 1
+        for t in expand(targets, s):
+            if t == s:
+                continue
+            e = edges[(s, t)]
+            e[0] |= kind
+            e[1] += 1
 
     for sf in files:
-        resolve_file(sf, classes, pkg_classes, pkg_members, nodes, add_node, add_edge)
+        resolve_file(sf, classes, pkg_classes, pkg_members, nodes, node_fqn, add_node, add_edge)
 
     for nd in nodes:
         if nd["t"] is None:
             nd["t"] = node_by_id[nd["id"]]
 
-    modules = sorted({nd["m"] for nd in nodes})
-    mod_idx = {m: i for i, m in enumerate(modules)}
+    edge_mask = {k: node_mask[k[0]] & node_mask[k[1]] for k in edges}
+
+    sel = None
+    if variant:
+        sel = [v[0] for v in variants].index(variant)
+        nodes, node_mask, edges, edge_mask = narrow_to_variant(nodes, node_mask, edges, edge_mask, sel)
+        variants = [variants[sel]]
+        all_mask = nv = 1
+
+    modules_l = sorted({nd["m"] for nd in nodes})
+    mod_idx = {m: i for i, m in enumerate(modules_l)}
     for nd in nodes:
         nd["m"] = mod_idx[nd["m"]]
+    for i, nd in enumerate(nodes):
+        nd["v"] = mask_list(node_mask[i], all_mask, nv)
+        nd["vl"] = mask_label(node_mask[i], all_mask, variants)
 
-    edge_list = sorted([[s, t, v[0], v[1]] for (s, t), v in edges.items()])
+    edge_list = sorted([[s, t, v[0], v[1], mask_list(edge_mask[(s, t)], all_mask, nv)] for (s, t), v in edges.items()])
+    cycles = find_cycles(nodes, node_mask, edge_list, edge_mask, all_mask, variants)
+    outside = sum(1 for m in node_mask if not m)
     if verbose:
-        print("ノード: %d / エッジ: %d / モジュール: %d (%.1f 秒)"
-              % (len(nodes), len(edge_list), len(modules), time.time() - t0), file=sys.stderr)
+        print("ノード: %d / エッジ: %d / モジュール: %d / 循環: %d (%.1f 秒)"
+              % (len(nodes), len(edge_list), len(modules_l), len(cycles), time.time() - t0), file=sys.stderr)
+        if variant:
+            print("バリアント: %s のソースセットだけで作りました" % variant, file=sys.stderr)
+        elif nv > 1:
+            print("バリアント: %d 個（一部のバリアントだけのクラスに印を付けます）" % nv, file=sys.stderr)
+        if outside:
+            print("ビルド外: %d ノード（どのバリアントのソースセットにも入らない場所のクラス）" % outside, file=sys.stderr)
+        for w in warnings:
+            print("警告: " + w, file=sys.stderr)
     return {
         "meta": {
             "title": os.path.basename(os.path.abspath(root)),
@@ -584,21 +719,142 @@ def build_graph(root, include_tests, excludes, verbose=True):
             "files": len(files),
             "loc": sum(sf.loc for sf in files),
             "includeTests": include_tests,
+            "variants": [v[0] for v in variants],
+            "variantDims": [list(v[1]) + ([v[2]] if v[2] else []) for v in variants],
+            "variant": variant,
+            "outside": outside,
+            "warnings": warnings,
         },
-        "modules": modules,
+        "modules": modules_l,
         "nodes": nodes,
         "edges": edge_list,
+        "cycles": cycles,
+        # JSON 用（HTML には埋め込まない）: 依存ごとのバリアントの説明
+        "edgeLabels": [edge_label(e, edge_mask, node_mask, all_mask, variants) for e in edge_list],
     }
+
+
+def edge_label(e, edge_mask, node_mask, all_mask, variants):
+    m = edge_mask[(e[0], e[1])]
+    if not m and node_mask[e[0]] and node_mask[e[1]]:
+        # 両端ともビルドに入るが、同じバリアントには入らない（参照元はそのままではコンパイルできない）
+        return NO_COMMON
+    return mask_label(m, all_mask, variants)
+
+
+NO_COMMON = "同時に存在しない"
+
+
+def narrow_to_variant(nodes, node_mask, edges, edge_mask, sel):
+    """全バリアントで求めた結果を、sel 番目のバリアントのノード・依存だけにする（マスクは 1 ビット）。"""
+    keep = [i for i in range(len(nodes)) if node_mask[i] >> sel & 1]
+    new_idx = {old: new for new, old in enumerate(keep)}
+    out_nodes = []
+    for old in keep:
+        nd = dict(nodes[old])
+        nd["t"] = new_idx.get(nd["t"], new_idx[old])
+        out_nodes.append(nd)
+    out_edges = {}
+    out_emask = {}
+    for (s, t), v in edges.items():
+        if edge_mask[(s, t)] >> sel & 1:
+            out_edges[(new_idx[s], new_idx[t])] = v
+            out_emask[(new_idx[s], new_idx[t])] = 1
+    return out_nodes, [1] * len(keep), out_edges, out_emask
+
+
+def scc(n, adj):
+    """強連結成分（Tarjan, 非再帰）。成分の番号のリストを返す。"""
+    index = [-1] * n
+    low = [0] * n
+    on = [False] * n
+    comp = [-1] * n
+    stack = []
+    idx = c = 0
+    for r in range(n):
+        if index[r] != -1:
+            continue
+        work = [(r, 0)]
+        index[r] = low[r] = idx
+        idx += 1
+        stack.append(r)
+        on[r] = True
+        while work:
+            v, i = work[-1]
+            if i < len(adj[v]):
+                work[-1] = (v, i + 1)
+                w = adj[v][i]
+                if index[w] == -1:
+                    index[w] = low[w] = idx
+                    idx += 1
+                    stack.append(w)
+                    on[w] = True
+                    work.append((w, 0))
+                elif on[w]:
+                    low[v] = min(low[v], index[w])
+                continue
+            if low[v] == index[v]:
+                while True:
+                    w = stack.pop()
+                    on[w] = False
+                    comp[w] = c
+                    if w == v:
+                        break
+                c += 1
+            work.pop()
+            if work:
+                u = work[-1][0]
+                low[u] = min(low[u], low[v])
+    return comp
+
+
+def find_cycles(nodes, node_mask, edge_list, edge_mask, all_mask, variants):
+    """クラス単位の循環依存（強連結成分）を、バリアントごとに求めて合わせる。
+
+    外側のクラスと内部クラスの間だけの循環（トップレベルのクラスが 1 つだけの成分）は除く。
+    [{"nodes": [ID, ...], "in": バリアントの添字のリスト or None, "inLabel": 説明}]"""
+    n = len(nodes)
+    nv = len(variants)
+    found = {}          # ノードの組 → バリアントのビットマスク
+    cache = {}
+    partial = [i for i, e in enumerate(edge_list) if edge_mask[(e[0], e[1])] != all_mask]
+    for v in range(nv):
+        bit = 1 << v
+        key = tuple(i for i in partial if edge_mask[(edge_list[i][0], edge_list[i][1])] & bit)
+        if key in cache:
+            for comp in cache[key]:
+                found[comp] |= bit
+            continue
+        adj = [[] for _ in range(n)]
+        for s, t, _, _, _ in edge_list:
+            if edge_mask[(s, t)] & bit:
+                adj[s].append(t)
+        comp = scc(n, adj)
+        groups = defaultdict(list)
+        for i, c in enumerate(comp):
+            groups[c].append(i)
+        comps = []
+        for members in groups.values():
+            if len(members) > 1 and len({nodes[i]["t"] for i in members}) > 1:
+                k = tuple(sorted(members))
+                comps.append(k)
+                found[k] = found.get(k, 0) | bit
+        cache[key] = comps
+    out = []
+    for members, m in sorted(found.items(), key=lambda x: [nodes[i]["id"] for i in x[0]]):
+        out.append({"nodes": sorted(nodes[i]["id"] for i in members), "in": mask_list(m, all_mask, nv),
+                    "inLabel": mask_label(m, all_mask, variants)})
+    return out
 
 
 def ensure_file_node(sf, add_node):
     if sf.file_node is None:
         fname = sf.rel.rsplit("/", 1)[-1]
-        sf.file_node = add_node("file:" + sf.rel, fname, "file", sf.pkg, sf.module, sf.rel, 1)
+        sf.file_node = add_node("file:" + sf.rel, fname, "file", sf.pkg, sf.module, sf.rel, 1, sf=sf)
     return sf.file_node
 
 
-def resolve_file(sf, classes, pkg_classes, pkg_members, nodes, add_node, add_edge):
+def resolve_file(sf, classes, pkg_classes, pkg_members, nodes, node_fqn, add_node, add_edge):
     text = sf.text
     explicit = {}  # local name -> [idx]（外部なら空リスト）
     stars = []
@@ -655,12 +911,12 @@ def resolve_file(sf, classes, pkg_classes, pkg_members, nodes, add_node, add_edg
     for d in decls:
         for sname in d.supers:
             segs = sname.split(".")
-            targets = resolve_chain(segs, d.parent, resolve_simple, classes, pkg_members, nodes, False)
+            targets = resolve_chain(segs, d.parent, resolve_simple, classes, pkg_members, node_fqn, False)
             for t in targets:
                 kind = EDGE_IMPLEMENTS if nodes[t]["k"] == "interface" else EDGE_EXTENDS
                 if nodes[t]["k"] in ("file", "typealias"):
                     kind = EDGE_REF
-                add_edge(d.node, t, kind)
+                add_edge(d.node, [t], kind)
 
     # 参照
     n = len(text)
@@ -677,12 +933,10 @@ def resolve_file(sf, classes, pkg_classes, pkg_members, nodes, add_node, add_edg
         if m.start() >= 2 and text[m.start() - 2:m.start()] == "::":
             is_call = True
         owner = owner_of(m.start())
-        targets = resolve_chain(segs, owner, resolve_simple, classes, pkg_members, nodes, is_call)
+        targets = resolve_chain(segs, owner, resolve_simple, classes, pkg_members, node_fqn, is_call)
         if not targets:
             continue
-        src = source_of(owner)
-        for t in targets:
-            add_edge(src, t, EDGE_REF)
+        add_edge(source_of(owner), targets, EDGE_REF)
 
 
 def member_hits(members, name, is_call):
@@ -709,15 +963,15 @@ def resolve_import(fqn, classes, pkg_members):
     return []
 
 
-def resolve_chain(segs, owner, resolve_simple, classes, pkg_members, nodes, is_call):
+def resolve_chain(segs, owner, resolve_simple, classes, pkg_members, node_fqn, is_call):
     first = segs[0]
     single_call = is_call and len(segs) == 1
     hits = resolve_simple(first, owner, single_call)
     if hits:
         if len(hits) == 1 and len(segs) > 1:
             cur = hits[0]
-            # 入れ子クラスへ伸ばす（Outer.Inner）。クラスのノード ID は FQN
-            fqn = nodes[cur]["id"]
+            # 入れ子クラスへ伸ばす（Outer.Inner）
+            fqn = node_fqn[cur]
             if not fqn.startswith("file:"):
                 for s in segs[1:]:
                     nxt = classes.get(fqn + "." + s)
@@ -743,7 +997,8 @@ def resolve_chain(segs, owner, resolve_simple, classes, pkg_members, nodes, is_c
 def write_html(data, out_path):
     with open(TEMPLATE_PATH, "r", encoding="utf-8") as f:
         tpl = f.read()
-    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    payload = json.dumps({k: v for k, v in data.items() if k != "edgeLabels"}, ensure_ascii=False,
+                         separators=(",", ":"))
     payload = payload.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     html = tpl.replace("/*__DEPGRAPH_DATA__*/null", payload, 1)
     with open(out_path, "w", encoding="utf-8") as f:
@@ -753,18 +1008,31 @@ def write_html(data, out_path):
 def write_json(data, out_path):
     nodes = data["nodes"]
     kinds = {EDGE_EXTENDS: "extends", EDGE_IMPLEMENTS: "implements", EDGE_REF: "ref"}
+    names = data["meta"]["variants"]
+
+    def vnames(v):
+        return None if v is None else [names[i] for i in v]
+
     readable = {
         "meta": data["meta"],
         "modules": data["modules"],
         "nodes": [{"id": n["id"], "name": n["n"], "kind": n["k"], "package": n["p"],
-                   "module": data["modules"][n["m"]], "topLevel": nodes[n["t"]]["id"],
-                   "locations": n["f"]} for n in nodes],
+                   "module": data["modules"][n["m"]], "sourceSet": n.get("s"),
+                   "topLevel": nodes[n["t"]]["id"], "locations": n["f"],
+                   "in": vnames(n["v"]), "inLabel": n["vl"]} for n in nodes],
         "edges": [{"from": nodes[s]["id"], "to": nodes[t]["id"],
-                   "kinds": [v for b, v in kinds.items() if k & b], "count": c}
-                  for s, t, k, c in data["edges"]],
+                   "kinds": [v for b, v in kinds.items() if k & b], "count": c, "in": vnames(m), "inLabel": lb}
+                  for (s, t, k, c, m), lb in zip(data["edges"], data["edgeLabels"])],
+        "cycles": [{"nodes": c["nodes"], "in": vnames(c["in"]), "inLabel": c["inLabel"]} for c in data["cycles"]],
     }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(readable, f, ensure_ascii=False, indent=1)
+
+
+def list_variants(root, excludes):
+    modules = av.find_modules(root, excludes)
+    lines = av.describe_variants(modules)
+    print("\n".join(lines) if lines else "ビルドバリアントが見つかりません（Gradle の android { } を読み取れません）")
 
 
 def main(argv=None):
@@ -777,13 +1045,25 @@ def main(argv=None):
                     help="src/test, src/androidTest などテストソースセットも含める")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                     help="除外するパス（ルートからの相対, glob）。複数指定可。例: '*/legacy/*'")
+    ap.add_argument("--variant", metavar="NAME",
+                    help="このビルドバリアント（例: freeDebug）のソースセットだけでグラフを作る。"
+                         "既定はすべてのバリアントを合わせ、一部のバリアントだけのクラスに印を付ける")
+    ap.add_argument("--list-variants", action="store_true", help="ビルドバリアントの一覧を表示して終了する")
     ap.add_argument("--title", help="HTML に表示するタイトル（既定: ルートディレクトリ名）")
     ap.add_argument("-q", "--quiet", action="store_true", help="進捗表示を抑制")
     args = ap.parse_args(argv)
 
     if not os.path.isdir(args.project):
         ap.error("ディレクトリが見つかりません: %s" % args.project)
-    data = build_graph(args.project, args.include_tests, args.exclude, verbose=not args.quiet)
+    if args.list_variants:
+        list_variants(args.project, args.exclude)
+        return 0
+    try:
+        data = build_graph(args.project, args.include_tests, args.exclude, verbose=not args.quiet,
+                           variant=args.variant)
+    except av.VariantError as e:
+        print("エラー: %s" % e, file=sys.stderr)
+        return 2
     if args.title:
         data["meta"]["title"] = args.title
     write_html(data, args.output)
@@ -793,7 +1073,8 @@ def main(argv=None):
         write_json(data, args.json)
         if not args.quiet:
             print("JSON を出力しました: %s" % os.path.abspath(args.json), file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

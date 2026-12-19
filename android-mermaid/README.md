@@ -83,6 +83,11 @@ Mermaid は、既定では 50,000 文字または 500 本の矢印を超える�
 - `flavorDimensions`、`productFlavors`、`buildTypes`（Groovy の `free { … }`、KTS の `create("free") { … }` / `getByName("release") { … }` など）
 - `sourceSets` の `java` / `kotlin` / `res` の `srcDirs`、`srcDir`、`setSrcDirs` と `manifest.srcFile`。`=` は置き換え、`+=` や `srcDir(...)` は追加として扱います
 - `buildConfigField`（`BuildConfig.API_URL` などの値を、API の `servers` や定数の解決に使います。どのモジュールの `BuildConfig` かは、参照元の `import` とパッケージから決めます）
+- `matchingFallbacks`・`missingDimensionStrategy`（アプリのバリアントで、ライブラリのどのバリアントを使うかを決めます）
+
+Gradle の解析は共通モジュール [`android-common/android_variants.py`](../android-common/README.md) を使います。
+`--variant` に指定できるのは、アプリのモジュールのバリアント（`--list-variants` で「アプリ」と表示されるもの）です。
+ライブラリのモジュールは、アプリのバリアントに対応するバリアントで解析します（決められない次元は警告に出します）。
 
 指定したバリアントについて、次のソースセットを解析します（Android Gradle プラグインと同じ組み合わせです。[ビルドバリアントを設定する](https://developer.android.com/build/build-variants#sourcesets)）。
 
@@ -184,7 +189,7 @@ python3 -m unittest -v test_mermaid_diagrams.py
 
 ## ファイル構成
 
-- `mermaid_diagrams.py` — 解析・出力
+- `mermaid_diagrams.py` — 解析・出力（`../android-common/android_variants.py` を読み込むので、`android-common/` と同じ階層に置いて実行してください）
 - `template.html` — HTML のビューアー（`mermaid_diagrams.py` が図と mermaid.js を埋め込んで出力します）
 - `vendor/mermaid.min.js` — [mermaid](https://github.com/mermaid-js/mermaid) 12.4.1（MIT License）。ライセンスは `vendor/mermaid-LICENSE`、同梱しているライブラリのライセンスは `vendor/mermaid-THIRD_PARTY_NOTICES` にあります
 - `test_mermaid_diagrams.py` / `testdata/` — テスト

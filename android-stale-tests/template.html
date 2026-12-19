@@ -98,6 +98,11 @@
   .bar span { display: block; height: 100%; }
   .empty { color: var(--text2); padding: 30px; text-align: center; }
   .desc { color: var(--text2); font-size: 11.5px; }
+  .vt { display: inline-block; font-size: 11px; border: 1px solid #b9dde0; border-radius: 3px; padding: 0 5px;
+        background: #eef8f9; color: #00646e; white-space: nowrap; font-weight: 400; }
+  .vt.out { border-color: #f0dca8; background: #fff8e6; color: #7a5500; }
+  .fd .vt { margin-left: 6px; }
+  select { width: 100%; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font: inherit; background: #fff; }
   .warn { background: #fff4d6; color: #6b4a00; border-radius: 4px; padding: 6px 10px; margin: 8px 0; font-size: 12px; }
 </style>
 </head>
@@ -107,6 +112,11 @@
   <div class="meta" id="meta"></div>
   <h2>検索</h2>
   <input type="search" id="q" placeholder="ファイル名・内容（/ で移動）">
+  <div id="varBox" style="display:none">
+    <h2>ビルドバリアント</h2>
+    <select id="fVar"></select>
+    <div class="desc" id="varHint" style="margin-top:4px"></div>
+  </div>
   <h2>検出ルール <a class="link" id="rulesClear">解除</a></h2>
   <div id="fRules"></div>
   <div class="hint">選ぶと、そのルールで検出されたファイルだけを表示します</div>
@@ -146,10 +156,29 @@ const DATA = /*__STALE_TESTS_DATA__*/null;
 
   FILES.forEach((f, i) => {
     f.id = i;
-    f.cnt = {error: 0, warning: 0, info: 0};
-    f.findings.forEach(x => f.cnt[x.sev]++);
+    f.all = f.findings;
+    f.status0 = f.status;
     f.hay = (f.path + " " + f.module + " " + f.findings.map(x => x.msg + " " + x.code).join(" ")).toLowerCase();
   });
+  // ---------- ビルドバリアント（-1 = すべてのバリアントで判定して合わせた結果）
+  const NV = (META.variants || []).length;
+  let curV = -1;
+  const inV = x => curV < 0 || x.in == null || x.in.includes(curV);
+  // 選んだバリアントでコンパイルされるファイルと、そのバリアントに当てはまる指摘だけにし、状態を数え直す（Python の finalize と同じ）
+  function applyVariant() {
+    FILES.forEach(f => {
+      f.vis = curV < 0 || (f.in == null || f.in.includes(curV));
+      f.findings = curV < 0 ? f.all : f.all.filter(inV);
+      f.cnt = {error: 0, warning: 0, info: 0};
+      f.findings.forEach(x => f.cnt[x.sev]++);
+      if (curV < 0) { f.status = f.status0; return; }
+      const disabled = f.classIgnored || (f.tests && f.ignored >= f.tests);
+      f.status = f.cnt.error ? "broken" : f.cnt.warning ? "suspect" : disabled ? "disabled" : "ok";
+    });
+  }
+  const vtag = (x, title) => curV >= 0 || !x.inLabel ? "" :
+    '<span class="vt' + (x.inLabel === "ビルド外" ? " out" : "") + '" title="' + esc(title) + '">' + esc(x.inLabel) +
+    (x.inLabel === "ビルド外" ? "" : " のみ") + "</span>";
 
   const state = {
     tab: "files",
@@ -182,10 +211,11 @@ const DATA = /*__STALE_TESTS_DATA__*/null;
       render();
     }));
   }
-  function count(fn) { return FILES.filter(fn).length; }
+  function count(fn) { return FILES.filter(f => f.vis && fn(f)).length; }
   function buildSide() {
-    checklist($("#fRules"), META.rules.filter(r => r.files).map(r => ({
-      id: r.id, label: r.label, title: r.desc, n: r.files,
+    checklist($("#fRules"), META.rules.map(r => Object.assign({}, r, {n: count(f => f.findings.some(x => x.rule === r.id))}))
+      .filter(r => r.n || state.rules.has(r.id)).map(r => ({
+      id: r.id, label: r.label, title: r.desc, n: r.n,
       pre: '<span class="sev sev-' + r.sev + '">' + SEV_LABEL[r.sev] + "</span>"})), state.rules);
     checklist($("#fKinds"), Object.keys(KIND_LABEL).map(k => ({id: k, label: KIND_LABEL[k], n: count(f => f.kind === k)})), state.kinds);
     checklist($("#fSets"), Object.keys(SETKIND_LABEL).map(k => ({id: k, label: SETKIND_LABEL[k], n: count(f => f.setKind === k)}))
@@ -197,6 +227,7 @@ const DATA = /*__STALE_TESTS_DATA__*/null;
 
   // ---------- 絞り込み ----------
   function baseFilter(f) {
+    if (!f.vis) return false;
     if (!state.kinds.has(f.kind) || !state.setKinds.has(f.setKind) || !state.modules.has(f.module)) return false;
     if (state.setFilter && (f.module !== state.setFilter.module || f.set !== state.setFilter.set)) return false;
     if (state.rules.size && !f.findings.some(x => state.rules.has(x.rule))) return false;
@@ -266,6 +297,7 @@ const DATA = /*__STALE_TESTS_DATA__*/null;
       html += '<tr class="row' + (open ? " open" : "") + '" data-id="' + f.id + '"><td><span class="badge st-' + f.status + '">' +
         esc(STATUS[f.status].label) + "</span>" + (f.disabled && f.status !== "disabled" ? ' <span class="badge st-disabled">無効化</span>' : "") +
         '</td><td><div class="p">' + hl(name) + (f.kind === "helper" ? ' <span class="kind">ヘルパー</span>' : "") +
+        " " + vtag(f, "このテストがコンパイルされるバリアント") +
         '</div><div class="sub">' + esc(f.module) + " / " + esc(f.set) + " — " + hl(f.path) + "</div></td>" +
         '<td class="num">' + (f.kotest ? "Kotest" : f.tests) + (f.ignored ? '<div class="sub">無効 ' + f.ignored + "</div>" : "") + "</td>" +
         '<td><div class="counts">' + (counts || '<span class="sub">なし</span>') + "</div></td>" +
@@ -278,7 +310,7 @@ const DATA = /*__STALE_TESTS_DATA__*/null;
     if (!list.length) return '<div class="sub">検出されたものはありません</div>';
     return list.map(x => '<div class="fd"><span class="sev sev-' + x.sev + '">' + SEV_LABEL[x.sev] + '</span><span class="rl" title="' +
       esc(RULES[x.rule].desc) + '">' + esc(RULES[x.rule].label) + '</span><span class="ln">' + (x.line ? "L" + x.line : "") + "</span><span>" +
-      hl(x.msg) + "</span>" + (x.code ? "<code>" + hl(x.code) + "</code>" : "") + "</div>").join("");
+      hl(x.msg) + vtag(x, "この指摘が当てはまるバリアント") + "</span>" + (x.code ? "<code>" + hl(x.code) + "</code>" : "") + "</div>").join("");
   }
   function gitHtml(f) {
     if (!META.git) return "";
@@ -374,12 +406,15 @@ const DATA = /*__STALE_TESTS_DATA__*/null;
   // ---------- CSV ----------
   function exportCsv() {
     const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-    const lines = [["状態", "種類", "モジュール", "ソースセット", "ファイル", "テスト数", "重要度", "ルール", "行", "内容", "コード"].map(q).join(",")];
+    const lines = [["状態", "種類", "モジュール", "ソースセット", "ファイル", "テスト数", "重要度", "ルール", "行", "内容", "コード",
+                    "コンパイルされるバリアント", "指摘が当てはまるバリアント"].map(q).join(",")];
     for (const f of visibleFiles()) {
       const head = [STATUS[f.status].label, f.kind === "test" ? "テスト" : "ヘルパー", f.module, f.set, f.path, f.tests];
+      const fin = curV >= 0 ? META.variants[curV] : (f.inLabel || "すべて");
       const list = f.findings.length ? f.findings : [null];
       for (const x of list) {
-        lines.push(head.concat(x ? [SEV_LABEL[x.sev], RULES[x.rule].label, x.line || "", x.msg, x.code] : ["", "", "", "", ""]).map(q).join(","));
+        lines.push(head.concat(x ? [SEV_LABEL[x.sev], RULES[x.rule].label, x.line || "", x.msg, x.code, fin, curV >= 0 ? "" : (x.inLabel || "")]
+                                 : ["", "", "", "", "", fin, ""]).map(q).join(","));
       }
     }
     const blob = new Blob(["\ufeff" + lines.join("\r\n")], {type: "text/csv"});
@@ -390,6 +425,21 @@ const DATA = /*__STALE_TESTS_DATA__*/null;
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  if (META.variant) {
+    $("#varBox").style.display = "";
+    $("#fVar").outerHTML = "<div><code>" + esc(META.variant) + "</code></div>";
+    $("#varHint").textContent = "このバリアントでコンパイルされるテストを、このバリアントで判定しました（--variant）。";
+  } else if (NV > 1) {
+    $("#varBox").style.display = "";
+    $("#fVar").innerHTML = '<option value="-1">すべてのバリアント（' + NV + " 個）</option>" +
+      META.variants.map((v, i) => '<option value="' + i + '">' + esc(v) + "</option>").join("");
+    const hint = () => { $("#varHint").textContent = curV < 0
+      ? "バリアントごとに判定して合わせた結果です。一部のバリアントだけに当てはまるものには、そのバリアントを付けます。"
+      : "このバリアントでコンパイルされるテストと、このバリアントに当てはまる指摘だけを表示します。"; };
+    hint();
+    $("#fVar").addEventListener("change", e => { curV = +e.target.value; hint(); applyVariant(); buildSide(); render(); });
+  }
+  applyVariant();
   buildSide();
   render();
 })();

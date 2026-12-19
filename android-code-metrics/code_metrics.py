@@ -10,10 +10,17 @@ android-code-metrics: Android プロジェクトの Kotlin / Java コードの�
 - 閾値の既定値は detekt の既定値に合わせている（--max-* で変更可）
 - @Composable 関数のネストと引数の数は、緩めた Compose 用の閾値で判定する
 - --compare で前回の --json と比べ、改善の進み具合を表示する
+- ビルドバリアント（フレーバー × ビルドタイプ）を考慮する（android-common を使う）
+  - 各ファイルに、ソースセットと、含まれるバリアントを付ける
+  - どのバリアントにも入らない場所（登録されていない src/old など）は「ビルド外」として、合計に含めない
+  - フレーバーごとの同じ名前のファイルは、それぞれ保守するコードとして合計に含め、
+    一部のバリアントだけのコード行と、バリアントごとのコード行を別に示す
+  - --variant で、そのバリアントに入るファイルだけを計測する
 
 使い方:
     python3 code_metrics.py <プロジェクトのルート> [-o 出力.html] [--json 出力.json]
-                            [--compare 前回.json] [--csv 関数.csv] [--csv-files ファイル.csv] ...
+                            [--compare 前回.json] [--csv 関数.csv] [--csv-files ファイル.csv]
+                            [--variant NAME] [--list-variants] ...
 """
 import argparse
 import bisect
@@ -30,6 +37,12 @@ from collections import Counter, OrderedDict
 
 TOOL_NAME = "android-code-metrics"
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+try:
+    import android_variants as av
+except ImportError:  # pragma: no cover
+    raise SystemExit("android-common/android_variants.py が見つかりません。"
+                     "android-code-metrics と android-common を同じディレクトリに置いてください。")
 TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 DATA_MARKER = "/*__METRICS_DATA__*/null"
 
@@ -54,9 +67,8 @@ LIMIT_LABELS = OrderedDict([
 # 関数ごとの閾値の判定に使うキー（@Composable 関数では Compose 用の閾値に置き換える）
 COMPOSE_LIMIT_KEYS = {"nesting": "composeNesting", "params": "composeParams"}
 
-ALWAYS_SKIP_DIRS = {".git", ".gradle", ".idea", ".kotlin", ".cxx", ".externalNativeBuild",
-                    "node_modules", ".svn", ".hg", "__pycache__"}
-OUTSIDE_SRC_SKIP_DIRS = {"build", "out", "generated", "intermediates"}
+ALWAYS_SKIP_DIRS = av.ALWAYS_SKIP_DIRS
+OUTSIDE_SRC_SKIP_DIRS = set(av.OUTSIDE_SRC_SKIP_DIRS) | {"intermediates"}
 
 
 # ---------------------------------------------------------------------------
@@ -672,21 +684,8 @@ def analyze_source(src, kotlin):
 # ---------------------------------------------------------------------------
 # プロジェクト走査
 # ---------------------------------------------------------------------------
-def source_set_of(rel):
-    parts = rel.split("/")
-    if "src" in parts:
-        i = parts.index("src")
-        if i + 1 < len(parts) - 1:
-            return parts[i + 1]
-    return ""
-
-
-def is_test_source_set(ss):
-    return "test" in ss.lower()
-
-
-def find_files(root, include_tests, excludes):
-    module_dirs = set()
+def find_files(root, include_tests, excludes, index):
+    """[(絶対パス, 相対パス, 言語, [SourceLocation, ...])]。テスト用のソースセットは include_tests のときだけ。"""
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
@@ -703,8 +702,6 @@ def find_files(root, include_tests, excludes):
                 continue
             keep.append(d)
         dirnames[:] = sorted(keep)
-        if any(f in ("build.gradle", "build.gradle.kts") for f in filenames):
-            module_dirs.add("/".join(parts))
         for f in sorted(filenames):
             if f.endswith(".kt"):
                 lang = "kotlin"
@@ -715,20 +712,65 @@ def find_files(root, include_tests, excludes):
             rel = "/".join(parts + [f])
             if any(fnmatch.fnmatch(rel, pat) for pat in excludes):
                 continue
-            ss = source_set_of(rel)
-            if not include_tests and is_test_source_set(ss):
+            locs = index.classify_all(rel)
+            if not include_tests and any(loc.is_test for loc in locs):
                 continue
-            files.append((os.path.join(dirpath, f), rel, lang, ss))
-    return files, module_dirs
+            files.append((os.path.join(dirpath, f), rel, lang, locs))
+    return files
 
 
-def module_of(rel, module_dirs):
-    parts = rel.split("/")
-    for k in range(len(parts) - 1, -1, -1):
-        cand = "/".join(parts[:k])
-        if cand in module_dirs:
-            return ":" + cand.replace("/", ":") if cand else ":"
-    return "(no-gradle)"
+SET_KINDS = ("main", "test", "androidTest", "testFixtures")
+
+
+def ctx_of(loc):
+    """(モジュールの相対ディレクトリ, ソースセット名)。どのソースセットにも属さなければ "?<名前>"。"""
+    return (loc.module, loc.source_set or "?" + (loc.dir_name or ""))
+
+
+def plan_masks(modules, ctxs, warnings):
+    """(バリアントの並び [(名前, フレーバー, ビルドタイプ)], コンテキスト → 含まれるバリアントのビットマスク)。
+    Gradle を読めないときは、すべての場所を 1 つの仮のバリアントに含める（従来どおりすべてを数える）。"""
+    plans, notes = av.variant_plans(modules)
+    for n in notes:
+        warnings.append("バリアントの対応を決められません: " + n)
+    variants = [(name, flavors, bt) for name, flavors, bt, _ in plans]
+    fallback = plans[0][3] is None
+    if fallback and ctxs:
+        warnings.append("ビルドバリアントを読み取れなかったため、すべての場所のファイルを数えました")
+    mask = {}
+    for ctx in ctxs:
+        mrel, name = ctx
+        m = 0
+        for v, (_, _, _, sets) in enumerate(plans):
+            if fallback or (not name.startswith("?") and mrel in sets and any(name in sets[mrel][k] for k in SET_KINDS)):
+                m |= 1 << v
+        mask[ctx] = m
+    return variants, mask
+
+
+def module_name(modules, rel, root):
+    if rel == "" and not any(os.path.isfile(os.path.join(root, g)) for g in ("build.gradle", "build.gradle.kts")):
+        return "(no-gradle)"   # Gradle のない構成（従来と同じ表示）
+    return av.module_label(modules, rel)
+
+
+def mask_list(m, all_mask, n):
+    """ビットマスク → バリアントの添字のリスト（すべてなら None）。"""
+    if m == all_mask:
+        return None
+    return [i for i in range(n) if m >> i & 1]
+
+
+def mask_label(m, all_mask, variants):
+    """「free × dev のみ」のような説明（すべてなら ""、どれにも入らなければ「ビルド外」）。"""
+    if m == all_mask:
+        return ""
+    if not m:
+        return OUTSIDE_LABEL
+    return av.describe_variant_set([i for i in range(len(variants)) if m >> i & 1], variants) + " のみ"
+
+
+OUTSIDE_LABEL = "ビルド外"
 
 
 def read_text(path):
@@ -780,17 +822,40 @@ def compute_totals(files, functions, classes, limits):
     return t
 
 
-def run_scan(root, include_tests, excludes, limits, verbose=True):
+def run_scan(root, include_tests, excludes, limits, verbose=True, variant=None):
     t0 = time.time()
-    found, module_dirs = find_files(root, include_tests, excludes)
+    av_modules = av.find_modules(root, excludes)
+    index = av.SourceSetIndex(root, av_modules)
+    if variant:
+        av.variant_plans(av_modules, variant)   # 見つからないバリアント名なら VariantError
+    found = find_files(root, include_tests, excludes, index)
+    warnings = []
+    ctxs = sorted({ctx_of(loc) for _, _, _, locs in found for loc in locs}, key=lambda c: (c[0] or "", c[1]))
+    variants, ctx_mask = plan_masks(av_modules, ctxs, warnings)
+    nv = len(variants)
+    all_mask = (1 << nv) - 1
+    masks = []
+    for _, _, _, locs in found:
+        m = 0
+        for loc in locs:
+            m |= ctx_mask[ctx_of(loc)]
+        masks.append(m)
+    sel = None
+    if variant:
+        # 「ビルド外」かどうかはすべてのバリアントで決めてから、選んだバリアントに入るファイルだけにする
+        sel = [v[0] for v in variants].index(variant)
+        keep = [i for i, m in enumerate(masks) if m >> sel & 1]
+        found = [found[i] for i in keep]
+        masks = [1] * len(keep)
+        variants, nv, all_mask = [variants[sel]], 1, 1
     if verbose:
         langs = Counter(l for _, _, l, _ in found)
         print("対象ファイル: %d 件 (Kotlin %d, Java %d)" % (len(found), langs["kotlin"], langs["java"]),
               file=sys.stderr)
-    modules = sorted({module_of(rel, module_dirs) for _, rel, _, _ in found})
+    modules = sorted({module_name(av_modules, locs[0].module, root) for _, _, _, locs in found})
     module_index = {m: i for i, m in enumerate(modules)}
-    files, functions, classes, warnings = [], [], [], []
-    for n, (path, rel, lang, ss) in enumerate(found, 1):
+    files, functions, classes = [], [], []
+    for n, ((path, rel, lang, locs), m) in enumerate(zip(found, masks), 1):
         if verbose and n % 500 == 0:
             print("  %d / %d ファイル..." % (n, len(found)), file=sys.stderr)
         try:
@@ -800,9 +865,11 @@ def run_scan(root, include_tests, excludes, limits, verbose=True):
             warnings.append("%s を解析できませんでした（%s）" % (rel, e.__class__.__name__))
             continue
         fi = len(files)
-        files.append(OrderedDict([("path", rel), ("module", module_index[module_of(rel, module_dirs)]),
-                                  ("sourceSet", ss), ("test", is_test_source_set(ss)), ("language", lang),
-                                  ("package", pkg)] + list(lines.items())))
+        files.append(OrderedDict([("path", rel), ("module", module_index[module_name(av_modules, locs[0].module, root)]),
+                                  ("sourceSet", locs[0].label), ("test", any(loc.is_test for loc in locs)),
+                                  ("language", lang), ("package", pkg)] + list(lines.items()) +
+                                 [("in", mask_list(m, all_mask, nv)), ("inLabel", mask_label(m, all_mask, variants)),
+                                  ("outside", not m)]))
         for f in fns:
             f["file"] = fi
             functions.append(f)
@@ -810,16 +877,23 @@ def run_scan(root, include_tests, excludes, limits, verbose=True):
             c["file"] = fi
             classes.append(c)
 
-    def prod(items):
-        return [x for x in items if not files[x["file"]]["test"]]
+    def counted(f):
+        """合計に数えるファイル（テスト以外で、ビルドに入るもの）。"""
+        return not f["test"] and not f["outside"]
 
-    prod_files = [f for f in files if not f["test"]]
+    def prod(items):
+        return [x for x in items if counted(files[x["file"]])]
+
+    prod_files = [f for f in files if counted(f)]
     totals = compute_totals(prod_files, prod(functions), prod(classes), limits)
-    totals["testCodeLines"] = sum(f["code"] for f in files if f["test"])
+    totals["testCodeLines"] = sum(f["code"] for f in files if f["test"] and not f["outside"])
+    totals["outsideFiles"] = sum(1 for f in files if f["outside"])
+    totals["outsideCodeLines"] = sum(f["code"] for f in files if f["outside"])
+    totals["variantSpecificCodeLines"] = sum(f["code"] for f in prod_files if f["in"] is not None)
     by_module = []
     for mi, name in enumerate(modules):
         mf = [f for f in prod_files if f["module"] == mi]
-        fidx = {i for i, f in enumerate(files) if f["module"] == mi and not f["test"]}
+        fidx = {i for i, f in enumerate(files) if f["module"] == mi and counted(f)}
         mt = compute_totals(mf, [f for f in functions if f["file"] in fidx],
                             [c for c in classes if c["file"] in fidx], limits)
         by_module.append(OrderedDict([("name", name)] + list(mt.items())))
@@ -833,9 +907,12 @@ def run_scan(root, include_tests, excludes, limits, verbose=True):
             "excludes": excludes,
             "elapsed": round(time.time() - t0, 2),
             "warnings": warnings,
+            "variants": [v[0] for v in variants],
+            "variant": variant,
         },
         "limits": dict(limits),
         "totals": totals,
+        "variantTotals": variant_totals(files, masks_of(files, variants), variants),
         "modules": modules,
         "moduleTotals": by_module,
         "files": files,
@@ -847,6 +924,41 @@ def run_scan(root, include_tests, excludes, limits, verbose=True):
         print("関数: %d 件 / クラス: %d 件 (%.1f 秒)" % (len(functions), len(classes), time.time() - t0),
               file=sys.stderr)
     return data
+
+
+def masks_of(files, variants):
+    """files の in（添字のリスト / None）をビットマスクに戻す。"""
+    all_mask = (1 << len(variants)) - 1
+    out = []
+    for f in files:
+        if f["in"] is None:
+            out.append(all_mask)
+        else:
+            m = 0
+            for i in f["in"]:
+                m |= 1 << i
+            out.append(m)
+    return out
+
+
+def variant_totals(files, masks, variants):
+    """バリアントごとの、テスト以外のファイル数とコード行（同じ組み合わせのファイルはまとめて足す）。"""
+    by_mask = {}
+    for f, m in zip(files, masks):
+        if f["test"] or not m:
+            continue
+        s = by_mask.setdefault(m, [0, 0])
+        s[0] += 1
+        s[1] += f["code"]
+    out = []
+    for v, (name, _, _) in enumerate(variants):
+        nf = nc = 0
+        for m, (a, b) in by_mask.items():
+            if m >> v & 1:
+                nf += a
+                nc += b
+        out.append(OrderedDict([("name", name), ("files", nf), ("codeLines", nc)]))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -863,6 +975,9 @@ def load_baseline(path):
         "limits": prev.get("limits", {}),
         "totals": prev["totals"],
         "modules": {m["name"]: m for m in prev.get("modules", [])},
+        # 前回の版がビルドバリアントを考慮していたか（していなければ、ビルド外のファイルも合計に含まれている）
+        "variantAware": "variants" in prev.get("meta", {}),
+        "variant": prev.get("meta", {}).get("variant"),
     }
 
 
@@ -873,14 +988,15 @@ def html_data(data):
     """HTML に埋め込む、キーを短くしたデータ。"""
     files = [{"p": f["path"], "m": f["module"], "s": f["sourceSet"], "t": f["test"],
               "k": "kt" if f["language"] == "kotlin" else "java", "pkg": f["package"],
-              "n": f["lines"], "c": f["code"], "cm": f["comment"], "b": f["blank"]} for f in data["files"]]
+              "n": f["lines"], "c": f["code"], "cm": f["comment"], "b": f["blank"],
+              "v": f["in"], "vl": f["inLabel"]} for f in data["files"]]
     fns = [[f["file"], f["class"], f["name"], f["line"], f["endLine"], f["lines"], f["complexity"],
             f["nesting"], f["params"], int(f["composable"])] for f in data["functions"]]
     clss = [[c["file"], c["name"], c["kind"], c["line"], c["endLine"], c["lines"], c["functions"],
              c["complexity"], c["maxComplexity"]] for c in data["classes"]]
     return {"meta": data["meta"], "limits": data["limits"], "modules": data["modules"],
-            "totals": data["totals"], "files": files, "functions": fns, "classes": clss,
-            "baseline": data["baseline"]}
+            "totals": data["totals"], "variantTotals": data["variantTotals"], "files": files,
+            "functions": fns, "classes": clss, "baseline": data["baseline"]}
 
 
 def write_html(data, out_path):
@@ -905,6 +1021,7 @@ def readable_functions(data):
             ("endLine", fn["endLine"]), ("lines", fn["lines"]), ("complexity", fn["complexity"]),
             ("nesting", fn["nesting"]), ("params", fn["params"]), ("composable", int(fn["composable"])),
             ("over", " ".join(LIMIT_LABELS[k] for k in over_flags(fn, data["limits"]))),
+            ("variants", f["inLabel"]),
         ])
 
 
@@ -916,7 +1033,7 @@ def readable_classes(data):
             ("module", modules[f["module"]]), ("sourceSet", f["sourceSet"]), ("file", f["path"]),
             ("class", c["name"]), ("kind", c["kind"]), ("line", c["line"]), ("endLine", c["endLine"]),
             ("lines", c["lines"]), ("functions", c["functions"]), ("complexity", c["complexity"]),
-            ("maxComplexity", c["maxComplexity"]),
+            ("maxComplexity", c["maxComplexity"]), ("variants", f["inLabel"]),
         ])
 
 
@@ -935,11 +1052,13 @@ def readable_files(data):
             ("language", f["language"]), ("file", f["path"]), ("package", f["package"]),
             ("lines", f["lines"]), ("code", f["code"]), ("comment", f["comment"]), ("blank", f["blank"]),
             ("functions", s[0]), ("maxComplexity", s[1]), ("sumComplexity", s[2]), ("overFunctions", s[3]),
+            ("variants", f["inLabel"]),
+            ("in", None if f["in"] is None else [data["meta"]["variants"][i] for i in f["in"]]),
         ])
 
 
 def write_csv(rows, out_path):
-    rows = list(rows)
+    rows = [OrderedDict((k, v) for k, v in r.items() if k != "in") for r in rows]
     with open(out_path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         if rows:
@@ -954,6 +1073,7 @@ def write_json(data, out_path):
         ("limits", data["limits"]),
         ("totals", data["totals"]),
         ("modules", data["moduleTotals"]),
+        ("variantTotals", data["variantTotals"]),
         ("files", list(readable_files(data))),
         ("classes", list(readable_classes(data))),
         ("functions", list(readable_functions(data))),
@@ -995,7 +1115,7 @@ def print_summary(data, out=None):
         print("  %s%8s%s" % (_pad(label, 28), value, extra), file=out)
 
     print("", file=out)
-    print("== 規模（テストコードを除く） ==", file=out)
+    print("== 規模（テストコードとビルド外のファイルを除く） ==", file=out)
     row("ファイル", t["files"], "%s (Kotlin %d / Java %d)" % (
         _fmt_delta(t["files"], bt.get("files")), t["kotlinFiles"], t["javaFiles"]))
     row("コード行", t["codeLines"], "%s (Kotlin %d%% / Java %d%%)" % (
@@ -1003,6 +1123,18 @@ def print_summary(data, out=None):
         round(100.0 * t["kotlinCodeLines"] / code), round(100.0 * t["javaCodeLines"] / code)))
     row("  うち Java", t["javaCodeLines"], _fmt_delta(t["javaCodeLines"], bt.get("javaCodeLines")))
     row("テストのコード行", t["testCodeLines"])
+    vt = data.get("variantTotals") or []
+    if data["meta"].get("variant"):
+        row("バリアント", data["meta"]["variant"], "（このバリアントに入るファイルだけ）")
+    elif len(vt) > 1:
+        row("  うち一部のバリアントだけ", t["variantSpecificCodeLines"],
+            "（フレーバー・ビルドタイプのソースセット）")
+        lo = min(vt, key=lambda x: x["codeLines"])
+        hi = max(vt, key=lambda x: x["codeLines"])
+        row("バリアントごとのコード行", "%d〜%d" % (lo["codeLines"], hi["codeLines"]),
+            " (%s 〜 %s / %d バリアント)" % (lo["name"], hi["name"], len(vt)))
+    if t["outsideFiles"]:
+        row("ビルド外（合計に含めない）", t["outsideCodeLines"], " (%d ファイル)" % t["outsideFiles"])
     row("関数", t["functions"], _fmt_delta(t["functions"], bt.get("functions")))
     if t["composableFunctions"]:
         row("  うち @Composable", t["composableFunctions"],
@@ -1019,8 +1151,11 @@ def print_summary(data, out=None):
         row(label, t[key], _fmt_delta(t[key], bt.get(key)))
     if base and not same_limits(base.get("limits"), lim):
         print("  ※ 前回と閾値が異なるため、閾値を超える数の増減は単純に比べられません", file=out)
+    for note in compare_notes(data):
+        print("  ※ " + note, file=out)
 
-    prod = [f for f in data["functions"] if not data["files"][f["file"]]["test"]]
+    prod = [f for f in data["functions"] if not data["files"][f["file"]]["test"]
+            and not data["files"][f["file"]]["outside"]]
     top = sorted(prod, key=lambda f: (-f["complexity"], -f["lines"]))[:10]
     if top:
         print("== 複雑度の高い関数（複雑度・コード行数） ==", file=out)
@@ -1030,6 +1165,21 @@ def print_summary(data, out=None):
                                          data["files"][f["file"]]["path"], f["line"]), file=out)
     for w in data["meta"]["warnings"]:
         print("警告: " + w, file=out)
+
+
+def compare_notes(data):
+    """前回と数え方が違うときの注意。"""
+    base = data.get("baseline")
+    if not base:
+        return []
+    notes = []
+    if not base.get("variantAware") and data["totals"]["outsideFiles"]:
+        notes.append("前回の結果はビルド外のファイル（%d ファイル）も合計に含めていたため、増減にその分が含まれます"
+                     % data["totals"]["outsideFiles"])
+    if base.get("variantAware") and base.get("variant") != data["meta"].get("variant"):
+        notes.append("前回と解析したバリアントが異なります（前回: %s / 今回: %s）"
+                     % (base.get("variant") or "すべて", data["meta"].get("variant") or "すべて"))
+    return notes
 
 
 def positive_int(s):
@@ -1050,6 +1200,10 @@ def main(argv=None):
     ap.add_argument("--csv-files", metavar="PATH", help="ファイルごとの計測結果を CSV でも出力する場合のパス")
     ap.add_argument("--exclude-tests", action="store_true",
                     help="src/test, src/androidTest などテスト用のソースセットを除外する")
+    ap.add_argument("--variant", metavar="NAME",
+                    help="このビルドバリアント（例: freeDebug）に入るファイルだけを計測する。"
+                         "既定はすべてのバリアントのファイルを数え、どのバリアントに入るかを付ける")
+    ap.add_argument("--list-variants", action="store_true", help="ビルドバリアントの一覧を表示して終了する")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                     help="除外するパス（ルートからの相対, glob）。複数指定可。例: '*/legacy/*'")
     for key, opt, help_ in (
@@ -1067,6 +1221,10 @@ def main(argv=None):
     if not os.path.isdir(args.project):
         ap.error("ディレクトリが見つかりません: %s" % args.project)
     limits = OrderedDict((k, getattr(args, k)) for k in DEFAULT_LIMITS)
+    if args.list_variants:
+        lines = av.describe_variants(av.find_modules(args.project, args.exclude))
+        print("\n".join(lines) if lines else "ビルドバリアントが見つかりません（Gradle の android { } を読み取れません）")
+        return 0
 
     baseline = None
     if args.compare:
@@ -1075,7 +1233,12 @@ def main(argv=None):
         except (OSError, ValueError, KeyError) as e:
             ap.error("--compare を読み込めません: %s" % e)
 
-    data = run_scan(args.project, not args.exclude_tests, args.exclude, limits, verbose=not args.quiet)
+    try:
+        data = run_scan(args.project, not args.exclude_tests, args.exclude, limits, verbose=not args.quiet,
+                        variant=args.variant)
+    except av.VariantError as e:
+        print("エラー: %s" % e, file=sys.stderr)
+        return 2
     data["baseline"] = baseline
     if args.title:
         data["meta"]["title"] = args.title

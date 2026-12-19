@@ -1,0 +1,14 @@
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.example.lib'
+    compileSdkVersion 34
+
+    flavorDimensions "tier", "store"
+    productFlavors {
+        free { dimension "tier" }
+        paid { dimension "tier" }
+        google { dimension "store" }
+        amazon { dimension "store" }
+    }
+}

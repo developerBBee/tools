@@ -9,6 +9,7 @@
     --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3;
     --text: #191919; --text2: #666666; --accent: #2370cd;
     --unused: #c62828; --indirect: #d96c00; --test: #6a4ce2; --dynamic: #2370cd; --kept: #7a7a7a; --used: #008a17;
+    --unknown: #8a6d00; --other: #00838f;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
@@ -37,6 +38,11 @@
   .st.unused { background: var(--unused); } .st.indirect { background: var(--indirect); }
   .st.test { background: var(--test); } .st.dynamic { background: var(--dynamic); }
   .st.kept { background: var(--kept); } .st.used { background: var(--used); }
+  .st.unknown { background: var(--unknown); } .st.other { background: var(--other); }
+  .vt { display: inline-block; font-size: 11px; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px;
+        color: var(--text2); white-space: nowrap; }
+  td .st { white-space: normal; }
+  .vt.warn { border-color: #f0dca8; background: #fff8e6; color: #7a5500; }
 
   #top { padding: 12px 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
   #cards { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -48,6 +54,7 @@
   .card.unused { border-top-color: var(--unused); } .card.indirect { border-top-color: var(--indirect); }
   .card.test { border-top-color: var(--test); } .card.dynamic { border-top-color: var(--dynamic); }
   .card.kept { border-top-color: var(--kept); } .card.used { border-top-color: var(--used); }
+  .card.unknown { border-top-color: var(--unknown); } .card.other { border-top-color: var(--other); }
   .card.size { cursor: default; border-top-color: var(--text); }
   #tabs { display: flex; gap: 2px; margin-top: 10px; }
   #tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
@@ -96,6 +103,9 @@
 
   <h2>検索</h2>
   <input type="search" id="q" placeholder="名前・パス（/ で移動）">
+  <h2>ビルドバリアント</h2>
+  <select id="fVar"></select>
+  <div class="hint" id="varHint"></div>
   <h2>種類</h2>
   <select id="fType"></select>
   <h2>モジュール</h2>
@@ -110,9 +120,11 @@
   <h2>状態の意味</h2>
   <div class="hint" style="line-height:1.8">
     <div><span class="st unused">未使用</span> どこからも参照されていない</div>
-    <div><span class="st indirect">未使用のリソースからのみ参照</span> 参照元も未使用。参照元と一緒に削除できる</div>
+    <div><span class="st indirect">使われない定義からのみ参照</span> 参照元が未使用のリソースか、フレーバーなどで上書きされた定義だけ。参照元と一緒に削除できる</div>
+    <div><span class="st unknown">ビルド外からのみ参照</span> どのバリアントのソースセットにも入らない場所（src/old など）からだけ参照。その場所がビルドに入らないことを確かめてから削除する</div>
     <div><span class="st test">テストからのみ参照</span> 本番のコードからは使われていない</div>
     <div><span class="st dynamic">動的参照の可能性</span> getIdentifier で、名前の文字列から参照されている可能性がある</div>
+    <div><span class="st other">ほかのバリアントで使用</span> 選んだバリアントでは使われないが、ほかのバリアントで使われている。削除しない</div>
     <div><span class="st kept">除外指定</span> tools:ignore / tools:keep / --keep で除外</div>
     <div><span class="st used">使用中</span> 「使用中」のカードで表示できます</div>
   </div>
@@ -142,7 +154,9 @@ const DATA = /*__UNUSED_DATA__*/null;
   const ST_LABEL = Object.fromEntries(DATA.statuses.map(s => [s.id, s.label]));
   const res = DATA.resources, files = DATA.files, modules = DATA.modules, meta = DATA.meta;
   const PAGE = 500;
-  const CANDIDATES = ["unused", "indirect", "test", "dynamic"];
+  const CANDIDATES = ["unused", "indirect", "unknown", "test", "dynamic"];
+  const VARIANTS = meta.variants || [];
+  const LOC_NOTES = DATA.locNotes || {};
   res.forEach((r, i) => {
     r.i = i;
     r.size = r.locs.reduce((a, l) => a + l[3], 0);
@@ -152,6 +166,7 @@ const DATA = /*__UNUSED_DATA__*/null;
 
   const st = {
     tab: "list", show: new Set(CANDIDATES), type: "", mod: "", q: "", sel: null, limit: PAGE,
+    variant: meta.variant ? String(VARIANTS.indexOf(meta.variant)) : "",
     sort: { list: ["status", 1], types: ["cand", -1], modules: ["cand", -1] },
   };
 
@@ -166,11 +181,34 @@ const DATA = /*__UNUSED_DATA__*/null;
   const sc = meta.scanned || {};
   $("meta").innerHTML = esc(meta.generated) + " 生成<br>" +
     `リソース ${res.length.toLocaleString()} 件・コード ${((sc.kotlin || 0) + (sc.java || 0)).toLocaleString()} ファイル` +
+    `<br>バリアント ${(meta.variants || []).length} 個` + (meta.variant ? `（基準: ${esc(meta.variant)}）` : "") +
+    (meta.shadowed ? `<br>上書きされて使われない定義: ${meta.shadowed} 箇所` : "") +
     (meta.dynamicSites.length ? `<br>getIdentifier: ${meta.dynamicSites.length} 箇所` : "") +
     (meta.keepPatterns.length ? `<br>除外パターン: ${meta.keepPatterns.length} 件` : "") +
     (meta.warnings.length ? `<div class="note">${meta.warnings.map(esc).join("<br>")}</div>` : "");
 
   const types = [...new Set(res.map(r => r.t))].sort();
+
+  // ---- バリアント -----------------------------------------------------------
+  // r.uv: 使われているバリアントの添字、r.s0: どのバリアントでも使われていないときの状態
+  function applyVariant() {
+    const v = st.variant === "" ? null : +st.variant;
+    for (const r of res) {
+      if (r.keep) r.s = "kept";
+      else if (r.uv.length && (v === null || r.uv.includes(v))) r.s = "used";
+      else if (r.uv.length) r.s = "other";
+      else r.s = r.s0;
+    }
+    $("varHint").textContent = v === null
+      ? `${VARIANTS.length} 個のバリアントをそれぞれ判定して合わせています。どのバリアントでも使われないものだけが「未使用」です。`
+      : `${VARIANTS[v]} で使われているかで判定しています。ほかのバリアントでだけ使われているものは「ほかのバリアントで使用」です。`;
+  }
+  const usedIn = r => !r.uv.length ? "" : r.pv ? r.pv + " のみ" : "すべて";
+  $("fVar").innerHTML = `<option value="">すべてのバリアント（${VARIANTS.length}）</option>` +
+    VARIANTS.map((n, i) => `<option value="${i}">${esc(n)}</option>`).join("");
+  $("fVar").value = st.variant;
+  if (st.variant !== "") st.show.add("other");
+  applyVariant();
 
   // ---- 絞り込み -------------------------------------------------------------
   function match(r, skip) {
@@ -255,7 +293,7 @@ const DATA = /*__UNUSED_DATA__*/null;
     const rows = cur.slice(0, st.limit).map(r => {
       const l = r.locs[0];
       return `<tr class="clickable${st.sel === r.i ? " sel" : ""}" data-res="${r.i}">
-        <td>${badge(r.s)}</td><td class="dim">${esc(r.t)}</td><td class="mono" style="word-break:normal;white-space:nowrap">${esc(r.n)}</td>
+        <td>${badge(r.s)}</td><td class="dim">${esc(r.t)}</td><td class="mono" style="word-break:normal;white-space:nowrap">${esc(r.n)}${r.pv ? `<br><span class="vt" title="使われるバリアント">${esc(r.pv)} のみ</span>` : ""}</td>
         <td class="num">${r.locs.length}</td><td class="num">${size(r.size)}</td>
         <td class="num">${r.inc.length || ""}</td>
         <td class="dim">${[...r.mods].map(m => esc(modules[m])).join(", ")}</td>
@@ -297,17 +335,22 @@ const DATA = /*__UNUSED_DATA__*/null;
   }
 
   const STATUS_NOTE = {
-    unused: "コード・Manifest・Gradle・他のリソースのどこからも参照されていません。",
-    indirect: "参照しているのは未使用のリソースだけです。参照元と一緒に削除できます。",
+    unused: "どのバリアントでも、コード・Manifest・Gradle・他のリソースのどこからも参照されていません。",
+    indirect: "参照しているのは、未使用のリソースか、フレーバーなどで上書きされて使われない定義だけです。参照元と一緒に削除できます。",
+    unknown: "参照しているのは、どのバリアントのソースセットにも含まれない場所（src/old や、アプリが使わないライブラリのフレーバーなど）だけです。その場所がビルドに含まれないことを確かめてから削除してください。Gradle の設定を読み取れていない可能性もあります。",
+    other: "選んだバリアントでは使われていませんが、ほかのバリアントで使われています。削除しないでください。",
     test: "テスト用のソースセット（test / androidTest）からだけ参照されています。本番では使われていません。",
     dynamic: "getIdentifier などで、名前の文字列から参照されている可能性があります。削除する前に、コードの該当箇所を確認してください。",
     kept: "除外が指定されているため、未使用の候補から外しています。",
     used: "使用中です。",
   };
 
-  function locLi(fid, line, extra) {
-    const p = files[fid].p + (line ? ":" + line : "");
-    return `<li><span class="grow path">${esc(p)}${extra ? ` <span class="dim">${esc(extra)}</span>` : ""}</span>
+  function locLi(fid, line, extra, note) {
+    const f = files[fid];
+    const p = f.p + (line ? ":" + line : "");
+    const tags = (f.s ? ` <span class="vt${f.u ? " warn" : ""}" title="${f.u ? "どのバリアントのソースセットにも含まれない場所" : "ソースセット"}">${esc(f.s)}${f.u ? "（ビルド外）" : ""}</span>` : "") +
+      (note ? ` <span class="vt warn">${esc(LOC_NOTES[note] || note)}</span>` : "");
+    return `<li><span class="grow path">${esc(p)}${extra ? ` <span class="dim">${esc(extra)}</span>` : ""}${tags}</span>
       <button class="small" data-copy="${esc(p)}">コピー</button></li>`;
   }
   function resLi(i) {
@@ -336,25 +379,27 @@ const DATA = /*__UNUSED_DATA__*/null;
       <div class="row"><button class="small" data-copy="${esc("R." + r.t + "." + r.n.replace(/[.:]/g, "_"))}">R.${esc(r.t)}.… をコピー</button>
         <button class="small" data-copy="${esc("@" + r.t + "/" + r.n)}">@${esc(r.t)}/… をコピー</button></div>
       <div class="note">${STATUS_NOTE[r.s]}${r.keep ? "<br>除外の理由: " + esc(r.keep) : ""}</div>
+      ${r.uv.length ? `<h2>使われるバリアント</h2><div>${esc(usedIn(r))}${r.pv ? `（${r.uv.length} / ${VARIANTS.length}）` : ""}</div>` : ""}
       <h2>定義場所（${r.locs.length}）${r.size ? " · " + size(r.size) : ""}</h2>
-      <ul class="list">${r.locs.map(l => locLi(l[0], r.size ? 0 : l[1], (l[2] ? "[" + l[2] + "] " : "") + (l[3] ? size(l[3]) : ""))).join("")}</ul>
+      <ul class="list">${r.locs.map(l => locLi(l[0], r.size ? 0 : l[1], (l[2] ? "[" + l[2] + "] " : "") + (l[3] ? size(l[3]) : ""), l[4])).join("")}</ul>
       ${r.inc.length ? `<h2>このリソースを参照しているリソース（${r.inc.length}）</h2><ul class="list">${r.inc.map(resLi).join("")}</ul>` : ""}
       ${codeList("main", "コード・Manifest・Gradle からの参照")}
       ${codeList("test", "テストからの参照")}
       ${codeList("dynamic", "動的参照（getIdentifier）の箇所")}
       ${r.refs.length ? `<h2>このリソースが参照しているリソース（${r.refs.length}）</h2><ul class="list">${r.refs.map(resLi).join("")}</ul>` : ""}
-      ${r.s !== "used" && r.s !== "kept" ? `<h2>意図的に残す場合</h2><pre class="block">${esc(keepHint)}</pre>` : ""}`;
+      ${r.s !== "used" && r.s !== "kept" && r.s !== "other" ? `<h2>意図的に残す場合</h2><pre class="block">${esc(keepHint)}</pre>` : ""}`;
   }
 
   // ---- CSV ------------------------------------------------------------------
   function downloadCsv() {
     const cur = res.filter(r => match(r));
     const q = v => { const s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const lines = ["status,type,name,module,sourceSet,qualifier,file,line,bytes,keep"];
+    const lines = ["status,type,name,module,sourceSet,qualifier,file,line,bytes,keep,usedIn,note"];
     let n = 0;
     for (const r of cur) for (const l of r.locs) {
       const f = files[l[0]];
-      lines.push([ST_LABEL[r.s], r.t, r.n, modules[f.m], f.s, l[2], f.p, l[1], l[3], r.keep || ""].map(q).join(","));
+      lines.push([ST_LABEL[r.s], r.t, r.n, modules[f.m], f.s, l[2], f.p, l[1], l[3], r.keep || "", usedIn(r),
+                  LOC_NOTES[l[4]] || ""].map(q).join(","));
       n++;
     }
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -395,7 +440,7 @@ const DATA = /*__UNUSED_DATA__*/null;
     const t = e.target.closest("[data-st],[data-tab],[data-res],[data-group],[data-copy],[data-more],[data-sort],#closeDetail,#reset,#csv");
     if (!t) return;
     const ds = t.dataset;
-    if (t.id === "reset") return setFilter(() => { st.show = new Set(CANDIDATES); st.type = st.mod = st.q = ""; $("q").value = ""; });
+    if (t.id === "reset") return setFilter(() => { st.show = new Set(CANDIDATES); st.type = st.mod = st.q = ""; $("q").value = ""; if (st.variant !== "") st.show.add("other"); });
     if (t.id === "csv") return downloadCsv();
     if (t.id === "closeDetail") { st.sel = null; return render(); }
     if (ds.copy !== undefined) { e.stopPropagation(); return copy(ds.copy); }
@@ -420,6 +465,10 @@ const DATA = /*__UNUSED_DATA__*/null;
     }
   });
   document.addEventListener("change", e => {
+    if (e.target.id === "fVar") return setFilter(() => {
+      st.variant = e.target.value; applyVariant();
+      if (st.variant !== "") st.show.add("other");
+    });
     const key = { fType: "type", fMod: "mod" }[e.target.id];
     if (key) setFilter(() => { st[key] = e.target.value; });
   });

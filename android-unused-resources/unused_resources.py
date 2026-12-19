@@ -8,10 +8,15 @@ android-unused-resources: Android プロジェクトの未使用リソースを�
   リソース同士の参照（@type/name・style の親）をたどって、到達できないリソースを未使用とする
 - 「未使用のリソースからのみ参照」「テストからのみ参照」「getIdentifier による動的参照の可能性」
   「tools:keep などの除外指定」を区別する
+- ビルドバリアントごとに判定してから合わせる（android-common/android_variants.py を使う）
+  - バリアントに含まれるソースセットだけを起点にし、フレーバーなどで上書きされた宣言の参照は数えない
+  - どのバリアントでも使われないものだけを「未使用」とし、一部のバリアントで使われるものはそのバリアントを示す
+  - どのバリアントにも含まれない場所（src/old など）からの参照だけで使われているものは別の区分にする
 
 使い方:
     python3 unused_resources.py <プロジェクトのルート> [-o 出力.html] [--csv 出力.csv]
-                                [--json 出力.json] [--keep 'string/com_facebook_*'] ...
+                                [--json 出力.json] [--keep 'string/com_facebook_*'] [--variant freeDebug] ...
+    python3 unused_resources.py <プロジェクトのルート> --list-variants
 """
 import argparse
 import csv
@@ -26,6 +31,12 @@ from collections import Counter, OrderedDict, defaultdict, deque
 from xml.parsers import expat
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+try:
+    import android_variants as av  # noqa: E402
+except ImportError:
+    raise SystemExit("android-common/android_variants.py が見つかりません。"
+                     "このツールは android-common と同じ階層に置いて実行してください。")
 TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 DATA_MARKER = "/*__UNUSED_DATA__*/null"
 
@@ -45,11 +56,18 @@ TRACKED_TYPES = FILE_RES_TYPES | set(VALUE_TAGS.values())
 
 STATUSES = OrderedDict([
     ("unused", "未使用"),
-    ("indirect", "未使用のリソースからのみ参照"),
+    ("indirect", "使われない定義からのみ参照"),
+    ("unknown", "ビルド外からのみ参照"),
     ("test", "テストからのみ参照"),
     ("dynamic", "動的参照の可能性"),
+    ("other", "ほかのバリアントで使用"),
     ("kept", "除外指定"),
     ("used", "使用中"),
+])
+# 定義場所の注記
+LOC_NOTES = OrderedDict([
+    ("shadowed", "上書きされて使われない定義"),
+    ("inactive", "どのバリアントにも含まれない場所の定義"),
 ])
 
 XML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -153,17 +171,7 @@ def layout_binding_name(layout):
 # ---------------------------------------------------------------------------
 # プロジェクト走査
 # ---------------------------------------------------------------------------
-def source_set_of(rel):
-    parts = rel.split("/")
-    if "src" in parts:
-        i = parts.index("src")
-        if i + 1 < len(parts) - 1:
-            return parts[i + 1]
-    return ""
-
-
-def is_test_source_set(ss):
-    return "test" in ss.lower()
+BUILD_SET = "@build"     # build.gradle などモジュール単位のファイル（どのバリアントでも有効）
 
 
 def classify(rel):
@@ -192,7 +200,6 @@ def classify(rel):
 
 
 def find_files(root, excludes):
-    module_dirs = set()
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
@@ -207,24 +214,13 @@ def find_files(root, excludes):
                 continue
             keep.append(d)
         dirnames[:] = sorted(keep)
-        if any(f in ("build.gradle", "build.gradle.kts") for f in filenames):
-            module_dirs.add("/".join(parts))
         for f in sorted(filenames):
             rel = "/".join(parts + [f])
             c = classify(rel)
             if not c or any(fnmatch.fnmatch(rel, pat) for pat in excludes):
                 continue
             files.append((os.path.join(dirpath, f), rel, c[0], c[1]))
-    return files, module_dirs
-
-
-def module_of(rel, module_dirs):
-    parts = rel.split("/")
-    for k in range(len(parts) - 1, -1, -1):
-        cand = "/".join(parts[:k])
-        if cand in module_dirs:
-            return ":" + cand.replace("/", ":") if cand else ":"
-    return "(no-gradle)"
+    return files
 
 
 def read_text(path):
@@ -258,9 +254,15 @@ def root_tag(text):
 class Model:
     def __init__(self):
         self.res = OrderedDict()            # key → リソース情報
+        self.decls = []                     # 宣言（定義場所）ごとの情報: {"k", "c", "q", "refs", "res"}
         self.files = []                     # 出力用のファイル表
         self.file_index = {}
+        # ソースセットの単位（コンテキスト）: (モジュールの相対ディレクトリ, ソースセット名)
+        # ソースセット名が "?<ディレクトリ名>" のものは、どのバリアントのソースセットにも属さない場所
+        self.ctxs = []
+        self.ctx_index = {}
         self.roots = {"main": defaultdict(list), "test": defaultdict(list), "dynamic": defaultdict(list)}
+        self.root_ctx = {"main": defaultdict(set), "test": defaultdict(set)}  # key → コンテキスト（省略なし）
         self.warnings = []
         self.keep_patterns = []             # (glob, 出典)
         self.binding_names = set()          # コードに出てくる *Binding
@@ -268,27 +270,43 @@ class Model:
         self.literals = set()
         self.dynamic_sites = []             # getIdentifier の呼び出し箇所
 
-    def file_id(self, rel, module, ss):
+    def ctx_id(self, module, set_name):
+        key = (module, set_name)
+        if key not in self.ctx_index:
+            self.ctx_index[key] = len(self.ctxs)
+            self.ctxs.append(key)
+        return self.ctx_index[key]
+
+    def file_id(self, rel, info):
         if rel not in self.file_index:
             self.file_index[rel] = len(self.files)
-            self.files.append({"p": rel, "m": module, "s": ss})
+            f = {"p": rel, "m": info["m"], "s": info["s"], "c": info["c"]}
+            if info["u"]:
+                f["u"] = 1
+            self.files.append(f)
         return self.file_index[rel]
 
     def declare(self, rtype, name, fid, line, qual, size, extra=None):
+        """宣言を登録して、宣言の情報（"res" にリソース情報）を返す。"""
         key = key_of(rtype, name)
         r = self.res.get(key)
         if r is None:
-            r = {"key": key, "t": rtype, "n": name, "locs": [], "refs": set(), "keep": None,
+            r = {"key": key, "t": rtype, "n": name, "locs": [], "decls": [], "keep": None,
                  "parent": None, "explicitParent": False, "dataClass": None}
             self.res[key] = r
         r["locs"].append([fid, line, qual, size])
+        d = {"k": key, "c": self.files[fid]["c"], "q": qual, "refs": set(), "res": r}
+        r["decls"].append(len(self.decls))
+        self.decls.append(d)
         if extra:
             for k, v in extra.items():
                 if v is not None and r.get(k) in (None, False):
                     r[k] = v
-        return r
+        return d
 
     def add_root(self, kind, key, fid, line):
+        if kind in self.root_ctx:
+            self.root_ctx[kind][key].add(self.files[fid]["c"])
         lst = self.roots[kind][key]
         if len(lst) < 20:
             lst.append([fid, line])
@@ -317,7 +335,8 @@ def parse_values(model, text, fid, qual, test_set):
             if rtype in TRACKED_TYPES and name and not test_set:
                 ignore = state["file_ignore"] or ignores_unused(attrs.get("tools:ignore", ""))
                 parent = attrs.get("parent")
-                r = model.declare(rtype, name, fid, parser.CurrentLineNumber, qual, 0)
+                decl = model.declare(rtype, name, fid, parser.CurrentLineNumber, qual, 0)
+                r = decl["res"]
                 if ignore and not r["keep"]:
                     r["keep"] = "tools:ignore"
                 if rtype == "style" and parent is not None:
@@ -326,8 +345,8 @@ def parse_values(model, text, fid, qual, test_set):
                     if p.startswith("@style/"):
                         p = p[len("@style/"):]
                     if p and not p.startswith("@android:") and not p.startswith("android:") and not p.startswith("@*android:"):
-                        r["refs"].add(key_of("style", p))
-                state["decl"] = r
+                        decl["refs"].add(key_of("style", p))
+                state["decl"] = decl
             else:
                 state["decl"] = None
             stack.append(state["decl"])
@@ -372,27 +391,48 @@ def parse_values(model, text, fid, qual, test_set):
         return False
 
 
-def scan_project(root, excludes, keep_globs, verbose=True):
+def file_info(rel, kind, index, modules, model, module_labels):
+    """ファイルのモジュール・ソースセット・テストかどうか。"""
+    loc = index.classify(rel)
+    mod = loc.module
+    label = av.module_label(modules, mod)
+    if label not in module_labels:
+        module_labels.append(label)
+    if kind == "gradle":
+        set_name, unknown = BUILD_SET, False
+    elif loc.registered:
+        set_name, unknown = loc.source_set, False
+    else:
+        set_name, unknown = "?" + (loc.dir_name or ""), True
+    return {"m": module_labels.index(label), "s": loc.label if kind != "gradle" else "",
+            "c": model.ctx_id(mod, set_name), "u": unknown,
+            "test": kind != "gradle" and loc.is_test}
+
+
+def scan_project(root, excludes, keep_globs, verbose=True, variant=None):
     t0 = time.time()
-    files, module_dirs = find_files(root, excludes)
-    modules = sorted({module_of(rel, module_dirs) for _, rel, _, _ in files})
+    modules = av.find_modules(root, excludes)
+    index = av.SourceSetIndex(root, modules)
+    files = find_files(root, excludes)
+    module_labels = []
     model = Model()
+    for mod in modules.values():
+        model.warnings += mod.warnings
     for g in keep_globs:
         model.keep_patterns.append((g, "--keep"))
     code_files = []
     counts = Counter()
 
     for path, rel, kind, extra in files:
-        ss = source_set_of(rel)
-        test_set = is_test_source_set(ss)
-        module = modules.index(module_of(rel, module_dirs))
+        info = file_info(rel, kind, index, modules, model, module_labels)
+        test_set = info["test"]
         counts[kind] += 1
 
         if kind == "resfile":
             rtype, qual = extra
             fname = rel.rsplit("/", 1)[-1]
             name = fname.split(".", 1)[0]
-            fid = model.file_id(rel, module, ss)
+            fid = model.file_id(rel, info)
             text = ""
             if fname.endswith(".xml"):
                 text = XML_COMMENT_RE.sub(lambda m: _blank(m.group(0)), read_text(path))
@@ -404,7 +444,8 @@ def scan_project(root, excludes, keep_globs, verbose=True):
                 size = os.path.getsize(path)
             except OSError:
                 size = 0
-            r = model.declare(rtype, name, fid, 1, qual, size)
+            decl = model.declare(rtype, name, fid, 1, qual, size)
+            r = decl["res"]
             if text:
                 root_el = root_tag(text)
                 m = TOOLS_IGNORE_RE.search(root_el)
@@ -423,10 +464,10 @@ def scan_project(root, excludes, keep_globs, verbose=True):
                     if dm:
                         r["dataClass"] = dm.group(1).rsplit(".", 1)[-1]
                 for key, _ in xml_refs(text):
-                    r["refs"].add(key)
+                    decl["refs"].add(key)
 
         elif kind == "values":
-            fid = model.file_id(rel, module, ss)
+            fid = model.file_id(rel, info)
             text = read_text(path)
             if not parse_values(model, text, fid, extra, test_set):
                 model.warnings.append("XML として読めないため、参照をすべて起点として扱いました: %s" % rel)
@@ -440,18 +481,18 @@ def scan_project(root, excludes, keep_globs, verbose=True):
                 text = XML_COMMENT_RE.sub(lambda m: _blank(m.group(0)), text)
             refs = list(xml_refs(text))
             if refs:
-                fid = model.file_id(rel, module, ss)
+                fid = model.file_id(rel, info)
                 for key, line in refs:
                     model.add_root("test" if test_set else "main", key, fid, line)
 
         else:  # kotlin / java
-            code_files.append((path, rel, kind, module, ss, test_set))
+            code_files.append((path, rel, kind, info))
 
     # コード: R.type.name / ViewBinding / synthetics / getIdentifier
-    for path, rel, kind, module, ss, test_set in code_files:
+    for path, rel, kind, info in code_files:
         src = read_text(path)
         clean, literals = strip_code(src, kind == "kotlin")
-        root_kind = "test" if test_set else "main"
+        root_kind = "test" if info["test"] else "main"
         hits = []
         aliases = set(R_ALIAS_IMPORT_RE.findall(clean))
         for m in R_REF_RE.finditer(clean):
@@ -471,7 +512,7 @@ def scan_project(root, excludes, keep_globs, verbose=True):
         fid = None
 
         def fid_():
-            return model.file_id(rel, module, ss)
+            return model.file_id(rel, info)
 
         for rtype, name, pos in hits:
             if rtype in TRACKED_TYPES:
@@ -481,8 +522,7 @@ def scan_project(root, excludes, keep_globs, verbose=True):
             fid = fid if fid is not None else fid_()
             model.binding_names.add(name)
             refs = model.binding_refs[name]
-            if len(refs) < 20:
-                refs.append((root_kind, fid, line_at(clean, pos)))
+            refs.append((root_kind, fid, line_at(clean, pos)))
         for pos in dyn:
             fid = fid if fid is not None else fid_()
             model.dynamic_sites.append([fid, line_at(clean, pos)])
@@ -526,12 +566,15 @@ def scan_project(root, excludes, keep_globs, verbose=True):
                 r["keep"] = source
                 break
 
-    # style の暗黙の親（Theme.App.Dark → Theme.App）
+    # style の暗黙の親（Theme.App.Dark → Theme.App）。同じ名前のすべての宣言に付ける
     for r in model.res.values():
         if r["t"] == "style" and not r["explicitParent"] and "." in r["n"]:
-            r["refs"].add(key_of("style", r["n"].rsplit(".", 1)[0]))
+            parent = key_of("style", r["n"].rsplit(".", 1)[0])
+            for di in r["decls"]:
+                model.decls[di]["refs"].add(parent)
 
-    data = build_result(model, modules, counts, t0, root)
+    variants = plan_variants(modules, model, variant)
+    data = build_result(model, module_labels, counts, t0, root, variants, variant)
     if verbose:
         st = Counter(x["s"] for x in data["resources"])
         print("リソース: %d 件（%s）" % (len(data["resources"]), " / ".join(
@@ -539,63 +582,222 @@ def scan_project(root, excludes, keep_globs, verbose=True):
     return data
 
 
-def reach(model, kinds):
-    seen = set()
-    q = deque()
-    for kind in kinds:
-        for key in model.roots[kind]:
-            if key in model.res and key not in seen:
-                seen.add(key)
-                q.append(key)
-    for r in model.res.values():
-        if r["keep"] and r["key"] not in seen:
-            seen.add(r["key"])
-            q.append(r["key"])
+# ---------------------------------------------------------------------------
+# バリアントごとの判定
+# ---------------------------------------------------------------------------
+def plan_variants(modules, model, selected):
+    """[(バリアント名, (フレーバー, ...), ビルドタイプ, 本番のコンテキスト → 優先度, テストのコンテキストの集合)]。
+
+    バリアントを読み取れないときは、登録されているソースセットをすべて有効にした 1 つの仮のバリアントにする。"""
+    names = av.project_variants(modules)
+    if selected and selected not in names:
+        raise av.VariantError("バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
+                              "\n見つかったバリアント: %s" % (selected, ", ".join(names) or "(なし)"))
+    out = []
+    notes = []
+    for name, (_, flavors, bt) in names.items():
+        plan = av.plan_variant(modules, name)
+        for mv in plan.values():
+            for n in mv.notes:
+                if n not in notes:
+                    notes.append(n)
+        sets = av.active_source_sets(modules, plan)
+        prod, test = {}, set()
+        for cid, (mrel, set_name) in enumerate(model.ctxs):
+            if set_name == BUILD_SET:
+                prod[cid] = -1
+            elif mrel in sets and set_name:
+                if set_name in sets[mrel]["main"]:
+                    prod[cid] = sets[mrel]["main"].index(set_name)
+                elif any(set_name in sets[mrel][k] for k in ("test", "androidTest", "testFixtures")):
+                    test.add(cid)
+        out.append((name, flavors, bt, prod, test))
+    for n in notes:
+        model.warnings.append("バリアントの対応を決められません: " + n)
+    if not out:
+        prod, test = {}, set()
+        for cid, (mrel, set_name) in enumerate(model.ctxs):
+            if set_name and not set_name.startswith("?"):
+                if av.is_test_source_set(set_name):
+                    test.add(cid)
+                else:
+                    prod[cid] = 0
+        out.append(("(すべて)", (), None, prod, test))
+        if model.ctxs:
+            model.warnings.append("ビルドバリアントを読み取れなかったため、すべてのソースセットをまとめて判定しました")
+    return out
+
+
+def reach(seeds, refs_of, extra=None):
+    seen = set(seeds)
+    q = deque(seen)
     while q:
         key = q.popleft()
-        for k in model.res[key]["refs"]:
-            if k in model.res and k not in seen:
-                seen.add(k)
-                q.append(k)
+        for src in (refs_of, extra):
+            if src is None:
+                continue
+            for k in src.get(key, ()):
+                if k not in seen:
+                    seen.add(k)
+                    q.append(k)
     return seen
 
 
-def build_result(model, modules, counts, t0, root):
-    used = reach(model, ["main"])
-    with_test = reach(model, ["main", "test"])
-    with_dyn = reach(model, ["main", "test", "dynamic"])
+def judge(model, variants):
+    """バリアントごとに、使われているリソースを求める。
+
+    戻り値: {
+      "used": {key: [バリアントの添字]},  本番のコードなどから到達できるバリアント
+      "test": set, テストを含めると到達できる（どれかのバリアントで）
+      "unknown": set, どのバリアントにも入らない場所からの参照を含めると到達できる
+      "dynamic": set, getIdentifier の候補を含めると到達できる
+      "active": set（宣言の添字）, どれかのバリアントに含まれる宣言
+      "winner": set（宣言の添字）, どれかのバリアントで上書きされずに使われる宣言
+      "inactive_ctx": set, どのバリアントにも含まれないコンテキスト
+    }"""
+    decls = model.decls
+    keep = {r["key"] for r in model.res.values() if r["keep"]}
+    active_ctx = set()
+    for _, _, _, prod, test in variants:
+        active_ctx |= set(prod) | test
+    inactive_ctx = {c for c in range(len(model.ctxs)) if c not in active_ctx}
+    test_like = {c for c in inactive_ctx if av.looks_like_test_dir(model.ctxs[c][1].lstrip("?"))}
+    inactive_refs = defaultdict(set)
+    for d in decls:
+        if d["c"] in inactive_ctx:
+            inactive_refs[d["k"]] |= d["refs"]
+
+    def roots_in(kind, ctxs):
+        return {k for k, cs in model.root_ctx[kind].items() if not cs.isdisjoint(ctxs)}
+
+    unknown_seeds = roots_in("main", inactive_ctx - test_like)
+    global_test_seeds = roots_in("test", inactive_ctx) | roots_in("main", test_like)
+
+    used = defaultdict(list)
+    test_any, unknown_any = set(), set()
+    active, winner = set(), set()
+    union_refs = defaultdict(set)
+    cache = {}
+    for vi, (_, _, _, prod, test) in enumerate(variants):
+        ck = (frozenset(prod.items()), frozenset(test))
+        if ck not in cache:
+            groups = defaultdict(list)
+            for di, d in enumerate(decls):
+                p = prod.get(d["c"])
+                if p is not None:
+                    groups[(d["k"], d["q"], model.ctxs[d["c"]][0])].append((p, di))
+            win = set()
+            for lst in groups.values():
+                mx = max(p for p, _ in lst)
+                win.update(di for p, di in lst if p == mx)
+                active.update(di for _, di in lst)
+            refs = defaultdict(set)
+            for di in win:
+                refs[decls[di]["k"]] |= decls[di]["refs"]
+            winner |= win
+            for k, v in refs.items():
+                union_refs[k] |= v
+            prod_seeds = roots_in("main", prod) | keep
+            u = reach(prod_seeds, refs)
+            t = reach(prod_seeds | roots_in("test", test) | roots_in("main", test) | global_test_seeds, refs)
+            x = reach(prod_seeds | unknown_seeds, refs, inactive_refs)
+            cache[ck] = (u, t, x)
+        u, t, x = cache[ck]
+        for k in u:
+            used[k].append(vi)
+        test_any |= t
+        unknown_any |= x
+    dyn_seeds = set(model.roots["dynamic"])
+    dynamic = set()
+    if dyn_seeds:
+        all_seeds = set(used) | test_any | unknown_any | dyn_seeds
+        dynamic = reach(all_seeds, union_refs, inactive_refs)
+    return {"used": used, "test": test_any, "unknown": unknown_any, "dynamic": dynamic,
+            "active": active, "winner": winner, "inactive_ctx": inactive_ctx}
+
+
+def describe_variants(indices, variants):
+    """バリアントの添字の集合を、「free × debug」のような短い説明にする（すべてなら ""）。"""
+    return av.describe_variant_set(indices, variants)
+
+
+def build_result(model, modules, counts, t0, root, variants, selected=None):
+    j = judge(model, variants)
+    sel = next((i for i, v in enumerate(variants) if v[0] == selected), None) if selected else None
     incoming = defaultdict(set)
-    for r in model.res.values():
-        for k in r["refs"]:
-            if k in model.res and k != r["key"]:
-                incoming[k].add(r["key"])
+    for d in model.decls:
+        for k in d["refs"]:
+            if k in model.res and k != d["k"]:
+                incoming[k].add(d["k"])
 
     keys = list(model.res.keys())
     index = {k: i for i, k in enumerate(keys)}
     out = []
+    shadowed = inactive = 0
     for key in keys:
         r = model.res[key]
+        uv = j["used"].get(key, [])
+        if r["keep"]:
+            s0 = "kept"
+        elif key in j["unknown"]:
+            s0 = "unknown"
+        elif key in j["test"]:
+            s0 = "test"
+        elif key in j["dynamic"]:
+            s0 = "dynamic"
+        elif incoming[key]:
+            s0 = "indirect"
+        else:
+            s0 = "unused"
         if r["keep"]:
             status = "kept"
-        elif key in used:
+        elif uv and (sel is None or sel in uv):
             status = "used"
-        elif key in with_test:
-            status = "test"
-        elif key in with_dyn:
-            status = "dynamic"
-        elif incoming[key]:
-            status = "indirect"
+        elif uv:
+            status = "other"
         else:
-            status = "unused"
+            status = s0
+        locs = []
+        for loc, di in zip(r["locs"], r["decls"]):
+            d = model.decls[di]
+            note = ""
+            if di not in j["active"]:
+                note = "inactive"
+                inactive += 1
+            elif di not in j["winner"]:
+                note = "shadowed"
+                shadowed += 1
+            locs.append(loc + [note])
+        refs = set()
+        for di in r["decls"]:
+            refs |= model.decls[di]["refs"]
         refs_from = {kind: model.roots[kind].get(key, []) for kind in ("main", "test", "dynamic")}
         out.append({
-            "t": r["t"], "n": r["n"], "s": status, "keep": r["keep"],
-            "locs": sorted(r["locs"], key=lambda l: (l[2] != "", model.files[l[0]]["s"] != "main",
-                                                      model.files[l[0]]["p"], l[1])),
-            "refs": sorted(index[k] for k in r["refs"] if k in index and k != key),
+            "t": r["t"], "n": r["n"], "s": status, "s0": s0, "keep": r["keep"],
+            "uv": uv, "pv": describe_variants(uv, variants) if uv else "",
+            "locs": sorted(locs, key=lambda l: (l[2] != "", model.files[l[0]]["s"] != "main",
+                                                 model.files[l[0]]["p"], l[1])),
+            "refs": sorted(index[k] for k in refs if k in index and k != key),
             "inc": sorted(index[k] for k in incoming[key]),
             "code": {k: v for k, v in refs_from.items() if v},
         })
+    unknown_dirs = OrderedDict()
+    for f in model.files:
+        if f.get("u") or f["c"] in j["inactive_ctx"]:
+            mrel, set_name = model.ctxs[f["c"]]
+            if set_name == BUILD_SET:
+                continue
+            if set_name.startswith("?"):
+                head = "/".join(x for x in (mrel, "src/" + set_name[1:] if set_name[1:] else "") if x)
+                head = head or os.path.dirname(f["p"]) or "."
+            else:
+                head = "%s のソースセット %s" % (modules[f["m"]], set_name)
+            unknown_dirs[head] = unknown_dirs.get(head, 0) + 1
+    if unknown_dirs:
+        model.warnings.append(
+            "どのバリアントにも含まれない場所: %s。ここからの参照だけで使われているリソースは"
+            "「%s」に分けています" % ("、".join("%s（%d ファイル）" % kv for kv in unknown_dirs.items()),
+                                  STATUSES["unknown"]))
     return {
         "meta": {
             "tool": "android-unused-resources",
@@ -605,9 +807,15 @@ def build_result(model, modules, counts, t0, root):
             "elapsed": round(time.time() - t0, 2),
             "dynamicSites": model.dynamic_sites[:50],
             "keepPatterns": [[p, s] for p, s in model.keep_patterns],
+            "variants": [v[0] for v in variants],
+            "variant": selected,
+            "unknownDirs": [[k, v] for k, v in unknown_dirs.items()],
+            "shadowed": shadowed,
+            "inactive": inactive,
             "warnings": model.warnings,
         },
         "statuses": [{"id": k, "label": v} for k, v in STATUSES.items()],
+        "locNotes": LOC_NOTES,
         "modules": modules,
         "files": model.files,
         "resources": out,
@@ -626,13 +834,21 @@ def readable(data, statuses=None):
     for r in data["resources"]:
         if statuses and r["s"] not in statuses:
             continue
-        for fid, line, qual, size in r["locs"]:
+        for fid, line, qual, size, note in r["locs"]:
             f = files[fid]
             yield OrderedDict([
                 ("status", STATUSES[r["s"]]), ("type", r["t"]), ("name", r["n"]),
                 ("module", modules[f["m"]]), ("sourceSet", f["s"]), ("qualifier", qual),
                 ("file", f["p"]), ("line", line), ("bytes", size), ("keep", r["keep"] or ""),
+                ("usedIn", used_in_label(r)), ("note", LOC_NOTES.get(note, "")),
             ])
+
+
+def used_in_label(r):
+    """使われているバリアントの説明（すべてのバリアントなら「すべて」、使われていなければ空）。"""
+    if not r["uv"]:
+        return ""
+    return (r["pv"] + " のみ") if r["pv"] else "すべて"
 
 
 def write_html(data, out_path):
@@ -647,11 +863,13 @@ def write_html(data, out_path):
         f.write(tpl.replace(DATA_MARKER, payload, 1))
 
 
-CSV_HEADER = ["status", "type", "name", "module", "sourceSet", "qualifier", "file", "line", "bytes", "keep"]
+CSV_HEADER = ["status", "type", "name", "module", "sourceSet", "qualifier", "file", "line", "bytes", "keep",
+              "usedIn", "note"]
+CANDIDATES = ("unused", "indirect", "unknown", "test", "dynamic")
 
 
 def write_csv(data, out_path, all_statuses):
-    statuses = None if all_statuses else {"unused", "indirect", "test", "dynamic"}
+    statuses = None if all_statuses else set(CANDIDATES)
     with open(out_path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(CSV_HEADER)
@@ -666,7 +884,11 @@ def write_json(data, out_path):
         ("resources", [OrderedDict([
             ("type", r["t"]), ("name", r["n"]), ("status", r["s"]), ("keep", r["keep"]),
             ("bytes", total_size(r)),
-            ("locations", [{"file": data["files"][l[0]]["p"], "line": l[1], "qualifier": l[2], "bytes": l[3]}
+            ("usedInVariants", [data["meta"]["variants"][i] for i in r["uv"]]),
+            ("usedIn", used_in_label(r)),
+            ("locations", [OrderedDict([("file", data["files"][l[0]]["p"]), ("line", l[1]), ("qualifier", l[2]),
+                                        ("bytes", l[3]), ("sourceSet", data["files"][l[0]]["s"]),
+                                        ("note", l[4])])
                            for l in r["locs"]]),
             ("references", ["%s/%s" % (res[i]["t"], res[i]["n"]) for i in r["refs"]]),
             ("referencedByResources", ["%s/%s" % (res[i]["t"], res[i]["n"]) for i in r["inc"]]),
@@ -688,7 +910,20 @@ def print_summary(data, out=None):
     res = data["resources"]
     by_status = Counter(r["s"] for r in res)
     print("", file=out)
-    print("状態別: " + " / ".join("%s %d" % (STATUSES[s], by_status[s]) for s in STATUSES), file=out)
+    meta = data["meta"]
+    nv = len(meta["variants"])
+    if meta["variant"]:
+        print("バリアント: %s を基準に判定（全 %d 個のバリアントで使われているかも調べています）"
+              % (meta["variant"], nv), file=out)
+    else:
+        print("バリアント: %d 個をそれぞれ判定して合わせました（--variant で 1 つを基準にできます）" % nv, file=out)
+    print("状態別: " + " / ".join("%s %d" % (STATUSES[s], by_status[s]) for s in STATUSES if by_status[s] or
+                                  s not in ("other", "unknown")), file=out)
+    partial = sum(1 for r in res if r["s"] == "used" and r["pv"])
+    if partial:
+        print("一部のバリアントでだけ使われているリソース: %d 件（HTML の「使用中」で確認できます）" % partial, file=out)
+    if meta["shadowed"]:
+        print("上書きされて使われない定義: %d 箇所" % meta["shadowed"], file=out)
     unused = [r for r in res if r["s"] in ("unused", "indirect")]
     if unused:
         print("未使用（未使用のリソースからのみ参照を含む）の種類別:", file=out)
@@ -720,13 +955,26 @@ def main(argv=None):
                     help="未使用と判定しないリソース（種類/名前 の glob）。複数指定可。例: 'string/com_facebook_*'")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                     help="除外するパス（ルートからの相対, glob）。複数指定可。例: '*/legacy/*'")
+    ap.add_argument("--variant", metavar="NAME",
+                    help="このビルドバリアントで使われているかを基準に判定する（例: freeProdRelease）。"
+                         "ほかのバリアントでだけ使われているものは「%s」になる。"
+                         "省略時は、すべてのバリアントを判定して合わせる" % STATUSES["other"])
+    ap.add_argument("--list-variants", action="store_true", help="見つかったバリアントを表示して終了する")
     ap.add_argument("--title", help="HTML に表示するタイトル（既定: ルートディレクトリ名）")
     ap.add_argument("-q", "--quiet", action="store_true", help="進捗とサマリーの表示を抑制する")
     args = ap.parse_args(argv)
 
     if not os.path.isdir(args.project):
         ap.error("ディレクトリが見つかりません: %s" % args.project)
-    data = scan_project(args.project, args.exclude, args.keep, verbose=not args.quiet)
+    if args.list_variants:
+        for line in av.describe_variants(av.find_modules(args.project, args.exclude)):
+            print(line)
+        return 0
+    try:
+        data = scan_project(args.project, args.exclude, args.keep, verbose=not args.quiet, variant=args.variant)
+    except av.VariantError as e:
+        print("エラー: %s" % e, file=sys.stderr)
+        return 2
     if args.title:
         data["meta"]["title"] = args.title
     write_html(data, args.output)

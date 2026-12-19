@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">V</string>
+    <string name="unused_main">未使用（ビルドに含まれない src/old からだけ参照）</string>
+    <string name="latest_msg">latest フレーバーでだけ使う</string>
+    <string name="main_layout_label">main の activity_main で使う</string>
+    <string name="paid_layout_label">paid の activity_main で使う</string>
+    <string name="premium_label">paid の独自ディレクトリのコードで使う</string>
+    <string name="free_test_fixture">testFree からだけ使う</string>
+    <string name="debug_ui_test">androidTestDebug からだけ使う</string>
+    <string name="truly_unused">どこからも使わない</string>
+</resources>

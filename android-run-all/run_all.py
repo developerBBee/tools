@@ -43,51 +43,59 @@ RUN_DIR_RE = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 # exclude_tests: True = --exclude-tests を渡せる / None = 渡さない（テストを含めないか、テストが対象のツール）
 # exclude: False = --exclude を渡さない（ソースを走査しないツール）
 # requires_path: プロジェクトのルートからの相対パス。存在しなければ実行せずにスキップする
+# variant: "required" = 1 つのバリアントを解析する（選んだバリアントを必ず渡す）
+#          "optional" = 既定はすべてのバリアントを判定して合わせる（--variant を明示したときだけ渡す）
+#          なし = バリアントを区別しない（すべてのソースセットをまとめて解析する）
 TOOLS = [
     {
         "key": "code-metrics", "dir": "android-code-metrics", "script": "code_metrics.py",
         "label": "コードの規模と複雑さ", "main": "code-metrics.html",
         "outputs": [("-o", "code-metrics.html"), ("--json", "code-metrics.json"),
                     ("--csv", "functions.csv"), ("--csv-files", "files.csv")],
-        "exclude_tests": True, "compare": "code-metrics.json",
+        "exclude_tests": True, "compare": "code-metrics.json", "variant": "optional",
+        "variant_all": "すべてのバリアント（ビルド外のファイルは合計に含めず、一部のバリアントだけのファイルに印を付ける）",
     },
     {
         "key": "deprecation-scan", "dir": "android-deprecation-scan", "script": "deprecation_scan.py",
         "label": "非推奨 API・古い書き方", "main": "deprecation-report.html",
         "outputs": [("-o", "deprecation-report.html"), ("--json", "deprecation.json"),
                     ("--csv", "deprecation.csv")],
-        "exclude_tests": True, "compare": "deprecation.json",
+        "exclude_tests": True, "compare": "deprecation.json", "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけの検出に印を付け、ビルド外の検出は件数に含めず分けて示す）",
     },
     {
         "key": "unused-resources", "dir": "android-unused-resources", "script": "unused_resources.py",
         "label": "未使用リソース", "main": "unused-resources.html",
         "outputs": [("-o", "unused-resources.html"), ("--json", "unused-resources.json"),
                     ("--csv", "unused-resources.csv")],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": "optional",
     },
     {
         "key": "depgraph", "dir": "android-depgraph", "script": "depgraph.py",
         "label": "クラスの依存関係", "main": "depgraph.html",
         "outputs": [("-o", "depgraph.html"), ("--json", "depgraph.json")],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけのクラス・ビルド外のクラスに印を付け、循環はバリアントごとに判定）",
     },
     {
         "key": "ui-files", "dir": "android-ui-files", "script": "ui_files.py",
         "label": "画面と UI ファイル", "main": "ui-files.html",
         "outputs": [("-o", "ui-files.html"), ("--json", "ui-files.json"), ("--csv", "ui-files.csv")],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけのもの・ビルド外のものに印を付ける）",
     },
     {
         "key": "mermaid", "dir": "android-mermaid", "script": "mermaid_diagrams.py",
         "label": "Mermaid の設計図・API ドキュメント", "main": "diagrams.html",
         "outputs": [("-o", ".")], "fixed_args": ["--html", "-y"],
-        "exclude_tests": None, "variant": True,
+        "exclude_tests": None, "variant": "required",
     },
     {
         "key": "stale-tests", "dir": "android-stale-tests", "script": "stale_tests.py",
         "label": "メンテされていないテスト", "main": "stale-tests.html",
         "outputs": [("-o", "stale-tests.html"), ("--json", "stale-tests.json"), ("--csv", "stale-tests.csv")],
-        "exclude_tests": None,
+        "exclude_tests": None, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけで当てはまる指摘・ビルド外のテストに印を付ける）",
     },
     {
         "key": "codestyle", "dir": "android-codestyle", "script": "codestyle.py",
@@ -100,11 +108,11 @@ TOOLS = [
         "label": "ホットスポット（git の履歴）", "main": "hotspots.html",
         "outputs": [("-o", "hotspots.html"), ("--json", "hotspots.json"), ("--csv", "hotspots.csv"),
                     ("--csv-coupling", "coupling.csv")],
-        "exclude_tests": True, "needs_git": True,
+        "exclude_tests": True, "needs_git": True, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけのファイルに印を付け、ビルド外のファイルは順位の最後に回す）",
     },
 ]
 TOOL_KEYS = [t["key"] for t in TOOLS]
-VARIANT_TOOL = next(t for t in TOOLS if t["key"] == "mermaid")
 
 
 def parse_tool_list(value, option):
@@ -127,34 +135,18 @@ def parse_extra_args(values):
 
 
 def find_variants(project, excludes):
-    """android-mermaid の Gradle 解析を使って、プロジェクトのビルドバリアントの一覧を返す。
+    """android-common の Gradle 解析を使って、プロジェクトのビルドバリアントの一覧を返す。
 
-    戻り値: (全モジュールをまとめたバリアント名のリスト（見つかった順）, 既定のバリアント,
-             [(モジュール名, [バリアント名, ...]), ...])
+    戻り値: (アプリのモジュールのバリアント名のリスト（見つかった順）, 既定のバリアント,
+             --list-variants 用の行のリスト)
     """
-    tool_dir = os.path.join(REPO_ROOT, VARIANT_TOOL["dir"])
-    if tool_dir not in sys.path:
-        sys.path.insert(0, tool_dir)
-    import mermaid_diagrams as md
-    modules = md.find_modules(project, excludes or [])
-    names, flavored, per_module = [], [], []
-    for _, mod in sorted(modules.items()):
-        if not mod.has_android:
-            continue
-        vs = mod.variants()
-        per_module.append((mod.name, [v for v, _, _ in vs]))
-        for vname, flavors, bt in vs:
-            if vname not in names:
-                names.append(vname)
-                if flavors:
-                    flavored.append((vname, bt))
-    # android-mermaid の既定と同じ: フレーバーがあれば最初の debug のもの、なければ debug
-    if flavored:
-        debug = [v for v, bt in flavored if bt == "debug"]
-        default = (debug or [v for v, _ in flavored])[0]
-    else:
-        default = "debug" if "debug" in names else (names[0] if names else None)
-    return names, default, per_module
+    common_dir = os.path.join(REPO_ROOT, "android-common")
+    if common_dir not in sys.path:
+        sys.path.insert(0, common_dir)
+    import android_variants as av
+    modules = av.find_modules(project, excludes or [])
+    names = list(av.project_variants(modules))
+    return names, av.default_variant(modules), av.describe_variants(modules)
 
 
 def ask_variant(names, default, input_fn=input, out=None):
@@ -178,18 +170,23 @@ def ask_variant(names, default, input_fn=input, out=None):
 
 
 def resolve_variant(args, project, tools, extra, log, interactive):
-    """--variant を決める。バリアントを受け付けるツールを実行しない場合は None。"""
+    """--variant を決める。バリアントを受け付けるツールを実行しない場合は None。
+
+    1 つのバリアントが必要なツール（mermaid）を実行しないときは、--variant を明示したときだけ返す。"""
     if not any(t.get("variant") for t in tools):
         if args.variant:
             log("注意: --variant を受け付けるツールを実行しないため、--variant は使いません")
         return None
-    if "--variant" in extra.get(VARIANT_TOOL["key"], []):
-        return None  # --args で直接渡されている
+    required = [t for t in tools if t.get("variant") == "required" and "--variant" not in extra.get(t["key"], [])]
+    if not required and not args.variant:
+        return None
     names, default, _ = find_variants(project, args.exclude)
     if args.variant:
         if args.variant not in names:
-            raise SystemExit("バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
-                             "\n見つかったバリアント: %s" % (args.variant, ", ".join(names) or "(なし)"))
+            # 引数の誤りなので、ほかのツールと同じく「エラー: 」で始めて終了コード 2
+            print("エラー: バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
+                  "\n見つかったバリアント: %s" % (args.variant, ", ".join(names) or "(なし)"), file=sys.stderr)
+            raise SystemExit(2)
         return args.variant
     if not names:
         return None
@@ -254,12 +251,27 @@ def build_command(tool, project, out_dir, args, extra, context):
         cmd += ["--title", args.title]
     if tool.get("compare") and context.get("previous", {}).get(tool["key"]):
         cmd += ["--compare", context["previous"][tool["key"]]]
-    if tool.get("variant") and context.get("variant"):
+    mode = tool.get("variant")
+    if mode and context.get("variant") and "--variant" not in extra.get(tool["key"], []) and \
+            (mode == "required" or context.get("variant_explicit")):
         cmd += ["--variant", context["variant"]]
     if tool["key"] == "hotspots" and context.get("metrics_json"):
         cmd += ["--metrics", context["metrics_json"]]
     cmd += extra.get(tool["key"], [])
     return cmd
+
+
+def variant_scope(tool, cmd):
+    """ツールが解析したバリアントの説明（index.html と summary.json に書く）。"""
+    if "--variant" in cmd:
+        return "バリアント %s" % cmd[len(cmd) - 1 - cmd[::-1].index("--variant") + 1]
+    if tool.get("variant") == "optional":
+        return tool.get("variant_all", "すべてのバリアント（それぞれ判定して合わせる）")
+    if tool.get("variant") == "required":
+        return "既定のバリアント"
+    if tool.get("exclude", True):
+        return "バリアントを区別しない（すべてのソースセット）"
+    return None
 
 
 def list_files(out_dir):
@@ -305,6 +317,7 @@ main{max-width:1000px;margin:0 auto;padding:24px}h1{font-size:22px;margin:0 0 4p
 .ok{color:var(--ok)}.failed{color:var(--ng)}.skipped{color:var(--skip)}.time{color:var(--muted);font-size:12px;margin-left:auto}
 .main{display:inline-block;margin:8px 0 4px;font-weight:600}.files{margin:4px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
 .note{color:var(--muted);font-size:13px;margin:6px 0 0;white-space:pre-wrap}
+.scope{color:var(--muted);font-size:12px;margin:2px 0 0}
 """
 
 
@@ -318,6 +331,8 @@ def write_index(run_dir, summary):
         if t.get("seconds") is not None:
             parts.append('<span class="time">%.1f 秒</span>' % t["seconds"])
         parts.append("</div>")
+        if t.get("variant") and st != "skipped":
+            parts.append('<p class="scope">解析範囲: %s</p>' % e(t["variant"]))
         main = t["key"] + "/" + t["main"]
         if t["main"] in t.get("files", []):
             parts.append('<a class="main" href="%s">レポートを開く</a>' % e(main))
@@ -342,7 +357,8 @@ def write_index(run_dir, summary):
 </main></body></html>
 """ % {"title": e(summary["name"]), "run": e(summary["run"]), "css": INDEX_CSS, "started": e(summary["started"]),
        "ok": counts["ok"], "failed": counts["failed"], "skipped": counts["skipped"],
-       "variant": " ・ バリアント <code>%s</code>" % e(summary["variant"]) if summary.get("variant") else "",
+       "variant": " ・ 選んだバリアント <code>%s</code>（使うかどうかはツールごとの「解析範囲」を参照）"
+                  % e(summary["variant"]) if summary.get("variant") else "",
        "total": summary["seconds"], "project": e(summary["project"]), "rows": "\n".join(rows)}
     path = os.path.join(run_dir, "index.html")
     with open(path, "w", encoding="utf-8") as f:
@@ -371,8 +387,9 @@ def main(argv=None):
                     help="テスト用のソースセットを除外する（対応するツールにだけ渡す）")
     ap.add_argument("--title", help="各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名）")
     ap.add_argument("--variant", metavar="NAME",
-                    help="解析するビルドバリアント（例: freeProdDebug）。対応するツール（mermaid）にだけ渡す。"
-                         "省略すると一覧から選ぶ（-y・端末以外では最初の debug のバリアント）")
+                    help="解析するビルドバリアント（例: freeProdDebug）。対応するツール（mermaid・unused-resources）"
+                         "にだけ渡す。省略すると mermaid 用に一覧から選ぶ（-y・端末以外では最初の debug のバリアント）。"
+                         "unused-resources は、省略するとすべてのバリアントを判定して合わせる")
     ap.add_argument("--list-variants", action="store_true", help="対象プロジェクトのバリアントを表示して終了する")
     ap.add_argument("-y", "--yes", action="store_true", help="確認せずに進める（バリアントは既定のものを使う）")
     ap.add_argument("--args", metavar="TOOL=ARGS", action="append",
@@ -395,9 +412,9 @@ def main(argv=None):
         print("エラー: ディレクトリが見つかりません: %s" % args.project, file=sys.stderr)
         return 2
     if args.list_variants:
-        _, default, per_module = find_variants(project, args.exclude)
-        for mod_name, vs in per_module:
-            print("%s: %s" % (mod_name, ", ".join(vs)))
+        _, default, lines = find_variants(project, args.exclude)
+        for line in lines:
+            print(line)
         if default:
             print("既定: %s" % default)
         return 0
@@ -419,7 +436,7 @@ def main(argv=None):
     interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
     variant = resolve_variant(args, project, tools, extra, log, interactive)
 
-    context = {"previous": {}, "variant": variant}
+    context = {"previous": {}, "variant": variant, "variant_explicit": bool(args.variant)}
     if not args.no_compare:
         for t in tools:
             if t.get("compare"):
@@ -456,6 +473,7 @@ def main(argv=None):
             context["metrics_json"] = os.path.join(run_dir, "code-metrics", "code-metrics.json")
         cmd = build_command(t, project, out_dir, args, extra, context)
         entry["command"] = cmd
+        entry["variant"] = variant_scope(t, cmd)
         if t.get("compare") and context["previous"].get(t["key"]):
             entry["compare"] = os.path.relpath(context["previous"][t["key"]], run_dir).replace(os.sep, "/")
         if args.dry_run:

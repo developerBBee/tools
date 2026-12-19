@@ -1,0 +1,5 @@
+<resources>
+    <string name="lib_tier_label">lib</string>
+    <string name="google_store">Google Play</string>
+    <string name="amazon_store">Amazon Appstore</string>
+</resources>

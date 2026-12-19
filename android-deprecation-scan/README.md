@@ -6,6 +6,8 @@ Android プロジェクトの非推奨 API や古い書き方を検出し、ブ�
 - **ネットワーク通信をしません**。出力される HTML も、外部 CDN やネット接続を使いません（JS と CSS は HTML に埋め込み済みです）
 - 対象プロジェクトのファイルは読むだけで、書き換えません
 - コンパイルせず、正規表現ベースのルールで軽量に解析します
+- **ビルドバリアント（フレーバー × ビルドタイプ）を考慮します**。各検出に、どのバリアントに入るファイルかを付け、どのバリアントにも入らない場所の検出は「ビルド外」として件数に含めずに分けます（下記「ビルドバリアントの扱い」）
+- 同じリポジトリの `android-common/` を使います。`android-deprecation-scan/` だけをコピーせず、リポジトリごと（少なくとも `android-common/` も一緒に）置いてください
 
 ## 使い方
 
@@ -31,9 +33,11 @@ python3 deprecation_scan.py /path/to/AndroidProject -o report.html --json scan-2
 | `--rules JSON` | 追加のルールファイルを読み込みます。同じ id のルールは上書きします。複数指定できます |
 | `--disable ID` | 指定したルールを無効にします（カンマ区切りも可）。複数指定できます |
 | `--min-severity` | この重要度以上のルールだけを使います（`high` / `medium` / `low` / `info`。既定: `info` = すべて） |
-| `--exclude-tests` | `src/test`, `src/androidTest` などのテスト用ソースセットを除外します（既定では含めます） |
+| `--exclude-tests` | `test`・`androidTest`・`testFixtures` で始まるテスト用ソースセット（`testFree`・`androidTestDebug` など）を除外します（既定では含めます）。`latest` のように名前に test を含むだけのフレーバーは除外しません |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。複数指定できます（例: `--exclude '*/legacy/*'`） |
-| `--fail-on SEVERITY` | この重要度以上の検出があれば、終了コード 1 を返します（CI 用。例: `--fail-on high`） |
+| `--variant NAME` | このビルドバリアント（例: `freeDebug`）に入るファイルだけを検査します。既定はすべてのソースセットを検査し、どのバリアントに入るかを付けます。アプリモジュールのバリアント名で指定します |
+| `--list-variants` | ビルドバリアントの一覧を表示して終了します |
+| `--fail-on SEVERITY` | この重要度以上の検出があれば、終了コード 1 を返します（CI 用。例: `--fail-on high`）。ビルド外の検出は数えません |
 | `--title` | HTML に表示するタイトル（既定: ルートディレクトリ名） |
 | `--list-rules` | 有効なルールの一覧を表示して終了します |
 | `-q` | 進捗とサマリーの表示を抑制します |
@@ -54,6 +58,24 @@ python3 deprecation_scan.py /path/to/AndroidProject -o report.html --json scan-2
   - `.gradle/`, `.idea/`, `.git/` など
 - コメントの中は検出しません。Kotlin / Java では、文字列リテラルの中も検出しません（Gradle / toml / XML の文字列は依存の指定などに使うので対象です）
 - モジュールは、`build.gradle(.kts)` がある最も近い親ディレクトリで判定します（例: `:core:data`）
+- ソースセットは、パスの文字列ではなく Gradle の設定（`sourceSets` で追加したディレクトリを含む）から決めます。たとえば `sourceSets { getByName("paid") { java.srcDir("flavors/paid/java") } }` の `flavors/paid/java` は `paid` として扱います
+
+## ビルドバリアントの扱い
+
+Android のビルドでは、バリアント（フレーバー × ビルドタイプ）ごとに、`main` とそのバリアントのソースセット（`free`・`debug`・`freeDebug` など）のファイルだけが使われます（[ビルド バリアントを設定する](https://developer.android.com/build/build-variants)）。このツールは、検出を次のように扱います。
+
+| 検出した場所 | 扱い |
+|---|---|
+| すべてのバリアントに入る（`main`、`build.gradle`・`gradle.properties`・`libs.versions.toml` など） | 件数に含めます |
+| 一部のバリアントだけに入る（`free`・`debug`・`testFree` など） | 件数に含め、「free のみ」のような印を付けます |
+| どのバリアントにも入らない（登録されていない `src/old`、存在しない組み合わせの `src/devRelease`、アプリが選ばないライブラリのフレーバーなど） | **件数・`--fail-on` に含めません**。「ビルド外」として別に数え、サマリーと HTML に表示します（HTML では「ビルド外の検出も表示」で一覧に出せます） |
+
+- ライブラリモジュールは、アプリのバリアントから選ばれるバリアント（`matchingFallbacks`・`missingDimensionStrategy` を考慮）で判定します（[ビルド依存関係を追加する](https://developer.android.com/build/dependencies)）。`androidTest` 系のソースセットは `testBuildType`（既定は debug）のバリアントだけに入ります（[高度なテスト設定](https://developer.android.com/studio/test/advanced-test-setup)）
+- `--variant NAME` を指定すると、そのバリアントに入るファイル（そのバリアントのテストを含む）の検出だけを出します
+- HTML の左の欄の「ビルドバリアント」で選んだ結果は、`--variant` で出力した結果と同じになります
+- CSV と JSON の各検出に `variants`（「free のみ」「ビルド外」など。すべてのバリアントなら空）を、JSON には `in`（入るバリアント名のリスト。すべてなら `null`）を付けます。ルールごとの `outside` はビルド外の件数です
+- Gradle ファイルからバリアントを読めない場合は、従来どおりすべての場所を検査して件数に含めます
+- 以前の版の JSON と `--compare` で比べると、以前の版はビルド外の検出も件数に含めていたため、その分が減って見えます。サマリーに注意を表示します。解析したバリアントが前回と違うときも、注意を表示します
 
 ## 重要度
 
@@ -92,7 +114,8 @@ python3 deprecation_scan.py /path/to/AndroidProject -o report.html --json scan-2
 | 検出箇所 | ファイルごとに、行番号・ルール・該当コード（検出部分を強調）を表示します。クリックすると右に詳細を表示します |
 
 - 上部の重要度のカードをクリックすると、その重要度の表示を切り替えます
-- 左側で、カテゴリ・モジュール・ソースセット・ファイルの種類による絞り込みと、検索（パス・コード・ルール名）ができます
+- 左側で、カテゴリ・モジュール・ソースセット・ファイルの種類・ビルドバリアントによる絞り込みと、検索（パス・コード・ルール名）ができます
+- 一部のバリアントだけのファイルには「free のみ」のような印、どのバリアントにも入らないファイルには点線の「ビルド外」の印を付けます。ビルド外の検出は、既定では表示せず、「ビルド外の検出も表示」で表示します
 - 「パスをコピー」で `path:line` をコピーします（エディタの「ファイルを開く」に貼り付けられます）
 - 「CSV」ボタンで、現在の絞り込み結果を CSV に書き出します
 - `/` で検索欄へ移動し、`Esc` で詳細を閉じます
@@ -160,6 +183,8 @@ val legacy = LegacyAsync(Handler())
 - `minSdk` を見て判定することはしません（`overridePendingTransition` のように、バージョン分岐の中で使っている場合も検出します）
 - Kotlin の文字列テンプレート `${...}` の中のコードは、文字列として扱います（検出しません）
 - 1 つのパターンが複数行にまたがって一致した場合は、一致の開始行で数えます
+- バリアントの判定はファイル（ソースセット）の単位で行います。`if (BuildConfig.DEBUG)` のようなコードの中の分岐や、`build.gradle` の中のフレーバーごとの設定は区別しません
+- `buildSrc`・`build-logic`・`apply from:` などで追加するフレーバーやソースセットの設定は読みません。Gradle の読み方の限界は `android-common/README.md` を参照してください
 
 ## 開発
 
@@ -168,6 +193,8 @@ python3 -m unittest -v test_deprecation_scan.py
 ```
 
 `testdata/legacy-sample/` はテスト用のダミーのプロジェクトです。検出されるべき行に `expect: <rule-id>` という印のコメントを付けていて、実際の検出結果と完全に一致することを確かめます。ルールを追加・変更したときは、サンプルにも検出例（と、誤検出しないことを確かめる例）を追加してください。すべてのルールにサンプルがあることもテストで確かめます。
+
+ビルドバリアントの扱いは、`android-common/testdata/variant-sample/`（ケースは `CASES.md`）に対する期待値を `testdata/variant-expected.json` に書いて確かめます。
 
 ## ファイル構成
 

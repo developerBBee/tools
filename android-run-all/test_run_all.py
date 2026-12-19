@@ -142,15 +142,73 @@ class RunAllTest(unittest.TestCase):
         self.assertIn("既定: freeDevDebug", printed)
 
     def mermaid_line(self, argv):
-        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-v"), "-n",
-                                    "--only", "mermaid,code-metrics"] + argv)
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-v"), "-n"] + argv)
         self.assertEqual(code, 0)
         lines = printed.splitlines()
-        self.assertNotIn("--variant", next(l for l in lines if "code_metrics.py" in l))
+        # バリアントに対応していないツールには渡さない
+        for t in run_all.TOOLS:
+            if not t.get("variant"):
+                for l in lines:
+                    if t["script"] in l:
+                        self.assertNotIn("--variant", l)
         return next(l for l in lines if "mermaid_diagrams.py" in l)
 
     def test_variant_is_passed_to_mermaid_only(self):
         self.assertTrue(self.mermaid_line(["--variant", "paidProdRelease"]).endswith("--variant paidProdRelease"))
+
+    def unused_line(self, argv, only="mermaid,unused-resources"):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-u"), "-n",
+                                    "--only", only] + argv)
+        self.assertEqual(code, 0)
+        return next(l for l in printed.splitlines() if "unused_resources.py" in l)
+
+    def test_unused_resources_gets_only_explicit_variant(self):
+        # 既定（一覧から選んだ・既定のバリアント）は mermaid だけに渡し、unused-resources はすべてのバリアントで判定する
+        self.assertNotIn("--variant", self.unused_line([]))
+        self.assertTrue(self.unused_line(["--variant", "paidProdRelease"]).endswith("--variant paidProdRelease"))
+        self.assertTrue(self.unused_line(["--variant", "paidProdRelease"], only="unused-resources")
+                        .endswith("--variant paidProdRelease"))
+        self.assertNotIn("--variant", self.unused_line([], only="unused-resources"))
+
+    def test_ui_files_gets_only_explicit_variant(self):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-ui"), "-n",
+                                    "--only", "mermaid,ui-files"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("--variant", next(l for l in printed.splitlines() if "ui_files.py" in l))
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-ui"), "-n",
+                                    "--only", "ui-files", "--variant", "paidProdRelease"])
+        self.assertEqual(code, 0)
+        self.assertTrue(next(l for l in printed.splitlines() if "ui_files.py" in l).endswith("--variant paidProdRelease"))
+
+    def test_stale_tests_gets_only_explicit_variant(self):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-st"), "-n",
+                                    "--only", "stale-tests"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("--variant", next(l for l in printed.splitlines() if "stale_tests.py" in l))
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-st"), "-n",
+                                    "--only", "stale-tests", "--variant", "paidProdRelease"])
+        self.assertEqual(code, 0)
+        self.assertTrue(next(l for l in printed.splitlines() if "stale_tests.py" in l).endswith("--variant paidProdRelease"))
+
+    def test_depgraph_gets_only_explicit_variant(self):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-dg"), "-n",
+                                    "--only", "depgraph"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("--variant", next(l for l in printed.splitlines() if "depgraph.py" in l))
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-dg"), "-n",
+                                    "--only", "depgraph", "--variant", "paidProdRelease"])
+        self.assertEqual(code, 0)
+        self.assertTrue(next(l for l in printed.splitlines() if "depgraph.py" in l).endswith("--variant paidProdRelease"))
+
+    def test_code_metrics_gets_only_explicit_variant(self):
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-cm"), "-n",
+                                    "--only", "code-metrics"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("--variant", next(l for l in printed.splitlines() if "code_metrics.py" in l))
+        code, printed = quiet_main([FLAVOR_SAMPLE, "--output-root", os.path.join(self.tmp, "dry-cm"), "-n",
+                                    "--only", "code-metrics", "--variant", "paidProdRelease"])
+        self.assertEqual(code, 0)
+        self.assertIn("--variant paidProdRelease", next(l for l in printed.splitlines() if "code_metrics.py" in l))
 
     def test_variant_default_without_terminal(self):
         # 端末から実行していない（テスト）ので、一覧から選ばせずに最初の debug のバリアントを使う
@@ -162,8 +220,9 @@ class RunAllTest(unittest.TestCase):
         self.assertTrue(line.endswith("--variant paidDevDebug"))
 
     def test_unknown_variant(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as cm:
             quiet_main([FLAVOR_SAMPLE, "-n", "--only", "mermaid", "--variant", "nope"])
+        self.assertEqual(cm.exception.code, 2)   # 引数の誤り
 
     def test_ask_variant(self):
         answers = iter(["99", "nope", "3"])
@@ -179,9 +238,29 @@ class RunAllTest(unittest.TestCase):
         self.assertEqual(code, 0)
         run_dir = os.path.join(out, "sample", os.listdir(os.path.join(out, "sample"))[0])
         with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["variant"], "paidDevDebug")
+            summary = json.load(f)
+        self.assertEqual(summary["variant"], "paidDevDebug")
+        self.assertEqual(summary["tools"][0]["variant"], "バリアント paidDevDebug")
         with open(os.path.join(run_dir, "index.html"), encoding="utf-8") as f:
-            self.assertIn("<code>paidDevDebug</code>", f.read())
+            page = f.read()
+        self.assertIn("<code>paidDevDebug</code>", page)
+        self.assertIn("解析範囲: バリアント paidDevDebug", page)
+
+    def test_variant_scope(self):
+        tools = {t["key"]: t for t in run_all.TOOLS}
+        self.assertEqual(run_all.variant_scope(tools["unused-resources"], ["x"]),
+                         "すべてのバリアント（それぞれ判定して合わせる）")
+        # バリアントに対応していないツール（名指しにすると、そのツールを改修するたびに壊れる）
+        for t in run_all.TOOLS:
+            if not t.get("variant") and t.get("exclude", True):
+                self.assertEqual(run_all.variant_scope(t, ["x"]), "バリアントを区別しない（すべてのソースセット）")
+        self.assertIn("ビルド外の検出は件数に含めず", run_all.variant_scope(tools["deprecation-scan"], ["x"]))
+        self.assertIn("順位の最後", run_all.variant_scope(tools["hotspots"], ["x"]))
+        self.assertIn("ビルド外のファイルは合計に含めず", run_all.variant_scope(tools["code-metrics"], ["x"]))
+        self.assertIn("循環はバリアントごと", run_all.variant_scope(tools["depgraph"], ["x"]))
+        self.assertIsNone(run_all.variant_scope(tools["codestyle"], ["x"]))
+        self.assertIn("印を付ける", run_all.variant_scope(tools["ui-files"], ["x"]))
+        self.assertEqual(run_all.variant_scope(tools["mermaid"], ["x", "--variant", "a"]), "バリアント a")
 
     def test_safe_name(self):
         self.assertEqual(run_all.safe_name("My App/../x"), "My_App_.._x")

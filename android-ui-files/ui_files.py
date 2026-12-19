@@ -13,9 +13,17 @@ Activity / Fragment / View などのクラスとレイアウトファイルの�
 - クラス宣言の前やレイアウトのルート要素の外にある「〇〇画面」というコメントを画面名として拾う
   （クラスや関数の { } の中・ルート要素の中のコメントは遷移先の可能性があるので拾わない）
 
+- ビルドバリアント（フレーバー × ビルドタイプ）を考慮する（../android-common/android_variants.py を使う）
+  - 同じ完全修飾名のクラス（src/free と src/paid の SettingsActivity など）は、ソースセットごとに別々に残す
+  - 関連付けは、同時に存在するバリアントがある組み合わせだけにする。各クラス・レイアウト・関連付けに、
+    含まれるバリアントを付ける。上書きされて使われないレイアウトのファイルを区別する
+  - どのバリアントにも入らない場所（登録されていない src/old など）のクラスは「ビルド外」として区別する
+  - --variant を指定すると、そのバリアントに入るものだけで一覧・ツリーを作る
+
 使い方:
     python3 ui_files.py <プロジェクトのルート> [-o 出力.html] [--csv 出力.csv] [--json 出力.json]
                         [--keyword 画面 --keyword ダイアログ] [--exclude 'legacy/*']
+                        [--variant freeDebug] [--list-variants]
 """
 import argparse
 import bisect
@@ -31,12 +39,18 @@ from collections import Counter, OrderedDict, defaultdict
 from xml.parsers import expat
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+try:
+    import android_variants as av
+except ImportError:
+    raise SystemExit("android-common/android_variants.py が見つかりません。"
+                     "android-ui-files と android-common を同じディレクトリに置いてください。")
+
 TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 DATA_MARKER = "/*__UI_DATA__*/null"
 
-ALWAYS_SKIP_DIRS = {".git", ".gradle", ".idea", ".kotlin", ".cxx", ".externalNativeBuild",
-                    "node_modules", ".svn", ".hg", "__pycache__"}
-OUTSIDE_SRC_SKIP_DIRS = {"build", "out", "generated", "intermediates"}
+ALWAYS_SKIP_DIRS = av.ALWAYS_SKIP_DIRS
+OUTSIDE_SRC_SKIP_DIRS = av.OUTSIDE_SRC_SKIP_DIRS
 
 KINDS = OrderedDict([
     ("activity", "Activity"),
@@ -246,16 +260,6 @@ def screen_entries(comments, keywords):
 # ---------------------------------------------------------------------------
 # プロジェクト走査
 # ---------------------------------------------------------------------------
-def is_test_path(rel):
-    parts = rel.split("/")
-    if "src" in parts:
-        i = parts.index("src")
-        if i + 1 < len(parts):
-            ss = parts[i + 1].lower()
-            return ss.startswith("test") or ss.startswith("androidtest")
-    return False
-
-
 def classify(rel):
     parts = rel.split("/")
     name = parts[-1]
@@ -275,8 +279,9 @@ def classify(rel):
     return None
 
 
-def find_files(root, excludes):
-    module_dirs, files = set(), []
+def find_files(root, excludes, index):
+    """[(絶対パス, 相対パス, 種類, 修飾子, SourceLocation)]。テスト用のソースセットのファイルは除く。"""
+    files = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
         parts = [] if rel_dir == "." else rel_dir.split(os.sep)
@@ -290,24 +295,16 @@ def find_files(root, excludes):
                 continue
             keep.append(d)
         dirnames[:] = sorted(keep)
-        if any(f in ("build.gradle", "build.gradle.kts") for f in filenames):
-            module_dirs.add("/".join(parts))
         for f in sorted(filenames):
             rel = "/".join(parts + [f])
             c = classify(rel)
-            if not c or is_test_path(rel) or any(fnmatch.fnmatch(rel, pat) for pat in excludes):
+            if not c or any(fnmatch.fnmatch(rel, pat) for pat in excludes):
                 continue
-            files.append((os.path.join(dirpath, f), rel, c[0], c[1]))
-    return files, module_dirs
-
-
-def module_of(rel, module_dirs):
-    parts = rel.split("/")
-    for k in range(len(parts) - 1, -1, -1):
-        cand = "/".join(parts[:k])
-        if cand in module_dirs:
-            return ":" + cand.replace("/", ":") if cand else ":"
-    return "(no-gradle)"
+            loc = index.classify(rel)
+            if loc.is_test:
+                continue
+            files.append((os.path.join(dirpath, f), rel, c[0], c[1], loc))
+    return files
 
 
 def read_text(path):
@@ -327,7 +324,8 @@ def read_text(path):
 # ---------------------------------------------------------------------------
 class ClassDecl(object):
     __slots__ = ("name", "fqn", "pkg", "file", "module", "lang", "line", "keyword", "decl", "hdr_end",
-                 "body", "end", "outer", "supers", "imports", "kind", "chain", "screen", "nested")
+                 "body", "end", "outer", "supers", "imports", "kind", "chain", "screen", "nested",
+                 "ctx", "set_label", "nid")
 
     def __init__(self, **kw):
         self.nested = []
@@ -567,15 +565,21 @@ def kind_of_name(name):
 
 
 class Project(object):
+    """クラスの索引。名前の解決は完全修飾名の単位で行い（by_fqn は代表の 1 つ）、
+    同じ完全修飾名のクラスがソースセットごとにあるときは copies にすべて残す。"""
+
     def __init__(self):
         self.classes = []
         self.by_fqn = {}
+        self.copies = defaultdict(list)
         self.by_simple = defaultdict(list)
 
     def add(self, d):
         self.classes.append(d)
-        self.by_fqn[d.fqn] = d
-        self.by_simple[d.name].append(d)
+        self.copies[d.fqn].append(d)
+        if d.fqn not in self.by_fqn:
+            self.by_fqn[d.fqn] = d
+            self.by_simple[d.name].append(d)
 
     def resolve(self, name, ctx=None, pkg=None, imports=None):
         """名前（単純名か、ドット区切り）をプロジェクト内のクラスに解決する。"""
@@ -647,8 +651,8 @@ def determine_kinds(proj, manifest_activities):
     memo = {}
 
     def visit(c, guard):
-        if c.fqn in memo:
-            return memo[c.fqn]
+        if id(c) in memo:
+            return memo[id(c)]
         if c.fqn in guard:
             return (None, [])
         guard = guard | {c.fqn}
@@ -657,13 +661,13 @@ def determine_kinds(proj, manifest_activities):
             if pc is not None:
                 k, chain = visit(pc, guard)
                 if k:
-                    memo[c.fqn] = (k, [pc.display] + chain)
-                    return memo[c.fqn]
+                    memo[id(c)] = (k, [pc.display] + chain)
+                    return memo[id(c)]
             else:
                 k = kind_of_name(sname)
                 if k:
-                    memo[c.fqn] = (k, [sname])
-                    return memo[c.fqn]
+                    memo[id(c)] = (k, [sname])
+                    return memo[id(c)]
         k = None
         if c.fqn in manifest_activities:
             k = "activity"
@@ -672,8 +676,8 @@ def determine_kinds(proj, manifest_activities):
             own = kind_of_name(c.name)
             if own in ("activity", "fragment", "adapter", "viewholder", "dialog"):
                 k = own
-        memo[c.fqn] = (k, [s for s, _ in c.supers[:1]] if k else [])
-        return memo[c.fqn]
+        memo[id(c)] = (k, [s for s, _ in c.supers[:1]] if k else [])
+        return memo[id(c)]
 
     for c in proj.classes:
         k, chain = visit(c, frozenset())
@@ -699,21 +703,91 @@ def via_for_rlayout(code, pos, decl):
     return "R.layout"
 
 
-def scan_project(root, excludes, keywords, verbose=True):
+def ctx_of(loc):
+    """ファイルのコンテキスト: (モジュールの相対ディレクトリ, ソースセット名)。どのソースセットにも属さなければ "?<名前>"。"""
+    return (loc.module, loc.source_set or "?" + (loc.dir_name or ""))
+
+
+def plan_variants(modules, ctxs, selected, warnings):
+    """(バリアントの並び [(名前, フレーバー, ビルドタイプ)], バリアントごとの {コンテキスト: 優先度},
+    コンテキスト → 含まれるバリアントのビットマスク)。"""
+    plans, notes = av.variant_plans(modules, selected)
+    for n in notes:
+        warnings.append("バリアントの対応を決められません: " + n)
+    variants = [(name, flavors, bt) for name, flavors, bt, _ in plans]
+    prio = []
+    fallback = plans[0][3] is None
+    for _, _, _, sets in plans:
+        p = {}
+        for ctx in ctxs:
+            mrel, name = ctx
+            if fallback:
+                p[ctx] = 0
+            elif not name.startswith("?") and mrel in sets and name in sets[mrel]["main"]:
+                p[ctx] = sets[mrel]["main"].index(name)
+        prio.append(p)
+    if fallback and ctxs:
+        warnings.append("ビルドバリアントを読み取れなかったため、すべての場所のファイルをまとめて解析しました")
+    mask = {}
+    for ctx in ctxs:
+        m = 0
+        for v, p in enumerate(prio):
+            if ctx in p:
+                m |= 1 << v
+        mask[ctx] = m
+    return variants, prio, mask
+
+
+def layout_winners(layout_files, prio):
+    """レイアウトのファイルごとに、そのファイルが使われる（上書きされない）バリアントのビットマスク。
+
+    同じモジュールの同じ名前・同じ修飾子のレイアウトは、優先度の一番高いソースセットのものだけが使われる。"""
+    groups = defaultdict(list)
+    for lf in layout_files:
+        groups[(lf["ctx"][0], lf["name"], lf["qual"])].append(lf)
+    cache = {}
+    out = {}
+    for items in groups.values():
+        key = tuple(lf["ctx"] for lf in items)
+        if key not in cache:
+            res = [0] * len(items)
+            for v, p in enumerate(prio):
+                best = None
+                for k, c in enumerate(key):
+                    if c in p and (best is None or p[c] > p[key[best]]):
+                        best = k
+                if best is not None:
+                    res[best] |= 1 << v
+            cache[key] = res
+        for lf, m in zip(items, cache[key]):
+            out[lf["rel"]] = m
+    return out
+
+
+def scan_project(root, excludes, keywords, verbose=True, variant=None):
     t0 = time.time()
     root = os.path.abspath(root)
-    files, module_dirs = find_files(root, excludes)
     warnings = []
+    modules = av.find_modules(root, excludes)
+    for mod in modules.values():
+        warnings.extend(mod.warnings)
+    index = av.SourceSetIndex(root, modules)
+    files = find_files(root, excludes, index)
     proj = Project()
     sources = []        # (rel, module, decls, info)
-    layout_files = []   # (rel, module, qualifier, name, info)
+    layout_files = []   # {"rel", "module", "qual", "name", "info", "ctx", "loc"}
     manifests = []
-    for path, rel, kind, extra in files:
-        module = module_of(rel, module_dirs)
+    file_ctx = {}
+    for path, rel, kind, extra, loc in files:
+        module = av.module_label(modules, loc.module)
+        ctx = ctx_of(loc)
+        file_ctx[rel] = (ctx, loc)
         if kind in ("kotlin", "java"):
             text = read_text(path)
             decls, info = parse_source(text, rel, module, kind == "kotlin")
             for d in decls:
+                d.ctx = ctx
+                d.set_label = loc.label
                 proj.add(d)
             sources.append((rel, module, decls, info))
         elif kind == "layout":
@@ -722,12 +796,39 @@ def scan_project(root, excludes, keywords, verbose=True):
             if info["error"]:
                 warnings.append("XML として読めませんでした（簡易解析しました）: %s (%s)" % (rel, info["error"]))
             name = os.path.splitext(os.path.basename(rel))[0]
-            layout_files.append((rel, module, extra, name, info))
+            layout_files.append({"rel": rel, "module": module, "qual": extra or "", "name": name, "info": info,
+                                 "ctx": ctx, "loc": loc})
         elif kind == "manifest":
             manifests.append((rel, module, read_text(path)))
     if verbose:
         print("解析中: Kotlin/Java %d ファイル、レイアウト %d ファイル"
               % (len(sources), len(layout_files)), file=sys.stderr)
+
+    # --- ビルドバリアント: ファイルごとに、含まれる（レイアウトは上書きされずに使われる）バリアント
+    variants, prio, ctx_mask = plan_variants(modules, sorted({c for c, _ in file_ctx.values()},
+                                                             key=lambda c: (c[0] or "", c[1])), variant, warnings)
+    file_mask = {rel: ctx_mask[c] for rel, (c, _) in file_ctx.items()}
+    file_mask.update(layout_winners(layout_files, prio))
+    all_mask = (1 << len(variants)) - 1
+
+    # 同じ完全修飾名のクラスは、ソースセットごとに別のノードにする
+    for fqn, cs in proj.copies.items():
+        if len(cs) == 1:
+            cs[0].nid = "c:" + fqn
+            continue
+        labels = [c.set_label for c in cs]
+        for c in cs:
+            c.nid = "c:%s@%s" % (fqn, c.set_label if labels.count(c.set_label) == 1 and c.set_label else c.file)
+
+    def cmask(c):
+        return file_mask.get(c.file, 0)
+
+    def copies_for(c, src_mask):
+        """c と同じ完全修飾名のクラスのうち、src_mask のバリアントで同時に存在するもの（なければすべて）。"""
+        cs = proj.copies[c.fqn]
+        if len(cs) == 1:
+            return cs
+        return [x for x in cs if cmask(x) & src_mask] or cs
 
     # --- Manifest: Activity の宣言と、パッケージ名（相対クラス名の解決用）
     module_pkg = {}
@@ -748,23 +849,27 @@ def scan_project(root, excludes, keywords, verbose=True):
                 if m.group(4) and "android.intent.category.LAUNCHER" in m.group(4):
                     launcher.add(c.fqn)
     # Gradle の namespace（AGP 7 以降は Manifest の package の代わりに使われる）
-    for mdir in module_dirs:
+    for mdir in modules:
         for g in ("build.gradle", "build.gradle.kts"):
             gp = os.path.join(root, mdir, g)
             if os.path.isfile(gp):
                 m = re.search(r"\bnamespace\s*=?\s*[\"']([\w.]+)[\"']", read_text(gp))
                 if m:
-                    module_pkg[":" + mdir.replace("/", ":") if mdir else ":"] = m.group(1)
+                    module_pkg[av.module_label(modules, mdir)] = m.group(1)
 
     determine_kinds(proj, manifest_activities)
 
-    # --- レイアウト: 修飾子違いを 1 つにまとめる
+    # --- レイアウト: 修飾子違い・ソースセット違いを 1 つにまとめる
     layouts = OrderedDict()
     binding_to_layout = {}
-    for rel, module, qual, name, info in sorted(layout_files, key=lambda t: (t[3], t[2], t[0])):
+    for lf in sorted(layout_files, key=lambda t: (t["name"], t["qual"], t["rel"])):
+        rel, module, qual, name, info = lf["rel"], lf["module"], lf["qual"], lf["name"], lf["info"]
         lay = layouts.setdefault(name, {"name": name, "variants": [], "screen": [], "external": [],
-                                        "root": None, "dataBinding": False, "modules": []})
-        lay["variants"].append({"path": rel, "qualifier": qual or "", "module": module})
+                                        "root": None, "dataBinding": False, "modules": [], "mask": 0})
+        fm = file_mask.get(rel, 0)
+        lay["mask"] |= fm
+        lay["variants"].append({"path": rel, "qualifier": qual, "module": module, "sourceSet": lf["loc"].label,
+                                "mask": fm, "ctxMask": ctx_mask[lf["ctx"]]})
         if module not in lay["modules"]:
             lay["modules"].append(module)
         if lay["root"] is None:
@@ -779,12 +884,13 @@ def scan_project(root, excludes, keywords, verbose=True):
                 e["file"] = rel
                 lay["screen"].append(e)
 
-    edges = OrderedDict()   # (from, to) → {"f", "t", "via": [根拠], "refs": [{"via", "file", "line"}]}
+    edges = OrderedDict()   # (from, to) → {"f", "t", "via": [根拠], "refs": [{"via", "file", "line"}], "m"}
 
     def add_edge(f, t, via, file, line):
         if f == t:
             return
-        e = edges.setdefault((f, t), {"f": f, "t": t, "via": [], "refs": []})
+        e = edges.setdefault((f, t), {"f": f, "t": t, "via": [], "refs": [], "m": 0})
+        e["m"] |= file_mask.get(file, 0)
         if via not in e["via"]:
             e["via"].append(via)
         if len(e["refs"]) < 20 and not any(r["file"] == file and r["line"] == line for r in e["refs"]):
@@ -792,10 +898,12 @@ def scan_project(root, excludes, keywords, verbose=True):
 
     used_as_view = set()
     # --- レイアウト → クラス / レイアウト
-    for rel, module, qual, name, info in layout_files:
+    for lf in layout_files:
+        rel, module, name, info = lf["rel"], lf["module"], lf["name"], lf["info"]
         lid = "l:" + name
         pkg_hint = module_pkg.get(module)
         lay = layouts[name]
+        fm = file_mask.get(rel, 0)
         for tag, attrs, line, depth in info["tags"]:
             for a, v in attrs.items():
                 lm = LAYOUT_ATTR_REF_RE.match(v.strip())
@@ -807,7 +915,8 @@ def scan_project(root, excludes, keywords, verbose=True):
                 if a == "tools:context":
                     c = proj.resolve_ref(v, pkg_hint)
                     if c is not None:
-                        add_edge("c:" + c.fqn, lid, "tools:context", rel, line)
+                        for cc in copies_for(c, fm):
+                            add_edge(cc.nid, lid, "tools:context", rel, line)
             cls_ref, via = None, None
             if tag == "fragment" or tag.endswith("FragmentContainerView"):
                 cls_ref = attrs.get("android:name") or attrs.get("class")
@@ -819,7 +928,8 @@ def scan_project(root, excludes, keywords, verbose=True):
             if cls_ref:
                 c = proj.resolve_ref(cls_ref, pkg_hint)
                 if c is not None:
-                    add_edge(lid, "c:" + c.fqn, via, rel, line)
+                    for cc in copies_for(c, fm):
+                        add_edge(lid, cc.nid, via, rel, line)
                     if via in ("カスタム View", "<view>"):
                         used_as_view.add(c.fqn)
                     if tag.endswith("FragmentContainerView") and "." in tag and \
@@ -848,7 +958,7 @@ def scan_project(root, excludes, keywords, verbose=True):
             d = owner_at(decls, m.start())
             if d is None or name not in layouts:
                 continue
-            add_edge("c:" + d.fqn, "l:" + name, via_for_rlayout(code, m.start(), d), rel, line_at(text, m.start()))
+            add_edge(d.nid, "l:" + name, via_for_rlayout(code, m.start(), d), rel, line_at(text, m.start()))
         for m in BINDING_RE.finditer(code):
             b = m.group(1)
             if b in GENERIC_BINDINGS or b not in binding_to_layout:
@@ -860,25 +970,25 @@ def scan_project(root, excludes, keywords, verbose=True):
             if re.match(r"[ \t]*import\b", code[code.rfind("\n", 0, m.start()) + 1:m.start()]):
                 continue
             via = "DataBinding" if layouts[lname]["dataBinding"] else "ViewBinding"
-            add_edge("c:" + d.fqn, "l:" + lname, via, rel, line_at(text, m.start()))
+            add_edge(d.nid, "l:" + lname, via, rel, line_at(text, m.start()))
         for m in SYNTHETIC_RE.finditer(code):
             lname = m.group(1)
             if lname not in layouts:
                 continue
             for d in decls:
                 if d.outer is None:
-                    add_edge("c:" + d.fqn, "l:" + lname, "synthetics", rel, line_at(text, m.start()))
+                    add_edge(d.nid, "l:" + lname, "synthetics", rel, line_at(text, m.start()))
 
     # --- 一覧に含めるクラス: UI 系の種類か、レイアウトを使っているもの
     has_layout = {e["f"] for e in edges.values() if e["f"].startswith("c:") and e["t"].startswith("l:")}
     shown = OrderedDict()
     for c in proj.classes:
-        if c.kind is None and ("c:" + c.fqn) in has_layout:
+        if c.kind is None and c.nid in has_layout:
             c.kind = "other"
         if c.kind is not None:
             if c.kind == "other" and c.keyword == "interface":
                 continue
-            shown[c.fqn] = c
+            shown[c.nid] = c
 
     # --- コード → UI クラス（Activity 以外）の生成・参照
     targets = defaultdict(list)
@@ -896,31 +1006,35 @@ def scan_project(root, excludes, keywords, verbose=True):
                 if re.search(r"\b(class|interface|object|fun|import|package)\s+$", pre) or pre.rstrip().endswith("."):
                     continue
                 d = owner_at(decls, m.start())
-                if d is None or d.fqn not in shown:
+                if d is None or d.nid not in shown:
                     # 表示しないクラス（ViewModel など）の中の参照は、表示する外側のクラスに付ける
-                    while d is not None and d.fqn not in shown:
+                    while d is not None and d.nid not in shown:
                         d = d.outer
                     if d is None:
                         continue
                 if d.decl <= m.start() < d.hdr_end:
                     continue  # ヘッダー（継承・コンストラクタ引数の型）は生成ではない
                 tgt = proj.resolve(m.group(1), d)
-                if tgt is None or tgt.fqn not in shown or tgt.kind == "activity" or tgt is d:
+                if tgt is None or tgt.kind == "activity" or tgt.fqn == d.fqn:
                     continue
                 o, skip = d.outer, False
                 while o is not None:
-                    skip = skip or o is tgt
+                    skip = skip or o.fqn == tgt.fqn
                     o = o.outer
                 if skip or _is_ancestor(proj, tgt, d):
                     continue
-                add_edge("c:" + d.fqn, "c:" + tgt.fqn, "コード", rel, line_at(text, m.start()))
+                for tc in copies_for(tgt, file_mask.get(rel, 0)):
+                    if tc.nid in shown and tc.kind != "activity":
+                        add_edge(d.nid, tc.nid, "コード", rel, line_at(text, m.start()))
 
     # 表示しないクラスに付いた辺を除く
-    valid = {"c:" + f for f in shown} | {"l:" + n for n in layouts}
-    edge_list = [e for e in edges.values() if e["f"] in valid and e["t"] in valid]
+    node_mask = {nid: cmask(c) for nid, c in shown.items()}
+    node_mask.update({"l:" + n: lay["mask"] for n, lay in layouts.items()})
+    edge_list = [e for e in edges.values() if e["f"] in node_mask and e["t"] in node_mask]
     def via_rank(v):
         return VIA_ORDER.index(v) if v in VIA_ORDER else len(VIA_ORDER)
     for e in edge_list:
+        e["m"] &= node_mask[e["f"]] & node_mask[e["t"]]
         e["via"].sort(key=via_rank)
         e["refs"].sort(key=lambda r: (via_rank(r["via"]), r["file"], r["line"]))
 
@@ -928,8 +1042,34 @@ def scan_project(root, excludes, keywords, verbose=True):
     for c in shown.values():
         c.screen = screen_entries(c.screen, keywords) if c.outer is None else []
 
-    data = build_result(root, shown, layouts, edge_list, launcher, module_dirs, keywords, warnings, t0,
-                        len(sources))
+    # --- どのバリアントにも入らない場所
+    outside = OrderedDict()
+    for rel, (ctx, loc) in sorted(file_ctx.items()):
+        if ctx_mask[ctx]:
+            continue
+        mrel, set_name = ctx
+        if set_name.startswith("?"):
+            head = "/".join(x for x in (mrel, "src/" + set_name[1:] if set_name[1:] else "") if x)
+            head = head or os.path.dirname(rel) or "."
+        else:
+            head = "%s のソースセット %s" % (av.module_label(modules, mrel), set_name)
+        outside[head] = outside.get(head, 0) + 1
+    if outside and variant is None:
+        warnings.append("どのバリアントにも含まれない場所: %s。ここにあるクラス・レイアウトは「ビルド外」として区別しています"
+                        % "、".join("%s（%d ファイル）" % kv for kv in outside.items()))
+
+    if variant is not None:
+        # 指定したバリアントに入るものだけで作る
+        shown = OrderedDict((k, c) for k, c in shown.items() if node_mask[k])
+        layouts = OrderedDict((n, l) for n, l in layouts.items() if l["mask"])
+        for l in layouts.values():
+            l["variants"] = [f for f in l["variants"] if f["ctxMask"]]   # 上書きされたファイルは残す
+        edge_list = [e for e in edge_list if e["m"]]
+
+    vinfo = {"variants": variants, "all": all_mask, "selected": variant, "node_mask": node_mask,
+             "outside": outside}
+    data = build_result(root, shown, layouts, edge_list, launcher, keywords, warnings, t0,
+                        len(sources), vinfo)
     return data
 
 
@@ -944,7 +1084,7 @@ def _is_ancestor(proj, maybe_parent, c, guard=None):
         p = proj.resolve(s, c)
         if p is None or p.fqn in guard:
             continue
-        if p is maybe_parent:
+        if p.fqn == maybe_parent.fqn:
             return True
         guard.add(p.fqn)
         if _is_ancestor(proj, maybe_parent, p, guard):
@@ -955,31 +1095,100 @@ def _is_ancestor(proj, maybe_parent, c, guard=None):
 # ---------------------------------------------------------------------------
 # 結果の組み立てと出力
 # ---------------------------------------------------------------------------
-def build_result(root, shown, layouts, edges, launcher, module_dirs, keywords, warnings, t0, n_sources):
+NOTES = OrderedDict([
+    ("shadowed", "上書きされて使われない"),
+    ("inactive", "ビルド外"),
+])
+
+
+def mask_list(m, all_mask, n):
+    """ビットマスク → バリアントの添字のリスト（すべてなら None）。"""
+    if m == all_mask:
+        return None
+    return [i for i in range(n) if m >> i & 1]
+
+
+def mask_label(m, all_mask, variants):
+    """「free × dev のみ」のような説明（すべてなら ""、どれにも入らなければ「ビルド外」）。"""
+    if m == all_mask:
+        return ""
+    if not m:
+        return NOTES["inactive"]
+    return av.describe_variant_set([i for i in range(len(variants)) if m >> i & 1], variants) + " のみ"
+
+
+def build_result(root, shown, layouts, edges, launcher, keywords, warnings, t0, n_sources, vinfo):
+    variants, all_mask, node_mask = vinfo["variants"], vinfo["all"], vinfo["node_mask"]
+    nv = len(variants)
+
+    def vfields(m):
+        return [("in", mask_list(m, all_mask, nv)), ("inLabel", mask_label(m, all_mask, variants))]
+
+    # Activity から到達するバリアント（ビットマスクで、すべてのバリアントをまとめて伝える）
+    reach = defaultdict(int)
+    out_m = defaultdict(list)
+    for e in edges:
+        out_m[e["f"]].append(e)
+    work = []
+    for nid, c in shown.items():
+        if c.kind == "activity" and node_mask[nid]:
+            reach[nid] = node_mask[nid]
+            work.append(nid)
+    while work:
+        n = work.pop()
+        for e in out_m[n]:
+            new = reach[n] & e["m"] & ~reach[e["t"]]
+            if new:
+                reach[e["t"]] |= new
+                work.append(e["t"])
+
     classes = []
-    for c in sorted(shown.values(), key=lambda c: (list(KINDS).index(c.kind), c.display.lower(), c.fqn)):
+    for c in sorted(shown.values(), key=lambda c: (list(KINDS).index(c.kind), c.display.lower(), c.fqn, c.file)):
+        m = node_mask[c.nid]
         classes.append(OrderedDict([
-            ("id", "c:" + c.fqn), ("name", c.display), ("fqn", c.fqn), ("kind", c.kind),
+            ("id", c.nid), ("name", c.display), ("fqn", c.fqn), ("kind", c.kind),
             ("chain", c.chain), ("file", c.file), ("line", c.line), ("module", c.module),
             ("lang", c.lang), ("launcher", c.fqn in launcher),
-            ("screen", c.screen),
+            ("screen", c.screen), ("sourceSet", c.set_label)] + vfields(m) + [
+            ("reachedIn", mask_list(reach[c.nid], all_mask, nv) if reach[c.nid] else []),
+            ("reachedLabel", mask_label(reach[c.nid], all_mask, variants)
+             if reach[c.nid] and reach[c.nid] != m else ""),
         ]))
     layout_list = []
+    shadowed = 0
     for name in sorted(layouts):
         lay = layouts[name]
+        files = []
+        for f in lay["variants"]:
+            note = None
+            if not f["ctxMask"]:
+                note = "inactive"
+            elif not f["mask"]:
+                note = "shadowed"
+                shadowed += 1
+            vf = vfields(f["mask"])
+            if note:
+                vf[1] = ("inLabel", NOTES[note])
+            files.append(OrderedDict([("path", f["path"]), ("qualifier", f["qualifier"]), ("module", f["module"]),
+                                      ("sourceSet", f["sourceSet"])] + vf + [("note", note)]))
+        lid = "l:" + name
         layout_list.append(OrderedDict([
-            ("id", "l:" + name), ("name", name), ("root", lay["root"]), ("dataBinding", lay["dataBinding"]),
-            ("variants", lay["variants"]), ("modules", lay["modules"]), ("screen", lay["screen"]),
-            ("external", sorted(lay["external"])),
+            ("id", lid), ("name", name), ("root", lay["root"]), ("dataBinding", lay["dataBinding"]),
+            ("variants", files), ("modules", lay["modules"]), ("screen", lay["screen"]),
+            ("external", sorted(lay["external"]))] + vfields(lay["mask"]) + [
+            ("reachedIn", mask_list(reach[lid], all_mask, nv) if reach[lid] else []),
+            ("reachedLabel", mask_label(reach[lid], all_mask, variants)
+             if reach[lid] and reach[lid] != lay["mask"] else ""),
         ]))
 
     # ツリーの根: Activity（ランチャーを先に）→ どこからも参照されないクラス → 残り（循環しているもの）
+    # どのバリアントにも入らないもの（ビルド外）は、最後に別に並べる
     out_adj = defaultdict(list)
     incoming = Counter()
     for e in edges:
         out_adj[e["f"]].append(e["t"])
         incoming[e["t"]] += 1
-    acts = [c for c in classes if c["kind"] == "activity"]
+    acts = [c for c in classes if c["kind"] == "activity" and node_mask[c["id"]]]
     acts.sort(key=lambda c: (not c["launcher"], c["name"].lower()))
     roots = [c["id"] for c in acts]
     seen = set()
@@ -994,21 +1203,23 @@ def build_result(root, shown, layouts, edges, launcher, module_dirs, keywords, w
             stack.extend(out_adj[n])
     for r in roots:
         mark(r)
-    reached_from_activity = set(seen)
-    orphan_roots = []
-    for c in classes:
-        if c["id"] not in seen and incoming[c["id"]] == 0:
-            orphan_roots.append(c["id"])
-            mark(c["id"])
-    for c in classes:
-        if c["id"] not in seen:
-            orphan_roots.append(c["id"])
-            mark(c["id"])
+    groups = ([], [])
+    for k, inside in enumerate((True, False)):
+        cand = [c for c in classes if bool(node_mask[c["id"]]) == inside]
+        for c in cand:
+            if c["id"] not in seen and incoming[c["id"]] == 0:
+                groups[k].append(c["id"])
+                mark(c["id"])
+        for c in cand:
+            if c["id"] not in seen:
+                groups[k].append(c["id"])
+                mark(c["id"])
+    orphan_roots, outside_roots = groups
 
     for c in classes:
-        c["reached"] = c["id"] in reached_from_activity
+        c["reached"] = bool(c["reachedIn"] != [])
     for l in layout_list:
-        l["reached"] = l["id"] in reached_from_activity
+        l["reached"] = bool(l["reachedIn"] != [])
 
     kinds = Counter(c["kind"] for c in classes)
     meta = OrderedDict([
@@ -1019,13 +1230,19 @@ def build_result(root, shown, layouts, edges, launcher, module_dirs, keywords, w
         ("sourceFiles", n_sources),
         ("keywords", keywords),
         ("kinds", [{"id": k, "label": v, "count": kinds.get(k, 0)} for k, v in KINDS.items()]),
+        ("variants", [v[0] for v in variants]),
+        ("variant", vinfo["selected"]),
+        ("outsideDirs", [[k, v] for k, v in vinfo["outside"].items()]),
+        ("outside", sum(1 for c in classes if not node_mask[c["id"]]) +
+                    sum(1 for l in layout_list if l["in"] == [])),
+        ("shadowedLayouts", shadowed),
         ("warnings", warnings),
     ])
     return OrderedDict([
-        ("meta", meta), ("classes", classes), ("layouts", layout_list),
-        ("edges", [OrderedDict([("f", e["f"]), ("t", e["t"]), ("via", e["via"]), ("refs", e["refs"])])
-                   for e in edges]),
-        ("roots", roots), ("orphanRoots", orphan_roots),
+        ("meta", meta), ("notes", NOTES), ("classes", classes), ("layouts", layout_list),
+        ("edges", [OrderedDict([("f", e["f"]), ("t", e["t"]), ("via", e["via"]), ("refs", e["refs"])] +
+                               vfields(e["m"])) for e in edges]),
+        ("roots", roots), ("orphanRoots", orphan_roots), ("outsideRoots", outside_roots),
     ])
 
 
@@ -1042,7 +1259,18 @@ def write_html(data, out_path):
 
 
 CSV_HEADER = ["区分", "種類", "名前", "画面名", "レイアウト / 使用しているクラス", "子のクラス",
-              "使われている場所", "Activity から到達", "モジュール", "ファイル", "行"]
+              "使われている場所", "Activity から到達", "モジュール", "ファイル", "行",
+              "ソースセット", "含まれるバリアント"]
+
+
+def _in_text(n):
+    return n["inLabel"] or "すべて"
+
+
+def _reached_text(n):
+    if not n["reached"]:
+        return "いいえ"
+    return "はい（%s）" % n["reachedLabel"] if n["reachedLabel"] else "はい"
 
 
 def _names(data):
@@ -1070,15 +1298,17 @@ def write_csv(data, out_path):
             w.writerow(["クラス", kind_label[c["kind"]], c["fqn"], " / ".join(s["name"] for s in c["screen"]),
                         fmt([e for e in outs if e["t"].startswith("l:")], "t"),
                         fmt([e for e in outs if e["t"].startswith("c:")], "t"),
-                        fmt(in_e[c["id"]], "f"), "はい" if c["reached"] else "いいえ",
-                        c["module"], c["file"], c["line"]])
+                        fmt(in_e[c["id"]], "f"), _reached_text(c),
+                        c["module"], c["file"], c["line"], c["sourceSet"], _in_text(c)])
         for l in data["layouts"]:
             outs = out_e[l["id"]]
             w.writerow(["レイアウト", "layout", l["name"], " / ".join(s["name"] for s in l["screen"]),
                         "; ".join([names[e["t"]] for e in outs if e["t"].startswith("c:")] + l["external"]),
                         fmt([e for e in outs if e["t"].startswith("l:")], "t"),
-                        fmt(in_e[l["id"]], "f"), "はい" if l["reached"] else "いいえ",
-                        ", ".join(l["modules"]), "; ".join(v["path"] for v in l["variants"]), ""])
+                        fmt(in_e[l["id"]], "f"), _reached_text(l),
+                        ", ".join(l["modules"]), "; ".join(v["path"] for v in l["variants"]), "",
+                        "; ".join("%s: %s" % (v["sourceSet"] or "-", _in_text(v)) for v in l["variants"]),
+                        _in_text(l)])
 
 
 def write_json(data, out_path):
@@ -1102,6 +1332,16 @@ def print_summary(data, out=None):
         print("レイアウトが見つからない Activity / Fragment: %d" % len(no_layout), file=out)
     if unused_layouts:
         print("どこからも使われていないレイアウト: %d" % len(unused_layouts), file=out)
+    meta = data["meta"]
+    if meta["variant"]:
+        print("バリアント: %s（このバリアントに入るものだけ）" % meta["variant"], file=out)
+    elif len(meta["variants"]) > 1:
+        partial = sum(1 for n in data["classes"] + data["layouts"] if n["in"])
+        print("バリアント: %d 個（一部のバリアントだけに入るもの: %d）" % (len(meta["variants"]), partial), file=out)
+    if meta["outside"]:
+        print("ビルド外（どのバリアントにも入らない場所）のクラス・レイアウト: %d" % meta["outside"], file=out)
+    if meta["shadowedLayouts"]:
+        print("上書きされて使われないレイアウトのファイル: %d" % meta["shadowedLayouts"], file=out)
     for w in data["meta"]["warnings"]:
         print("警告: " + w, file=out)
 
@@ -1118,14 +1358,27 @@ def main(argv=None):
                     help="画面名として拾う語（既定: 画面）。複数指定可。指定すると既定は置き換わる")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                     help="除外するパス（ルートからの相対, glob）。複数指定可。例: '*/legacy/*'")
+    ap.add_argument("--variant", metavar="NAME",
+                    help="このビルドバリアント（例: freeDebug）に入るものだけで一覧・ツリーを作る。"
+                         "既定はすべてのバリアントを合わせ、一部のバリアントだけに入るものにはそのバリアントを付ける")
+    ap.add_argument("--list-variants", action="store_true", help="ビルドバリアントの一覧を表示して終了する")
     ap.add_argument("--title", help="HTML に表示するタイトル（既定: ルートディレクトリ名）")
     ap.add_argument("-q", "--quiet", action="store_true", help="進捗とサマリーの表示を抑制する")
     args = ap.parse_args(argv)
 
     if not os.path.isdir(args.project):
         ap.error("ディレクトリが見つかりません: %s" % args.project)
+    if args.list_variants:
+        modules = av.find_modules(os.path.abspath(args.project), args.exclude)
+        lines = av.describe_variants(modules)
+        print("\n".join(lines) if lines else "ビルドバリアントが見つかりません")
+        return 0
     keywords = [k for k in args.keyword if k.strip()] or list(DEFAULT_KEYWORDS)
-    data = scan_project(args.project, args.exclude, keywords, verbose=not args.quiet)
+    try:
+        data = scan_project(args.project, args.exclude, keywords, verbose=not args.quiet, variant=args.variant)
+    except av.VariantError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     if args.title:
         data["meta"]["title"] = args.title
     write_html(data, args.output)

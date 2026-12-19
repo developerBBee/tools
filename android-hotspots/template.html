@@ -79,6 +79,8 @@
   .tag.test { background: #dfeefc; color: #134a85; }
   .tag.fix { background: #fde2e2; color: #8e1b1b; }
   .tag.solo { background: #fff0c2; color: #6b4b00; }
+  .tag.vt { background: #e0f2f1; color: #00695c; }
+  .tag.out { background: #fff; color: var(--text2); border: 1px dashed #999; }
   .sbar { display: inline-block; height: 8px; border-radius: 2px; vertical-align: middle; background: var(--hot);
           min-width: 1px; margin-right: 6px; }
   .sbar.blue { background: var(--bar); }
@@ -140,6 +142,12 @@
   <select id="fSs"></select>
   <h2>言語</h2>
   <select id="fLang"></select>
+  <div id="varBox">
+    <h2>ビルドバリアント</h2>
+    <select id="fVar"></select>
+    <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:12px"><input type="checkbox" id="showOut"> <span id="showOutLbl">ビルド外のファイルも表示</span></label>
+    <div class="hint">「ビルド外」は、どのバリアントにも入らない場所（登録されていない <code>src/old</code> など）のファイルです。順位はビルドに入るファイルの後ろです。バリアントを選ぶと、そのバリアントのファイルだけで順位を付け直します。</div>
+  </div>
 
   <div class="row" style="margin-top:14px">
     <button id="reset">絞り込みを解除</button>
@@ -175,12 +183,16 @@ const M = D.meta;
 const COMMITS = D.commits.map((a, i) => ({ i, t: a[0], a: a[1], s: a[2], fix: !!a[3], h: a[4], files: [] }));
 const FILES = D.files.map((f, i) => Object.assign({ i, cps: [] }, f));
 FILES.forEach(f => f.ch.forEach(c => COMMITS[c[0]].files.push(f.i)));
-const CPS = D.couplings.map((a, i) => ({ i, a: a[0], b: a[1], n: a[2], deg: a[3], same: !!a[4], test: !!a[5] }));
+const CPS = D.couplings.map((a, i) => ({ i, a: a[0], b: a[1], n: a[2], deg: a[3], same: !!a[4], test: !!a[5], coexist: a[6] === undefined || !!a[6] }));
 CPS.forEach(c => { FILES[c.a].cps.push(c); FILES[c.b].cps.push(c); });
 FILES.forEach(f => {
   f.last = f.ch.length ? Math.max(...f.ch.map(c => COMMITS[c[0]].t)) : 0;
   f.solo = f.r >= 2 && f.au === 1;
+  f.rk0 = f.rk; f.sn0 = f.sn;
 });
+const VARIANTS = M.variants || [];
+const isOut = f => Array.isArray(f.v) && f.v.length === 0;
+const inVar = (f, v) => f.v === null || f.v === undefined || f.v.includes(v);
 const SOURCE_SETS = [...new Set(FILES.map(f => f.s))].sort();
 const LANGS = [...new Set(FILES.map(f => f.k))].sort();
 const CX = M.complexityLabel;
@@ -190,7 +202,7 @@ const CX = M.complexityLabel;
 // ---------------------------------------------------------------------------
 const S = {
   tab: "map", mod: "", ss: "prod", lang: "", q: "",
-  topN: 10, log: true, showTest: false, onlyCross: false,
+  topN: 10, log: true, showTest: false, onlyCross: false, vr: -1, showOut: false,
   sort: { files: ["rk", false], cps: ["deg", true], authors: ["commits", true], mods: ["score", true] },
   limit: 300, sel: null,
 };
@@ -202,18 +214,30 @@ const base = p => p.slice(p.lastIndexOf("/") + 1);
 const author = i => i === null || i === undefined ? "" : D.authors[i];
 const langTag = f => f.k === "kt" ? '<span class="tag kt">Kotlin</span>' : f.k === "java" ? '<span class="tag java">Java</span>' : `<span class="tag">${esc(f.k)}</span>`;
 const testTag = f => f.t ? '<span class="tag test">テスト</span>' : "";
+const vTag = f => f.vl ? `<span class="tag ${isOut(f) ? "out" : "vt"}" title="このファイルが入るビルドバリアント">${esc(f.vl)}</span>` : "";
+// バリアントの条件: すべて（-1）なら、ビルド外は「ビルド外も表示」のときだけ。1 つを選んだらそのバリアントに入るものだけ（--variant と同じ）
+const varOk = f => S.vr < 0 ? (S.showOut || !isOut(f)) : inVar(f, S.vr);
+// 順位: すべてのバリアントなら出力のまま。1 つを選んだら、そのバリアントのファイルだけで付け直す（--variant と同じ）
+const cmpStr = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+function applyRanks() {
+  if (S.vr < 0) { FILES.forEach(f => { f.rk = f.rk0; f.sn = f.sn0; }); return; }
+  const list = FILES.filter(f => inVar(f, S.vr)).sort((a, b) => b.sc - a.sc || b.r - a.r || cmpStr(a.p, b.p));
+  const max = Math.max(0, ...list.map(f => f.sc)) || 1;
+  list.forEach((f, k) => { f.rk = k + 1; f.sn = Math.round(f.sc * 1000 / max) / 10; });
+}
 
 function visFiles() {
   const q = S.q.toLowerCase();
   return FILES.filter(f =>
     (S.mod === "" || f.m === +S.mod) &&
     (S.ss === "" || (S.ss === "prod" ? !f.t : S.ss === "test" ? f.t : f.s === S.ss)) &&
-    (S.lang === "" || f.k === S.lang) &&
+    (S.lang === "" || f.k === S.lang) && varOk(f) &&
     (!q || f.p.toLowerCase().includes(q)));
 }
 function visCps(vis) {
   const set = new Set(vis.map(f => f.i));
-  return CPS.filter(c => (set.has(c.a) || set.has(c.b)) && (S.showTest || !c.test) && (!S.onlyCross || !c.same));
+  return CPS.filter(c => (set.has(c.a) || set.has(c.b)) && varOk(FILES[c.a]) && varOk(FILES[c.b]) &&
+    (S.showTest || !c.test) && (!S.onlyCross || !c.same));
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +247,17 @@ function initSide() {
   $("title").textContent = M.title;
   const period = (M.since || "最初") + " 〜 " + (M.until || "今");
   $("meta").innerHTML = `期間: ${esc(period)}<br>HEAD: ${esc(M.head)}（${esc(M.gitRoot)}）<br>` +
-    `複雑さ: ${esc(CX)}${M.metrics ? "（" + esc(M.metrics) + "）" : ""}<br>生成: ${esc(M.generated)}`;
+    `複雑さ: ${esc(CX)}${M.metrics ? "（" + esc(M.metrics) + "）" : ""}<br>生成: ${esc(M.generated)}` +
+    (M.variant ? `<br>バリアント: ${esc(M.variant)}（このバリアントのファイルだけ）` : "");
+  const outN = FILES.filter(isOut).length;
+  if (VARIANTS.length > 1 || outN) {
+    $("fVar").innerHTML = `<option value="-1">すべて（${VARIANTS.length}）</option>` + VARIANTS.map((v, i) => `<option value="${i}">${esc(v)}</option>`).join("");
+    $("fVar").disabled = VARIANTS.length <= 1;
+    $("showOutLbl").textContent = `ビルド外のファイルも表示（${outN} 件）`;
+    $("showOut").disabled = !outN;
+    $("fVar").addEventListener("change", () => { S.vr = +$("fVar").value; $("showOut").disabled = S.vr >= 0 || !outN; applyRanks(); S.limit = 300; render(); });
+    $("showOut").addEventListener("change", () => { S.showOut = $("showOut").checked; S.limit = 300; render(); });
+  } else $("varBox").style.display = "none";
   $("warnings").innerHTML = M.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("") +
     (M.metrics ? "" : '<div class="warn">--metrics を指定していないため、複雑さの代わりにコード行数を使っています。android-code-metrics の --json を --metrics に渡すと、複雑度で順位付けできます。</div>');
   $("fMod").innerHTML = '<option value="">すべて</option>' + D.modules.map((m, i) => `<option value="${i}">${esc(m)}</option>`).join("");
@@ -246,8 +280,9 @@ function initSide() {
   let qt = null;
   $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { S.q = $("q").value.trim(); S.limit = 300; render(); }, 120); });
   $("reset").addEventListener("click", () => {
-    S.mod = ""; S.ss = "prod"; S.lang = ""; S.q = "";
+    S.mod = ""; S.ss = "prod"; S.lang = ""; S.q = ""; S.vr = -1; S.showOut = false; applyRanks();
     $("fMod").value = ""; $("fSs").value = "prod"; $("fLang").value = ""; $("q").value = "";
+    $("fVar").value = "-1"; $("showOut").checked = false;
     render();
   });
   $("csv").addEventListener("click", downloadCsv);
@@ -393,7 +428,7 @@ function bindRows(root) {
 }
 function fileCell(f) {
   const k = f.p.lastIndexOf("/");
-  return `<span class="path" style="font-weight:600">${esc(base(f.p))}</span>${langTag(f)}${testTag(f)}${f.solo ? '<span class="tag solo">1 人だけ</span>' : ""}` +
+  return `<span class="path" style="font-weight:600">${esc(base(f.p))}</span>${langTag(f)}${testTag(f)}${vTag(f)}${f.solo ? '<span class="tag solo">1 人だけ</span>' : ""}` +
     (k > 0 ? `<div class="path dim" style="font-size:11px">${esc(f.p.slice(0, k + 1))}</div>` : "");
 }
 
@@ -425,7 +460,8 @@ function renderCps(view) {
     { k: "n", l: "一緒に変更", num: true, h: c => c.n + " 回" },
     { k: "pa", l: "ファイル A", asc: true, v: c => FILES[c.a].p, h: c => `<button class="link path" data-goto="${c.a}">${esc(FILES[c.a].p)}</button> <span class="dim">（変更 ${FILES[c.a].r}）</span>` },
     { k: "pb", l: "ファイル B", asc: true, v: c => FILES[c.b].p, h: c => `<button class="link path" data-goto="${c.b}">${esc(FILES[c.b].p)}</button> <span class="dim">（変更 ${FILES[c.b].r}）</span>` },
-    { k: "kind", l: "", nosort: true, cls: "nowrap", h: c => (c.same ? "" : '<span class="tag">別モジュール</span>') + (c.test ? '<span class="tag test">テストとの組</span>' : "") },
+    { k: "kind", l: "", nosort: true, cls: "nowrap", h: c => (c.same ? "" : '<span class="tag">別モジュール</span>') + (c.test ? '<span class="tag test">テストとの組</span>' : "") +
+      (c.coexist ? "" : '<span class="tag vt" title="2 つのファイルが同じバリアントに入らない（フレーバーごとの同じ役割のファイルなど）">別のバリアント</span>') },
   ];
   const t = table("cps", cols, rows, () => "");
   view.innerHTML =
@@ -539,9 +575,11 @@ function openFile(i) {
   const cps = [...f.cps].sort((a, b) => b.deg - a.deg);
   openDetail(
     `<h3 class="path">${esc(f.p)}</h3>` +
-    `<div class="row"><button class="small" data-copy="${esc(f.p)}">パスをコピー</button>${langTag(f)}${testTag(f)}${f.solo ? '<span class="tag solo">1 人だけ</span>' : ""}</div>` +
+    `<div class="row"><button class="small" data-copy="${esc(f.p)}">パスをコピー</button>${langTag(f)}${testTag(f)}${vTag(f)}${f.solo ? '<span class="tag solo">1 人だけ</span>' : ""}</div>` +
     `<div class="kv"><div>順位</div><div>${f.sc ? f.rk + " 位" : "—"}（スコア ${f.sn.toFixed(1)}、${fmt(f.sc)} = ${f.r} × ${fmt(f.x)}）</div>` +
     `<div>モジュール</div><div class="path">${esc(D.modules[f.m])}</div>` +
+    `<div>ソースセット</div><div>${esc(f.s || "—")}</div>` +
+    `<div>バリアント</div><div>${f.v === null || f.v === undefined ? "すべて" : esc(f.vl)}${isOut(f) ? "（どのバリアントにも入らない場所。順位はビルドに入るファイルの後ろ）" : ""}</div>` +
     `<div>変更</div><div>${f.r} 回${f.fx ? `（うち不具合修正 <span style="color:var(--fix)">${f.fx}</span> 回）` : ""}</div>` +
     `<div>${esc(CX)}</div><div>${fmt(f.x)}</div><div>コード行</div><div>${fmt(f.c)}</div>` +
     `<div>追加 / 削除</div><div>+${fmt(f.ad)} / −${fmt(f.de)} 行</div>` +
@@ -588,8 +626,8 @@ function downloadCsv() {
   let header, rows;
   const vis = visFiles();
   if (S.tab === "cps") {
-    header = ["fileA", "fileB", "moduleA", "moduleB", "shared", "degree", "revisionsA", "revisionsB", "sameModule", "withTest"];
-    rows = CURRENT.rows.map(c => { const a = FILES[c.a], b = FILES[c.b]; return [a.p, b.p, D.modules[a.m], D.modules[b.m], c.n, c.deg, a.r, b.r, c.same ? 1 : 0, c.test ? 1 : 0]; });
+    header = ["fileA", "fileB", "moduleA", "moduleB", "shared", "degree", "revisionsA", "revisionsB", "sameModule", "withTest", "coexist", "outside"];
+    rows = CURRENT.rows.map(c => { const a = FILES[c.a], b = FILES[c.b]; return [a.p, b.p, D.modules[a.m], D.modules[b.m], c.n, c.deg, a.r, b.r, c.same ? 1 : 0, c.test ? 1 : 0, c.coexist ? 1 : 0, isOut(a) || isOut(b) ? 1 : 0]; });
   } else if (S.tab === "authors") {
     header = ["author", "commits", "files", "mainAuthorFiles", "soloFiles", "fixes", "lastCommit"];
     rows = CURRENT.rows.map(r => [r.name, r.commits, r.nfiles, r.main, r.solo, r.fixes, day(r.last)]);
@@ -598,8 +636,8 @@ function downloadCsv() {
     rows = CURRENT.rows.map(r => [r.name, r.files, r.changed, r.ncommits, r.share.toFixed(1), r.solo]);
   } else {
     const list = S.tab === "files" && CURRENT ? CURRENT.rows : [...vis].sort((a, b) => a.rk - b.rk);
-    header = ["rank", "score", "scoreNorm", "module", "sourceSet", "language", "file", "revisions", "complexity", "code", "authors", "mainAuthor", "mainAuthorShare", "added", "deleted", "fixes", "lastChange"];
-    rows = list.map(f => [f.rk, f.sc, f.sn, D.modules[f.m], f.s, f.k === "kt" ? "kotlin" : f.k, f.p, f.r, f.x === null ? "" : f.x, f.c, f.au, author(f.ma), f.ms, f.ad, f.de, f.fx, day(f.last)]);
+    header = ["rank", "score", "scoreNorm", "module", "sourceSet", "language", "file", "revisions", "complexity", "code", "authors", "mainAuthor", "mainAuthorShare", "added", "deleted", "fixes", "lastChange", "variants"];
+    rows = list.map(f => [f.rk, f.sc, f.sn, D.modules[f.m], f.s, f.k === "kt" ? "kotlin" : f.k, f.p, f.r, f.x === null ? "" : f.x, f.c, f.au, author(f.ma), f.ms, f.ad, f.de, f.fx, day(f.last), f.vl || ""]);
   }
   const q = v => { const s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const text = "﻿" + [header].concat(rows).map(r => r.map(q).join(",")).join("\r\n") + "\r\n";
