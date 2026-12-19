@@ -87,7 +87,7 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 - [ ] ビルドタイプのソースセットを `initWith` で引き継いでいない（staging に `src/debug` を含めない）
 - [ ] ライブラリのバリアントを `matchingFallbacks`・`missingDimensionStrategy` で決めている（`lib/src/debug`、`lib/src/google`）
 - [ ] テストのソースセットをバリアントに合わせている（`testFree` は free だけ、`androidTest` は `testBuildType` だけ）
-- [ ] `--variant` にライブラリだけのバリアント名を指定するとエラーになる（`freeDebug`）
+- [ ] `--variant` にライブラリだけのバリアント名を指定するとエラーになる（`freeDebug`）。メッセージは「エラー: 」で始め、終了コードは 2（run-all・mermaid を含め全ツールでそろえる）
 - [ ] `--variant` を指定しても、ほかのバリアントの結果で「問題なし」になるものを「問題あり」にしていない
 - [ ] 合計値（行数・件数）を二重に数えていない、または二重に数えていることを表示している
 - [ ] Gradle を読めないプロジェクト（Eclipse ADT 構成、`android {}` のないモジュール）でも動く
@@ -130,6 +130,24 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 | 4 | code-metrics（**完了**） | フレーバーごとの同じファイルを二重に数える。`--exclude-tests` で `latest` が抜ける | テストの判定を接頭辞に直す。ファイルごとにソースセットとバリアントを付け、ビルド外のファイルを合計から外して別に示す。フレーバーごとの同じ名前のファイルはどちらも数え、「一部のバリアントだけ」のコード行とバリアントごとのコード行（`variantTotals`）を出す。`--variant`・HTML のバリアント選択・「ビルド外」の印を追加。`--compare` で数え方の違いを知らせる。run-all は `optional` |
 | 5 | deprecation-scan（**完了**） | `--exclude-tests` で `latest` が抜ける。ビルドに入らない `src/old` の検出が混ざる | テストの判定を接頭辞に直す。検出ごとにソースセットとバリアントを付け、どのバリアントにも入らない場所の検出は件数・`--fail-on` から外して「ビルド外」として別に数える。`build.gradle`・`gradle.properties`・`libs.versions.toml` は常に有効。`--variant`・HTML のバリアント選択・「ビルド外の検出も表示」を追加。`--compare` で数え方の違いを知らせる。run-all は `optional` |
 | 6 | hotspots（**完了**） | `--exclude-tests` で `latest` が抜ける | テストの判定を接頭辞に直す。ファイルごとにソースセットとバリアントを付け、どのバリアントにも入らない場所のファイルは順位の最後に回す（スコアの 100 もビルドに入るファイルで決める）。変更の結合に、2 つのファイルが同じバリアントに入るか（`coexist`）を付ける。`--variant`・HTML のバリアント選択（順位を付け直す）・「ビルド外のファイルも表示」を追加。`--metrics` の JSON とバリアントが違うと警告。run-all は `optional` |
+
+## 8. 最終確認（全ツール）
+
+6 ツールの改修のあと、全ツールを `variant-sample` に対してまとめて確かめた結果です。確かめるときは、各ツールのテストに加えて、次の観点で CLI を実行します。
+
+| 観点 | unused-resources | ui-files | stale-tests | depgraph | code-metrics | deprecation-scan | hotspots | mermaid |
+|---|---|---|---|---|---|---|---|---|
+| ソースセットの判定に `android-common` を使う | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ |
+| `latest` をテスト扱いしない | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ |
+| ビルド外を区別して示す | ○ | ○ | ○ | ○ | ○ | ○ | ○ | 対象外（1 つのバリアントで描く） |
+| `--variant`・`--list-variants`、ライブラリのバリアント名の拒否（終了コード 2） | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ |
+| HTML の選択と `--variant` の結果が同じ（テストあり） | ○ | ○ | ○ | ○ | ○ | ○ | ○ | 対象外 |
+| 期待結果（`testdata/variant-expected.json`） | ○ | ○ | ○ | ○ | ○ | ○ | ○ | テストの中で確かめる |
+| Gradle を読めないプロジェクトで動く | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ |
+| 198 個のバリアントで 1 秒以内 | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ |
+| run-all の `variant` | optional | optional | optional | optional | optional | optional | optional | required |
+
+最終確認で直したもの: unused-resources に HTML の選択と `--variant` を比べるテストを追加。mermaid と run-all のバリアント名の誤りを「エラー: 」・終了コード 2 にそろえた。stale-tests の登録されていないディレクトリのテストの推定を、接頭辞の規則にそろえた（`src/testdata` をテストとみなしていた）。
 
 ## 根拠（公式ドキュメント）
 

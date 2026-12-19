@@ -183,8 +183,10 @@ def resolve_variant(args, project, tools, extra, log, interactive):
     names, default, _ = find_variants(project, args.exclude)
     if args.variant:
         if args.variant not in names:
-            raise SystemExit("バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
-                             "\n見つかったバリアント: %s" % (args.variant, ", ".join(names) or "(なし)"))
+            # 引数の誤りなので、ほかのツールと同じく「エラー: 」で始めて終了コード 2
+            print("エラー: バリアント %s が見つかりません。--list-variants で一覧を確認してください。"
+                  "\n見つかったバリアント: %s" % (args.variant, ", ".join(names) or "(なし)"), file=sys.stderr)
+            raise SystemExit(2)
         return args.variant
     if not names:
         return None

@@ -422,6 +422,12 @@ class OutputTest(unittest.TestCase):
     def test_library_only_variant_is_rejected(self):
         with self.assertRaises(SystemExit):
             analyze_variant_sample("--variant", "freeDebug")
+        # ほかのツールと同じく、「エラー: 」で始めて終了コード 2
+        with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as cm:
+                md.main([VARIANT_SAMPLE, "-q", "-y", "-o", d, "--variant", "freeDebug"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertTrue(err.getvalue().startswith("エラー: "), err.getvalue())
 
     def test_bad_only(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

@@ -468,18 +468,13 @@ def source_set_of(rel):
 
 
 def set_kind(sset, shared_names=()):
+    """登録されていないディレクトリ名からの推定。テストかどうかは共通の接頭辞の規則（test・testFree は
+    テスト、testdata・latest はテストではない）で判定する。"""
     if sset is None:
         return "main"
-    low = sset.lower()
-    if sset in shared_names or low.startswith("sharedtest"):
+    if sset in shared_names or sset.lower().startswith("sharedtest"):
         return "shared"
-    if low.startswith("androidtest"):
-        return "androidTest"
-    if low.startswith("testfixtures"):
-        return "fixtures"
-    if low.startswith("test"):
-        return "test"
-    return "main"
+    return {"test": "test", "androidTest": "androidTest", "testFixtures": "fixtures"}.get(av.test_kind(sset), "main")
 
 
 TEST_KINDS = ("test", "androidTest", "shared")

@@ -193,6 +193,24 @@ class BuildVariantTest(unittest.TestCase):
         # 指定したバリアントで使われていなくても、ほかで使われていれば「未使用」にはしない
         self.assertFalse([k for k, v in st.items() if v == "unused" and statuses(self.data)[k] != "unused"])
 
+    def test_html_selection_matches_cli_variant(self):
+        # template.html の applyVariant（全バリアントの結果 uv と s0 から、選んだバリアントの状態を作る）と、
+        # --variant の結果が同じになること
+        names = self.data["meta"]["variants"]
+
+        def html_status(r, v):
+            if r["keep"]:
+                return "kept"
+            if r["uv"] and v in r["uv"]:
+                return "used"
+            if r["uv"]:
+                return "other"
+            return r["s0"]
+        for name in ("freeDevDebug", "paidProdRelease", "freeLatestStaging", "paidDevStaging"):
+            v = names.index(name)
+            html = {"%s/%s" % (r["t"], r["n"]): html_status(r, v) for r in self.data["resources"]}
+            self.assertEqual(html, statuses(scan(VARIANT_SAMPLE, variant=name)), name)
+
     def test_unknown_variant(self):
         with self.assertRaises(ur.av.VariantError):
             scan(VARIANT_SAMPLE, variant="freeDebug")

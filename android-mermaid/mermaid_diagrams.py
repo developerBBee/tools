@@ -290,7 +290,9 @@ def choose_variant(modules, requested, quiet):
     try:
         plan = av.plan_variant(modules, chosen)
     except av.VariantError as e:
-        raise SystemExit("%s\n--list-variants で一覧を確認してください。" % e)
+        # ほかのツールと同じく、バリアント名の誤りは「エラー: 」で始めて終了コード 2 にする
+        print("エラー: %s\n--list-variants で一覧を確認してください。" % e, file=sys.stderr)
+        raise SystemExit(2)
     for mv in plan.values():
         for note in mv.notes:
             log("注意: " + note, quiet)

@@ -218,6 +218,14 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(st.set_kind("testCommon", {"testCommon"}), "shared")
 
 
+class SetKindTest(unittest.TestCase):
+    def test_unregistered_dir_names_use_prefix_rule(self):
+        # 登録されていないディレクトリも、接頭辞（と続く大文字）でテストかを判定する（docs/variant-support.md の P5）
+        cases = {"test": "test", "testFree": "test", "androidTestDebug": "androidTest", "testFixtures": "fixtures",
+                 "sharedTest": "shared", "testdata": "main", "testing": "main", "latest": "main", None: "main"}
+        self.assertEqual({k: st.set_kind(k) for k in cases}, cases)
+
+
 class BuildVariantTest(unittest.TestCase):
     """android-common/testdata/variant-sample（ケースの番号は CASES.md）。"""
 

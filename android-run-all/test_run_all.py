@@ -220,8 +220,9 @@ class RunAllTest(unittest.TestCase):
         self.assertTrue(line.endswith("--variant paidDevDebug"))
 
     def test_unknown_variant(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as cm:
             quiet_main([FLAVOR_SAMPLE, "-n", "--only", "mermaid", "--variant", "nope"])
+        self.assertEqual(cm.exception.code, 2)   # 引数の誤り
 
     def test_ask_variant(self):
         answers = iter(["99", "nope", "3"])
