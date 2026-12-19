@@ -10,7 +10,7 @@
   - 判定するツール: [`android-unused-resources/unused_resources.py`](../android-unused-resources/unused_resources.py) の `plan_variants`・`judge`
   - 図にするツール: [`android-ui-files/ui_files.py`](../android-ui-files/ui_files.py) の `plan_variants`・`layout_winners`・`build_result`（ビットマスクで全バリアントをまとめて扱う）
   - 依存関係を図にするツール: [`android-depgraph/depgraph.py`](../android-depgraph/depgraph.py) の `plan_masks`・`expand`・`find_cycles`（同じ完全修飾名のクラスをコピーごとのノードにし、循環をバリアントごとに判定する）
-  - 一覧にするツール: [`android-code-metrics/code_metrics.py`](../android-code-metrics/code_metrics.py) の `plan_masks`・`variant_totals`（ファイルごとにバリアントを付け、ビルド外を合計から外し、バリアントごとの合計を同じ組み合わせのファイルでまとめて求める）
+  - 一覧にするツール: [`android-code-metrics/code_metrics.py`](../android-code-metrics/code_metrics.py) の `plan_masks`・`variant_totals`（ファイルごとにバリアントを付け、ビルド外を合計から外し、バリアントごとの合計を同じ組み合わせのファイルでまとめて求める）。[`android-deprecation-scan/deprecation_scan.py`](../android-deprecation-scan/deprecation_scan.py) の `ctx_of`・`plan_masks`（`build.gradle` などモジュール単位の設定ファイルを常に有効な `"@build"` にし、ビルド外の検出を件数と `--fail-on` から外す）
   - テストを判定するツール: [`android-stale-tests/stale_tests.py`](../android-stale-tests/stale_tests.py) の `Project.set_masks`・`where_missing`・`dep_status`・`narrow_to_variant`（テストのファイルがコンパイルされるバリアントのマスクと、参照先の宣言があるバリアントのマスクを比べる）
 
 ## 1. 原則
@@ -112,6 +112,8 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 - **合計の意味を決める**（code-metrics）: フレーバーごとの同じ名前のファイルを「二重に数えている」とみなすか、「どちらも保守するコード」とみなすかで、合計の意味が変わる。code-metrics は合計を「保守しているコード全体」と定め、どのバリアントにも入らないファイルだけを外した。そのうえで「一部のバリアントだけのコード行」と「バリアントごとのコード行」を別に出し、どちらの見方もできるようにした
 - **比較の数え方が変わる**（code-metrics）: 合計からビルド外を外すと、以前の版の JSON と `--compare` で比べたときに、その分が「減った」ように見える。JSON の `meta.variants` の有無で以前の版かどうかを見分け、注意を表示する。解析したバリアントが違うときも同じ
 - **run-all のテストで「対応していないツール」の例にしない**: 対応していないツールを名指しで例にしたテストは、そのツールを改修するたびに壊れた。`TOOLS` の `variant` から対応していないツールを選んで確かめる
+- **ソースセットに属さないファイル**（deprecation-scan）: Kotlin・Java・リソースだけでなく `build.gradle`・`gradle.properties`・`libs.versions.toml` も検査するツールでは、これらがソースセットに属さないため、そのままでは「ビルド外」になる。モジュール単位の設定ファイルは、種類で見分けて常に有効なコンテキスト（`"@build"`）にする。`--exclude-tests` でも除外しない
+- **すべてのファイルの所属を期待結果で確かめる**（deprecation-scan）: 検出のあるファイルだけを出力するツールは、`variant-sample` の検出が少なく、所属の誤りに気づきにくい。テストでは、どのファイルにも 1 件だけ当たるルール（`\A[\s\S]`）を足して、検査したすべてのファイルのソースセットとバリアントを期待結果と比べる
 - **既存の結果を変えない**: パイロットでは、既存の `testdata/sample` の判定がすべて変更前と同じであることを確かめてから、新しい区分を足した。mermaid は共通モジュールに移したあと、既存サンプルの出力が変更前と同じであることを比べた
 
 ## 7. ほかのツールへの展開
@@ -124,7 +126,7 @@ run-all では、ツール定義の `variant` を `"required"`（1 つのバリ�
 | 2 | stale-tests（**完了**） | KTS の `"testFreeImplementation"(...)` を読めず「依存がない」と誤検知。`src/` の外の独自ディレクトリを読まない。`testPaid` から free 専用のクラスを使うテストを見逃す | 依存の設定名からソースセットを求め、バリアントごとの依存として扱う。`sourceSets` で追加したディレクトリ（`src/` の外を含む）を読む。テストのファイルごとにコンパイルされるバリアントを求め、クラス・メンバー・依存をそのバリアントで解決し、一部のバリアントだけの指摘にバリアントを付ける。「ビルドに含まれないテスト」のルール、`--variant`・HTML のバリアント選択を追加。run-all は `optional` |
 | 3 | depgraph（**完了**） | 同じ完全修飾名のクラスを 1 つのノードにまとめ、存在しない依存の経路や循環ができる | 同じ完全修飾名のクラスをソースセットごとのノードにし、参照は参照元と同じバリアントに入るコピーにつなぐ。ノード・依存にバリアントを付け、循環はバリアントごとに判定して合わせる（HTML のパッケージ・モジュール単位でも）。`--include-tests` のテストの判定を接頭辞に直す（`latest` が消えていた）。`--variant`・HTML のバリアント選択・「ビルド外」の表示を追加。run-all は `optional` |
 | 4 | code-metrics（**完了**） | フレーバーごとの同じファイルを二重に数える。`--exclude-tests` で `latest` が抜ける | テストの判定を接頭辞に直す。ファイルごとにソースセットとバリアントを付け、ビルド外のファイルを合計から外して別に示す。フレーバーごとの同じ名前のファイルはどちらも数え、「一部のバリアントだけ」のコード行とバリアントごとのコード行（`variantTotals`）を出す。`--variant`・HTML のバリアント選択・「ビルド外」の印を追加。`--compare` で数え方の違いを知らせる。run-all は `optional` |
-| 5 | deprecation-scan | `--exclude-tests` で `latest` が抜ける。ビルドに入らない `src/old` の検出が混ざる | テストの判定を直し、どのバリアントにも入らない場所の検出を区別する。`--variant` で絞れるようにする |
+| 5 | deprecation-scan（**完了**） | `--exclude-tests` で `latest` が抜ける。ビルドに入らない `src/old` の検出が混ざる | テストの判定を接頭辞に直す。検出ごとにソースセットとバリアントを付け、どのバリアントにも入らない場所の検出は件数・`--fail-on` から外して「ビルド外」として別に数える。`build.gradle`・`gradle.properties`・`libs.versions.toml` は常に有効。`--variant`・HTML のバリアント選択・「ビルド外の検出も表示」を追加。`--compare` で数え方の違いを知らせる。run-all は `optional` |
 | 6 | hotspots | `--exclude-tests` で `latest` が抜ける | テストの判定を直す。`code-metrics` の JSON の変更に合わせる |
 
 ## 根拠（公式ドキュメント）

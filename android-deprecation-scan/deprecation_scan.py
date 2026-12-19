@@ -25,7 +25,14 @@ import sys
 import time
 from collections import Counter, OrderedDict
 
+TOOL_NAME = "android-deprecation-scan"
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
+try:
+    import android_variants as av
+except ImportError:  # pragma: no cover
+    raise SystemExit("android-common/android_variants.py が見つかりません。"
+                     "android-deprecation-scan と android-common を同じディレクトリに置いてください。")
 TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 RULES_PATH = os.path.join(TOOL_DIR, "rules.json")
 DATA_MARKER = "/*__SCAN_DATA__*/null"
@@ -36,10 +43,12 @@ KINDS = ["kotlin", "java", "gradle", "toml", "properties", "manifest", "xml"]
 KIND_ALIASES = {"code": ["kotlin", "java"], "all": KINDS}
 
 # どこにあってもスキップするディレクトリ
-ALWAYS_SKIP_DIRS = {".git", ".gradle", ".idea", ".kotlin", ".cxx", ".externalNativeBuild",
-                    "node_modules", ".svn", ".hg", "__pycache__"}
+ALWAYS_SKIP_DIRS = set(av.ALWAYS_SKIP_DIRS) | {"node_modules", ".svn", ".hg", "__pycache__"}
 # src/ 配下以外にあるときだけスキップするディレクトリ（パッケージ名として使われ得るため）
-OUTSIDE_SRC_SKIP_DIRS = {"build", "out", "generated", "intermediates"}
+OUTSIDE_SRC_SKIP_DIRS = set(av.OUTSIDE_SRC_SKIP_DIRS) | {"intermediates"}
+# モジュール単位の設定ファイル。ソースセットに属さず、どのバリアントでも使われる
+MODULE_LEVEL_KINDS = ("gradle", "toml", "properties")
+OUTSIDE_LABEL = "ビルド外"
 
 IGNORE_RE = re.compile(r"deprecation-scan:ignore(-next-line)?(?:\[([^\]]*)\])?")
 SNIPPET_MAX = 240
@@ -248,21 +257,8 @@ def file_kind(rel):
     return None
 
 
-def source_set_of(rel):
-    parts = rel.split("/")
-    if "src" in parts:
-        i = parts.index("src")
-        if i + 1 < len(parts) - 1:
-            return parts[i + 1]
-    return ""
-
-
-def is_test_source_set(ss):
-    return "test" in ss.lower()
-
-
-def find_files(root, include_tests, excludes):
-    module_dirs = set()
+def find_files(root, include_tests, excludes, index):
+    """[(絶対パス, 相対パス, 種類, [SourceLocation, ...])]。テスト用のソースセットは include_tests のときだけ。"""
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = os.path.relpath(dirpath, root)
@@ -274,13 +270,11 @@ def find_files(root, include_tests, excludes):
                 continue
             if not in_src and d in OUTSIDE_SRC_SKIP_DIRS:
                 continue
-            rel_child = (os.path.join(rel_dir, d) if parts else d).replace(os.sep, "/")
+            rel_child = "/".join(parts + [d])
             if any(fnmatch.fnmatch(rel_child, pat) for pat in excludes):
                 continue
             keep.append(d)
         dirnames[:] = sorted(keep)
-        if any(f in ("build.gradle", "build.gradle.kts") for f in filenames):
-            module_dirs.add("/".join(parts))
         for f in sorted(filenames):
             rel = "/".join(parts + [f])
             kind = file_kind(rel)
@@ -288,20 +282,71 @@ def find_files(root, include_tests, excludes):
                 continue
             if any(fnmatch.fnmatch(rel, pat) for pat in excludes):
                 continue
-            ss = source_set_of(rel)
-            if not include_tests and is_test_source_set(ss):
+            locs = index.classify_all(rel)
+            # テストの判定は接頭辞（test / androidTest / testFixtures）。"latest" はテストではない
+            if not include_tests and kind not in MODULE_LEVEL_KINDS and any(loc.is_test for loc in locs):
                 continue
-            files.append((os.path.join(dirpath, f), rel, kind, ss))
-    return files, module_dirs
+            files.append((os.path.join(dirpath, f), rel, kind, locs))
+    return files
 
 
-def module_of(rel, module_dirs):
-    parts = rel.split("/")
-    for k in range(len(parts) - 1, -1, -1):
-        cand = "/".join(parts[:k])
-        if cand in module_dirs:
-            return ":" + cand.replace("/", ":") if cand else ":"
-    return "(no-gradle)"
+SET_KINDS = ("main", "test", "androidTest", "testFixtures")
+BUILD_CTX = "@build"
+
+
+def ctx_of(loc, kind):
+    """(モジュールの相対ディレクトリ, ソースセット名)。build.gradle などモジュール単位のファイルは "@build"、
+    どのソースセットにも属さなければ "?<名前>"。"""
+    if kind in MODULE_LEVEL_KINDS and not loc.source_set:
+        return (loc.module, BUILD_CTX)
+    return (loc.module, loc.source_set or "?" + (loc.dir_name or ""))
+
+
+def plan_masks(modules, ctxs, warnings):
+    """(バリアントの並び [(名前, フレーバー, ビルドタイプ)], コンテキスト → 含まれるバリアントのビットマスク)。
+    Gradle を読めないときは、すべての場所を 1 つの仮のバリアントに含める（従来どおりすべてを検査する）。"""
+    plans, notes = av.variant_plans(modules)
+    for n in notes:
+        warnings.append("バリアントの対応を決められません: " + n)
+    variants = [(name, flavors, bt) for name, flavors, bt, _ in plans]
+    fallback = plans[0][3] is None
+    if fallback and any(c[1] != BUILD_CTX for c in ctxs):
+        warnings.append("ビルドバリアントを読み取れなかったため、すべての場所のファイルを検査対象にしました")
+    all_mask = (1 << len(plans)) - 1
+    mask = {}
+    for ctx in ctxs:
+        mrel, name = ctx
+        if fallback or name == BUILD_CTX:
+            mask[ctx] = all_mask
+            continue
+        m = 0
+        for v, (_, _, _, sets) in enumerate(plans):
+            if not name.startswith("?") and mrel in sets and any(name in sets[mrel][k] for k in SET_KINDS):
+                m |= 1 << v
+        mask[ctx] = m
+    return variants, mask
+
+
+def module_name(modules, rel, root):
+    if rel == "" and not any(os.path.isfile(os.path.join(root, g)) for g in ("build.gradle", "build.gradle.kts")):
+        return "(no-gradle)"   # Gradle のない構成（従来と同じ表示）
+    return av.module_label(modules, rel)
+
+
+def mask_list(m, all_mask, n):
+    """ビットマスク → バリアントの添字のリスト（すべてなら None）。"""
+    if m == all_mask:
+        return None
+    return [i for i in range(n) if m >> i & 1]
+
+
+def mask_label(m, all_mask, variants):
+    """「free × dev のみ」のような説明（すべてなら ""、どれにも入らなければ「ビルド外」）。"""
+    if m == all_mask:
+        return ""
+    if not m:
+        return OUTSIDE_LABEL
+    return av.describe_variant_set([i for i in range(len(variants)) if m >> i & 1], variants) + " のみ"
 
 
 # ---------------------------------------------------------------------------
@@ -393,9 +438,37 @@ def make_snippet(raw_line, col, length):
     return line, col, length
 
 
-def run_scan(root, rules, include_tests, excludes, verbose=True):
+def run_scan(root, rules, include_tests, excludes, verbose=True, variant=None):
     t0 = time.time()
-    files, module_dirs = find_files(root, include_tests, excludes)
+    av_modules = av.find_modules(root, excludes)
+    index = av.SourceSetIndex(root, av_modules)
+    if variant:
+        av.variant_plans(av_modules, variant)   # 見つからないバリアント名なら VariantError
+    files = find_files(root, include_tests, excludes, index)
+    warnings = []
+    ctxs = sorted({ctx_of(loc, kind) for _, _, kind, locs in files for loc in locs},
+                  key=lambda c: (c[0] or "", c[1]))
+    variants, ctx_mask = plan_masks(av_modules, ctxs, warnings)
+    nv = len(variants)
+    all_mask = (1 << nv) - 1
+    masks = []
+    for _, _, kind, locs in files:
+        m = 0
+        for loc in locs:
+            m |= ctx_mask[ctx_of(loc, kind)]
+        masks.append(m)
+    if variant:
+        # 「ビルド外」かどうかはすべてのバリアントで決めてから、選んだバリアントに入るファイルだけにする
+        sel = [v[0] for v in variants].index(variant)
+        keep = [i for i, m in enumerate(masks) if m >> sel & 1]
+        files = [files[i] for i in keep]
+        masks = [1] * len(keep)
+        variants, nv, all_mask = [variants[sel]], 1, 1
+    outside_places = sorted({"%s/%s" % (module_name(av_modules, locs[0].module, root), locs[0].label)
+                             for (_, _, _, locs), m in zip(files, masks) if not m})
+    if outside_places:
+        warnings.append("どのバリアントにも入らない場所のファイルは「%s」として分けました: %s"
+                        % (OUTSIDE_LABEL, ", ".join(outside_places)))
     kind_counts = Counter(k for _, _, k, _ in files)
     if verbose:
         print("対象ファイル: %d 件 (%s)" % (len(files), ", ".join(
@@ -404,9 +477,9 @@ def run_scan(root, rules, include_tests, excludes, verbose=True):
     rule_index = {r.id: i for i, r in enumerate(rules)}
     file_rows, findings = [], []
     suppressed = Counter()
-    modules = sorted({module_of(rel, module_dirs) for _, rel, _, _ in files})
+    modules = sorted({module_name(av_modules, locs[0].module, root) for _, _, _, locs in files})
     module_index = {m: i for i, m in enumerate(modules)}
-    for n, (path, rel, kind, ss) in enumerate(files, 1):
+    for n, ((path, rel, kind, locs), m) in enumerate(zip(files, masks), 1):
         found, sup = scan_file(path, kind, rules)
         suppressed.update(sup)
         if verbose and n % 500 == 0:
@@ -414,30 +487,40 @@ def run_scan(root, rules, include_tests, excludes, verbose=True):
         if not found:
             continue
         fi = len(file_rows)
-        file_rows.append({"p": rel, "m": module_index[module_of(rel, module_dirs)], "s": ss, "k": kind})
+        file_rows.append({"p": rel, "m": module_index[module_name(av_modules, locs[0].module, root)],
+                          "s": locs[0].label, "k": kind,
+                          "v": mask_list(m, all_mask, nv), "vl": mask_label(m, all_mask, variants)})
         found.sort(key=lambda x: (x[1], x[2], rule_index[x[0].id]))
         for r, line_no, col, length, raw in found:
             snippet, scol, slen = make_snippet(raw, col, length)
             findings.append([rule_index[r.id], fi, line_no, scol, slen, snippet])
 
-    counts = Counter(f[0] for f in findings)
+    # 件数（count）はビルドに入る場所の検出だけ。どのバリアントにも入らない場所の検出は outside に分ける
+    outside_files = {i for i, f in enumerate(file_rows) if f["v"] == []}
+    counts = Counter(f[0] for f in findings if f[1] not in outside_files)
+    outside_counts = Counter(f[0] for f in findings if f[1] in outside_files)
     data = {
         "meta": {
-            "tool": "android-deprecation-scan",
+            "tool": TOOL_NAME,
             "title": os.path.basename(os.path.abspath(root).rstrip(os.sep)) or root,
             "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "scannedFiles": len(files),
             "scannedByKind": {k: kind_counts[k] for k in KINDS if kind_counts[k]},
+            "outsideFiles": sum(1 for m in masks if not m),
+            "outsideFindings": sum(outside_counts.values()),
             "includeTests": include_tests,
             "excludes": excludes,
             "elapsed": round(time.time() - t0, 2),
             "suppressed": sum(suppressed.values()),
+            "warnings": warnings,
+            "variants": [v[0] for v in variants],
+            "variant": variant,
         },
         "severities": [{"id": s, "label": SEVERITY_LABELS[s]} for s in SEVERITIES],
-        "rules": [dict(r.to_json(), count=counts[i], suppressed=suppressed[r.id])
+        "rules": [dict(r.to_json(), count=counts[i], outside=outside_counts[i], suppressed=suppressed[r.id])
                   for i, r in enumerate(rules)],
         "modules": modules,
-        "files": file_rows,
+        "files": file_rows,   # v: 入るバリアントの添字（null = すべて、[] = ビルド外）、vl: その説明
         "findings": findings,  # [ルール, ファイル, 行, 列, 長さ, コード]
         "baseline": None,
     }
@@ -453,11 +536,29 @@ def run_scan(root, rules, include_tests, excludes, verbose=True):
 def load_baseline(path):
     with open(path, "r", encoding="utf-8") as f:
         prev = json.load(f)
-    if prev.get("meta", {}).get("tool") != "android-deprecation-scan":
+    if prev.get("meta", {}).get("tool") != TOOL_NAME:
         raise ValueError("--compare には、このツールの --json で出力したファイルを指定してください: %s" % path)
     by_rule = {r["id"]: r["count"] for r in prev["rules"]}
-    return {"generated": prev["meta"].get("generated", ""), "total": sum(by_rule.values()),
-            "byRule": by_rule, "path": os.path.basename(path)}
+    meta = prev.get("meta", {})
+    return {"generated": meta.get("generated", ""), "total": sum(by_rule.values()),
+            "byRule": by_rule, "path": os.path.basename(path),
+            # 前回の版がビルドバリアントを考慮していたか（していなければ、ビルド外の検出も件数に含まれている）
+            "variantAware": "variants" in meta, "variant": meta.get("variant")}
+
+
+def compare_notes(data):
+    """前回と数え方が違うときの注意。"""
+    base = data.get("baseline")
+    if not base:
+        return []
+    notes = []
+    if not base.get("variantAware") and data["meta"]["outsideFindings"]:
+        notes.append("前回の結果はビルド外の検出（%d 件）も件数に含めていたため、増減にその分が含まれます"
+                     % data["meta"]["outsideFindings"])
+    if base.get("variantAware") and base.get("variant") != data["meta"].get("variant"):
+        notes.append("前回と解析したバリアントが異なります（前回: %s / 今回: %s）"
+                     % (base.get("variant") or "すべて", data["meta"].get("variant") or "すべて"))
+    return notes
 
 
 # ---------------------------------------------------------------------------
@@ -465,13 +566,15 @@ def load_baseline(path):
 # ---------------------------------------------------------------------------
 def readable_findings(data):
     rules, files, modules = data["rules"], data["files"], data["modules"]
+    names = data["meta"]["variants"]
     for ri, fi, line, col, _length, code in data["findings"]:
         r, f = rules[ri], files[fi]
         yield OrderedDict([
             ("severity", r["severity"]), ("category", r["category"]), ("rule", r["id"]),
             ("title", r["title"]), ("module", modules[f["m"]]), ("sourceSet", f["s"]),
             ("kind", f["k"]), ("file", f["p"]), ("line", line), ("column", col + 1),
-            ("code", code), ("replacement", r["replacement"]),
+            ("code", code), ("replacement", r["replacement"]), ("variants", f["vl"]),
+            ("in", None if f["v"] is None else [names[i] for i in f["v"]]),
         ])
 
 
@@ -487,27 +590,31 @@ def write_html(data, out_path):
         f.write(tpl.replace(DATA_MARKER, payload, 1))
 
 
+CSV_COLUMNS = ["severity", "category", "rule", "title", "module", "sourceSet", "kind",
+               "file", "line", "column", "code", "replacement", "variants"]
+
+
 def write_csv(data, out_path):
     # Excel で文字化けしないよう BOM 付き UTF-8
     with open(out_path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         header = None
         for row in readable_findings(data):
+            row.pop("in")
             if header is None:
                 header = list(row.keys())
                 w.writerow(header)
             row["severity"] = SEVERITY_LABELS[row["severity"]]
             w.writerow(list(row.values()))
         if header is None:
-            w.writerow(["severity", "category", "rule", "title", "module", "sourceSet", "kind",
-                        "file", "line", "column", "code", "replacement"])
+            w.writerow(CSV_COLUMNS)
 
 
 def write_json(data, out_path):
     out = OrderedDict([
         ("meta", data["meta"]),
         ("rules", [OrderedDict([(k, r[k]) for k in ("id", "severity", "category", "title", "count",
-                                                    "suppressed", "message", "replacement")])
+                                                    "outside", "suppressed", "message", "replacement")])
                    for r in data["rules"]]),
         ("findings", list(readable_findings(data))),
     ])
@@ -528,8 +635,17 @@ def print_summary(data, out=None):
         return " (%+d)" % d if d else " (±0)"
 
     print("", file=out)
+    for w in data["meta"].get("warnings", []):
+        print("注意: " + w, file=out)
+    if data["meta"].get("variant"):
+        print("バリアント: %s（このバリアントに入るファイルだけを検査）" % data["meta"]["variant"], file=out)
     print("重要度別: " + " / ".join(
         "%s %d" % (SEVERITY_LABELS[s], by_sev[s]) for s in SEVERITIES), file=out)
+    if data["meta"].get("outsideFindings"):
+        print("%s: %d 件（どのバリアントにも入らない場所の検出。上の件数には含めていません）"
+              % (OUTSIDE_LABEL, data["meta"]["outsideFindings"]), file=out)
+    for n in compare_notes(data):
+        print("注意: " + n, file=out)
     if base:
         total = sum(by_sev.values())
         prev_total = sum(c for rid, c in base["byRule"].items() if any(r["id"] == rid for r in rules))
@@ -578,8 +694,12 @@ def main(argv=None):
                     help="src/test, src/androidTest などテスト用のソースセットを除外する")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                     help="除外するパス（ルートからの相対, glob）。複数指定可。例: '*/legacy/*'")
+    ap.add_argument("--variant", metavar="NAME",
+                    help="このビルドバリアント（例: freeDebug）に入るファイルだけを検査する。"
+                         "既定はすべてのソースセットを検査し、どのバリアントに入るかを付ける")
+    ap.add_argument("--list-variants", action="store_true", help="ビルドバリアントの一覧を表示して終了する")
     ap.add_argument("--fail-on", choices=SEVERITIES, metavar="SEVERITY",
-                    help="この重要度以上の検出があれば終了コード 1 を返す（CI 用）")
+                    help="この重要度以上の検出があれば終了コード 1 を返す（CI 用。ビルド外の検出は数えない）")
     ap.add_argument("--title", help="HTML に表示するタイトル（既定: ルートディレクトリ名）")
     ap.add_argument("--list-rules", action="store_true", help="有効なルールの一覧を表示して終了する")
     ap.add_argument("-q", "--quiet", action="store_true", help="進捗とサマリーの表示を抑制する")
@@ -597,6 +717,10 @@ def main(argv=None):
         ap.error("プロジェクトのルートディレクトリを指定してください")
     if not os.path.isdir(args.project):
         ap.error("ディレクトリが見つかりません: %s" % args.project)
+    if args.list_variants:
+        lines = av.describe_variants(av.find_modules(args.project, args.exclude))
+        print("\n".join(lines) if lines else "ビルドバリアントが見つかりません（Gradle の android { } を読み取れません）")
+        return 0
 
     baseline = None
     if args.compare:
@@ -605,7 +729,12 @@ def main(argv=None):
         except (OSError, ValueError, KeyError) as e:
             ap.error("--compare を読み込めません: %s" % e)
 
-    data = run_scan(args.project, rules, not args.exclude_tests, args.exclude, verbose=not args.quiet)
+    try:
+        data = run_scan(args.project, rules, not args.exclude_tests, args.exclude, verbose=not args.quiet,
+                        variant=args.variant)
+    except av.VariantError as e:
+        print("エラー: %s" % e, file=sys.stderr)
+        return 2
     data["baseline"] = baseline
     if args.title:
         data["meta"]["title"] = args.title

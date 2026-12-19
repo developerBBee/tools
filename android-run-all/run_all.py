@@ -60,7 +60,8 @@ TOOLS = [
         "label": "非推奨 API・古い書き方", "main": "deprecation-report.html",
         "outputs": [("-o", "deprecation-report.html"), ("--json", "deprecation.json"),
                     ("--csv", "deprecation.csv")],
-        "exclude_tests": True, "compare": "deprecation.json",
+        "exclude_tests": True, "compare": "deprecation.json", "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけの検出に印を付け、ビルド外の検出は件数に含めず分けて示す）",
     },
     {
         "key": "unused-resources", "dir": "android-unused-resources", "script": "unused_resources.py",

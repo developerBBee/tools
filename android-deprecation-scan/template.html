@@ -109,6 +109,10 @@
            border-radius: 6px; }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: rgba(25,25,25,.92);
            color: #fff; padding: 6px 12px; border-radius: 4px; font-size: 12px; display: none; z-index: 10; }
+  .vtag { display: inline-block; font-size: 10px; line-height: 15px; padding: 0 5px; border-radius: 8px; margin-left: 6px;
+          background: #e0f2f1; color: #00695c; white-space: nowrap; vertical-align: 1px; font-family: system-ui, sans-serif; }
+  .vtag.out { background: #fff; color: var(--text2); border: 1px dashed #999; line-height: 13px; }
+  .warn { color: #8a5a00; font-size: 11px; margin-top: 6px; }
   kbd { border: 1px solid #ccc; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 11px; background: #fff; }
 </style>
 </head>
@@ -130,6 +134,12 @@
   <select id="fSs"></select>
   <h2>ファイルの種類</h2>
   <select id="fKind"></select>
+  <div id="varBox">
+    <h2>ビルドバリアント</h2>
+    <select id="fVar"></select>
+    <label class="chk" style="margin-top:6px"><input type="checkbox" id="showOut"> <span id="showOutLbl">ビルド外の検出も表示</span></label>
+    <div class="hint">「ビルド外」は、どのバリアントにも入らない場所（登録されていない <code>src/old</code> など）の検出です。件数・カードには、表示しているときだけ数えます。</div>
+  </div>
 
   <div class="row" style="margin-top:14px">
     <button id="reset">絞り込みを解除</button>
@@ -175,7 +185,7 @@ const DATA = /*__SCAN_DATA__*/null;
   const PAGE = 400;
 
   const st = {
-    tab: "rules", sev: new Set(SEV), cat: "", mod: "", ss: "", kind: "", q: "",
+    tab: "rules", sev: new Set(SEV), cat: "", mod: "", ss: "", kind: "", q: "", vr: -1, showOut: false,
     rule: null, file: null, showZero: false, sel: null, expanded: null, limit: PAGE,
     sort: { rules: ["sev", 1], files: ["score", -1], modules: ["score", -1] },
   };
@@ -184,6 +194,11 @@ const DATA = /*__SCAN_DATA__*/null;
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const sevBadge = s => `<span class="sev ${s}">${SEV_LABEL[s]}</span>`;
   const sevIdx = s => SEV.indexOf(s);
+  const VARIANTS = DATA.meta.variants || [];
+  const isOut = fl => Array.isArray(fl.v) && fl.v.length === 0;
+  // バリアントの条件: すべて（-1）なら、ビルド外は「ビルド外も表示」のときだけ。1 つを選んだらそのバリアントに入るものだけ（--variant と同じ）
+  const inVariant = fl => st.vr < 0 ? (st.showOut || !isOut(fl)) : (fl.v === null || fl.v.includes(st.vr));
+  const vTag = fl => fl.vl ? `<span class="vtag${isOut(fl) ? " out" : ""}" title="このファイルが入るビルドバリアント">${esc(fl.vl)}</span>` : "";
   const KIND_LABEL = { kotlin: "Kotlin", java: "Java", gradle: "Gradle", toml: "Version Catalog", properties: "gradle.properties", manifest: "AndroidManifest", xml: "res の XML" };
 
   // ---- ヘッダ ---------------------------------------------------------------
@@ -194,8 +209,19 @@ const DATA = /*__SCAN_DATA__*/null;
     `対象 ${m.scannedFiles.toLocaleString()} ファイル・ルール ${rules.length} 件` +
     (m.suppressed ? `<br>ignore コメントで除外: ${m.suppressed} 件` : "") +
     (m.includeTests ? "" : "<br>テスト用ソースセットは除外") +
+    (m.variant ? "<br>バリアント: " + esc(m.variant) + "（このバリアントに入るファイルだけ）" : "") +
+    (m.outsideFindings ? `<br>ビルド外の検出: ${m.outsideFindings} 件（件数には含めない）` : "") +
     (m.excludes && m.excludes.length ? "<br>除外: " + esc(m.excludes.join(", ")) : "") +
-    (base ? `<br>比較対象: ${esc(base.path)}（${esc(base.generated)}）` : "");
+    (base ? `<br>比較対象: ${esc(base.path)}（${esc(base.generated)}）` : "") +
+    (m.warnings || []).map(w => `<div class="warn">注意: ${esc(w)}</div>`).join("");
+  const outFiles = files.filter(isOut).length;
+  if (VARIANTS.length > 1 || outFiles) {
+    $("fVar").innerHTML = `<option value="-1">すべて（${VARIANTS.length}）</option>` +
+      VARIANTS.map((v, i) => `<option value="${i}">${esc(v)}</option>`).join("");
+    $("fVar").disabled = VARIANTS.length <= 1;
+    $("showOutLbl").textContent = `ビルド外の検出も表示（${findings.filter(f => isOut(files[f.f])).length} 件）`;
+    $("showOut").disabled = !outFiles;
+  } else $("varBox").style.display = "none";
 
   // ---- 選択肢 ---------------------------------------------------------------
   function fillSelect(el, all, items) {
@@ -231,6 +257,7 @@ const DATA = /*__SCAN_DATA__*/null;
     if (skip !== "mod" && st.mod !== "" && String(fl.m) !== st.mod) return false;
     if (skip !== "ss" && st.ss !== "" && fl.s !== st.ss) return false;
     if (skip !== "kind" && st.kind && fl.k !== st.kind) return false;
+    if (skip !== "var" && !inVariant(fl)) return false;
     if (skip !== "rule" && st.rule !== null && f.r !== st.rule) return false;
     if (skip !== "file" && st.file !== null && f.f !== st.file) return false;
     if (st.q) {
@@ -240,7 +267,8 @@ const DATA = /*__SCAN_DATA__*/null;
     }
     return true;
   }
-  const locationFiltered = () => st.mod !== "" || st.ss !== "" || st.kind || st.file !== null || st.q;
+  // 前回比は、前回と同じ範囲（ビルドに入るすべての検出）を表示しているときだけ出す
+  const locationFiltered = () => st.mod !== "" || st.ss !== "" || st.kind || st.file !== null || st.q || st.vr >= 0 || st.showOut;
 
   // ---- 描画 -----------------------------------------------------------------
   function render() {
@@ -276,7 +304,7 @@ const DATA = /*__SCAN_DATA__*/null;
         <div class="lbl">重要度: ${SEV_LABEL[s]}</div>
         <div class="num">${bySev[s].toLocaleString()}${showDelta ? deltaHtml(bySev[s] - baseSev[s]) : ""}</div></div>`;
     }).join("");
-    $("cards").innerHTML = html + `<div class="card total"><div class="lbl">表示中の合計</div>
+    $("cards").innerHTML = html + `<div class="card total"><div class="lbl">表示中の合計${st.vr >= 0 ? "（" + esc(VARIANTS[st.vr]) + "）" : st.showOut ? "（ビルド外を含む）" : ""}</div>
       <div class="num">${total.toLocaleString()}${showDelta ? deltaHtml(total - baseTotal) : ""}</div></div>`;
   }
 
@@ -395,7 +423,7 @@ const DATA = /*__SCAN_DATA__*/null;
     const shown = list.slice(0, st.limit);
     const rows = shown.map(a => {
       const fl = files[a.k];
-      return `<tr class="clickable" data-file="${a.k}"><td class="path">${esc(fl.p)}</td><td class="dim">${esc(modules[fl.m])}</td>
+      return `<tr class="clickable" data-file="${a.k}"><td class="path">${esc(fl.p)}${vTag(fl)}</td><td class="dim">${esc(modules[fl.m])}</td>
         ${SEV.map(s => `<td class="num">${a[s] || ""}</td>`).join("")}<td class="num">${a.n}</td><td class="num">${a.rules.size}</td>
         <td style="width:140px">${sevBar(a, max)}</td></tr>`;
     }).join("");
@@ -441,7 +469,7 @@ const DATA = /*__SCAN_DATA__*/null;
       const part = hs.slice(0, budget);
       budget -= part.length;
       html += `<div class="fgroup"><div class="fhead"><span class="path">${esc(fl.p)}</span>
-        <span class="m">${esc(modules[fl.m])}${fl.s ? " · " + esc(fl.s) : ""} · ${hs.length} 件</span>
+        <span class="m">${esc(modules[fl.m])}${fl.s ? " · " + esc(fl.s) : ""} · ${hs.length} 件${vTag(fl)}</span>
         <button class="small" data-copy="${esc(fl.p)}">パスをコピー</button></div>` +
         part.map(f => `<div class="hit${st.sel === f.i ? " sel" : ""}" data-hit="${f.i}">
           <span class="ln">${f.line}</span>${sevBadge(rules[f.r].severity)}
@@ -473,7 +501,8 @@ const DATA = /*__SCAN_DATA__*/null;
         <button class="small" data-onlyrule="${f.r}">このルールだけ表示</button></div>
       <pre class="block"><code class="src">${codeHtml(f)}</code></pre>
       <div class="kv"><div>モジュール</div><div>${esc(modules[fl.m])}</div>
-        <div>ソースセット</div><div>${esc(fl.s || "—")}</div><div>行・列</div><div>${f.line} 行 ${f.col + 1} 列目付近</div></div>
+        <div>ソースセット</div><div>${esc(fl.s || "—")}</div>
+        <div>バリアント</div><div>${fl.v === null ? "すべて" : esc(fl.vl)}${isOut(fl) ? "（どのバリアントにも入らない場所。件数には含めない）" : ""}</div><div>行・列</div><div>${f.line} 行 ${f.col + 1} 列目付近</div></div>
       <h2>このルール</h2>${ruleInfo(r)}
       <h2>除外する場合</h2>
       <div class="hint">誤検出や意図的な利用は、この行のコメントに次のように書くと除外できます。</div>
@@ -491,11 +520,11 @@ const DATA = /*__SCAN_DATA__*/null;
   function downloadCsv() {
     const cur = findings.filter(f => match(f));
     const q = v => { const s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const head = ["severity", "category", "rule", "title", "module", "sourceSet", "kind", "file", "line", "column", "code", "replacement"];
+    const head = ["severity", "category", "rule", "title", "module", "sourceSet", "kind", "file", "line", "column", "code", "replacement", "variants"];
     const lines = [head.join(",")];
     for (const f of cur) {
       const r = rules[f.r], fl = files[f.f];
-      lines.push([SEV_LABEL[r.severity], r.category, r.id, r.title, modules[fl.m], fl.s, fl.k, fl.p, f.line, f.col + 1, f.code, r.replacement].map(q).join(","));
+      lines.push([SEV_LABEL[r.severity], r.category, r.id, r.title, modules[fl.m], fl.s, fl.k, fl.p, f.line, f.col + 1, f.code, r.replacement, fl.vl || ""].map(q).join(","));
     }
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
@@ -540,6 +569,7 @@ const DATA = /*__SCAN_DATA__*/null;
     if (t.id === "reset") {
       return setFilter(() => {
         st.sev = new Set(SEV); st.cat = st.mod = st.ss = st.kind = st.q = ""; st.rule = st.file = null;
+        st.vr = -1; st.showOut = false; $("fVar").value = "-1"; $("showOut").checked = false;
         $("q").value = "";
       });
     }
@@ -568,6 +598,8 @@ const DATA = /*__SCAN_DATA__*/null;
   document.addEventListener("change", e => {
     const id = e.target.id;
     if (id === "showZero") { st.showZero = e.target.checked; return render(); }
+    if (id === "fVar") return setFilter(() => { st.vr = +e.target.value; $("showOut").disabled = st.vr >= 0 || !outFiles; });
+    if (id === "showOut") return setFilter(() => { st.showOut = e.target.checked; });
     const key = { fCat: "cat", fMod: "mod", fSs: "ss", fKind: "kind" }[id];
     if (key) setFilter(() => { st[key] = e.target.value; });
   });

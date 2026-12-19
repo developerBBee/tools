@@ -249,7 +249,11 @@ class RunAllTest(unittest.TestCase):
         tools = {t["key"]: t for t in run_all.TOOLS}
         self.assertEqual(run_all.variant_scope(tools["unused-resources"], ["x"]),
                          "すべてのバリアント（それぞれ判定して合わせる）")
-        self.assertEqual(run_all.variant_scope(tools["deprecation-scan"], ["x"]), "バリアントを区別しない（すべてのソースセット）")
+        # バリアントに対応していないツール（名指しにすると、そのツールを改修するたびに壊れる）
+        for t in run_all.TOOLS:
+            if not t.get("variant") and t.get("exclude", True):
+                self.assertEqual(run_all.variant_scope(t, ["x"]), "バリアントを区別しない（すべてのソースセット）")
+        self.assertIn("ビルド外の検出は件数に含めず", run_all.variant_scope(tools["deprecation-scan"], ["x"]))
         self.assertIn("ビルド外のファイルは合計に含めず", run_all.variant_scope(tools["code-metrics"], ["x"]))
         self.assertIn("循環はバリアントごと", run_all.variant_scope(tools["depgraph"], ["x"]))
         self.assertIsNone(run_all.variant_scope(tools["codestyle"], ["x"]))
