@@ -5,6 +5,8 @@ Android プロジェクトの git の履歴から、ファイルごとの変更�
 - **Python 3.8 以上の標準ライブラリ**と、**ローカルの git コマンド**だけで動きます（pip install やビルドは不要です）
 - **ネットワーク通信をしません**。git も `git log` と `git ls-files` で手元の履歴を読むだけで、fetch などはしません。出力される HTML も、外部 CDN やネット接続を使いません
 - 対象プロジェクトのファイルとリポジトリは読むだけで、書き換えません
+- **ビルドバリアント（フレーバー × ビルドタイプ）を考慮します**。各ファイルに、どのバリアントに入るかを付け、どのバリアントにも入らない場所のファイルは順位の最後に回します（下記「ビルドバリアントの扱い」）
+- 同じリポジトリの `android-common/` を使います。`android-hotspots/` だけをコピーせず、リポジトリごと（少なくとも `android-common/` も一緒に）置いてください
 
 リファクタリングする場所を決めるときに使います。複雑でもほとんど変更されないファイルは、直さなくても困ることが少ないため後回しにできます。よく変更されるうえに複雑なファイルは、変更のたびに時間がかかり、不具合も入りやすいため、先に直す効果が大きいと考えます（Adam Tornhill『Your Code as a Crime Scene』のホットスポット分析の考え方です）。
 
@@ -33,7 +35,9 @@ python3 hotspots.py /path/to/AndroidProject --metrics metrics.json -o hotspots.h
 | `--until` | この日時より前のコミットを数えます（`git log --until` と同じ書き方） |
 | `--ext EXT` | 対象にする拡張子。複数指定できます（既定: `kt` と `java`） |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。複数指定できます（例: `--exclude '*/legacy/*'`） |
-| `--exclude-tests` | `src/test`、`src/androidTest` などのテスト用のソースセットを除外します（既定では含めます。HTML では既定で「テスト以外」を表示します） |
+| `--exclude-tests` | `test`・`androidTest`・`testFixtures` で始まるテスト用のソースセット（`testFree`・`androidTestDebug` など）を除外します（既定では含めます。HTML では既定で「テスト以外」を表示します）。`latest` のように名前に test を含むだけのフレーバーは除外しません |
+| `--variant NAME` | このビルドバリアント（例: `freeDebug`）に入るファイルだけで順位付けします。既定はすべてのソースセットのファイルを対象にし、どのバリアントに入るかを付けます。アプリモジュールのバリアント名で指定します。`--metrics` には同じ `--variant` で作った JSON を指定してください |
+| `--list-variants` | ビルドバリアントの一覧を表示して終了します |
 | `--ignore-revs-file PATH` | 数えないコミットの一覧です。一括の整形やライセンス表記の追加など、中身の変更ではないコミットを除くときに使います。書き方は `git blame --ignore-revs-file` と同じです（1 行に 1 つのハッシュ。`#` 以降はコメント。7 文字以上の省略形でも書けます） |
 | `--fix-pattern REGEX` | 不具合修正のコミットとみなす、件名の正規表現です。空文字（`''`）を指定すると数えません（既定: `fix`・`bug`・`hotfix`・`不具合`・`バグ`・`障害` など） |
 | `--max-changeset N` | 変更の結合を数えるときに、これより多くのファイルを変更したコミット（一括の変更）を除きます（既定: 30） |
@@ -64,6 +68,25 @@ python3 hotspots.py /path/to/AndroidProject --metrics metrics.json -o hotspots.h
   - ファイル名の変更（`git mv` など、git が名前の変更と判定したもの）は、変更前の名前の履歴も今の名前に合算します
   - 変更した人は、作者の名前（`%aN`）で数えます。リポジトリに `.mailmap` があれば、それで名寄せします（[gitmailmap](https://git-scm.com/docs/gitmailmap)）
 - モジュールは、`build.gradle(.kts)` がある最も近い親ディレクトリで判定します（例: `:core:data`）
+- ソースセットは、パスの文字列ではなく Gradle の設定（`sourceSets` で追加したディレクトリを含む）から決めます。たとえば `sourceSets { getByName("paid") { java.srcDir("flavors/paid/java") } }` の `flavors/paid/java` は `paid` として扱います
+
+## ビルドバリアントの扱い
+
+Android のビルドでは、バリアント（フレーバー × ビルドタイプ）ごとに、`main` とそのバリアントのソースセット（`free`・`debug`・`freeDebug` など）のファイルだけが使われます（[ビルド バリアントを設定する](https://developer.android.com/build/build-variants)）。このツールは、ファイルを次のように扱います。
+
+| ファイル | 扱い |
+|---|---|
+| すべてのバリアントに入る（`main` など） | そのまま順位付けします |
+| 一部のバリアントだけに入る（`free`・`debug`・`testFree` など） | 順位付けし、「free のみ」のような印を付けます。`src/free` と `src/paid` に同じ名前のファイルがあれば、どちらも保守するコードなので、それぞれ数えます |
+| どのバリアントにも入らない（登録されていない `src/old`、存在しない組み合わせの `src/devRelease`、アプリが選ばないライブラリのフレーバーなど） | 「ビルド外」の印を付け、**ビルドに入るファイルの後ろに並べます**（スコアが高くても上位には出しません）。スコアの 100 は、ビルドに入るファイルのいちばん高い値です |
+
+- ライブラリモジュールは、アプリのバリアントから選ばれるバリアント（`matchingFallbacks`・`missingDimensionStrategy` を考慮）で判定します（[ビルド依存関係を追加する](https://developer.android.com/build/dependencies)）。`androidTest` 系のソースセットは `testBuildType`（既定は debug）のバリアントだけに入ります（[高度なテスト設定](https://developer.android.com/studio/test/advanced-test-setup)）
+- 変更の結合には `coexist`（2 つのファイルが同じバリアントに入るか）を付けます。`src/free` と `src/paid` の同じ役割のファイルがいつも一緒に変わる組は、HTML で「別のバリアント」の印が付きます（同じ変更をフレーバーごとに重ねて書いている手がかりになります）
+- `--variant NAME` を指定すると、そのバリアントに入るファイル（そのバリアントのテストを含む）だけで順位を付け、変更の結合も両方がそのバリアントに入る組だけにします
+- HTML の左の欄の「ビルドバリアント」で選んだ結果（順位を付け直します）は、`--variant` で出力した結果と同じになります。「ビルド外のファイルも表示」で、ビルド外のファイルを一覧に含められます
+- CSV と JSON のファイルごとの結果に `variants`（「free のみ」「ビルド外」など。すべてのバリアントなら空）を、JSON には `in`（入るバリアント名のリスト。すべてなら `null`）を付けます。変更の結合には `coexist` と `outside`（どちらかがビルド外）を付けます
+- `--metrics` の JSON を、今回と違うバリアントで計測していた場合は警告を表示します
+- Gradle ファイルからバリアントを読めない場合は、従来どおりすべての場所のファイルを対象にします
 
 ## 計測する指標
 
@@ -90,7 +113,8 @@ python3 hotspots.py /path/to/AndroidProject --metrics metrics.json -o hotspots.h
 | モジュール | モジュールごとのファイル・コミット・スコアの合計の割合と、最上位のファイル |
 
 - ファイルをクリックすると、右に詳細（月ごとの変更の数と、そのうちの不具合修正の数、変更した人の割合、一緒に変わるファイル、コミットの一覧）を表示します
-- 左側で、モジュール・ソースセット（既定は「テスト以外」）・言語・パスで絞り込めます。すべてのタブに適用します
+- 左側で、モジュール・ソースセット（既定は「テスト以外」）・言語・ビルドバリアント・パスで絞り込めます。すべてのタブに適用します
+- 一部のバリアントだけのファイルには「free のみ」のような印、どのバリアントにも入らないファイルには点線の「ビルド外」の印を付けます。ビルド外のファイルは、既定では表示せず、「ビルド外のファイルも表示」で表示します
 - 散布図は「対数の目盛り」で、通常の目盛りと切り替えられます。強調する件数も変えられます
 - 「CSV」ボタンで、表示中のタブの一覧を書き出します
 - `/` で検索欄へ移動し、`Esc` で詳細を閉じます
@@ -106,6 +130,8 @@ python3 hotspots.py /path/to/AndroidProject --metrics metrics.json -o hotspots.h
 - 不具合修正の判定は件名の文字列だけで行うため、チームのコミットの書き方によって当たり外れがあります。`--fix-pattern` で調整してください（課題番号の書き方で判定する、など）
 - `--metrics` の JSON のパスは、`android-code-metrics` を実行したときのルートからの相対パスです。ルートが違うと対応が取れず、複雑さが空欄（スコア 0）になります（件数を警告に表示します）
 - `--metrics` を指定しない場合のコード行数は簡易版で、文字列の中の `//` や `/*` もコメントとして扱います
+- バリアントの判定はファイル（ソースセット）の単位で行います。`if (BuildConfig.DEBUG)` のようなコードの中の分岐は区別しません。また、今のソースセットの設定で判定するため、過去に別のソースセットにあったファイルも今の所属で数えます
+- `buildSrc`・`build-logic`・`apply from:` などで追加するフレーバーやソースセットの設定は読みません。Gradle の読み方の限界は `android-common/README.md` を参照してください
 - HTML には、コミットの件名と作者の名前が入ります。人に渡すときは `--anonymize-authors` を使うか、件名に機密がないか確認してください
 
 ## 開発
@@ -120,6 +146,8 @@ python3 -m unittest -v test_hotspots.py
 python3 testdata/make_sample_repo.py /tmp/hotspots-sample
 python3 hotspots.py /tmp/hotspots-sample/android --since all -o hotspots.html
 ```
+
+ビルドバリアントの扱いは、`android-common/testdata/variant-sample/`（ケースは `CASES.md`）をコピーして履歴を付けたリポジトリ（`make_sample_repo.make_variant`）に対する期待値を `testdata/variant-expected.json` に書いて確かめます。
 
 ## ファイル構成
 

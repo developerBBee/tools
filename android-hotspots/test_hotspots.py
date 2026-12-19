@@ -14,8 +14,9 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 
 import hotspots as hs
 
@@ -30,6 +31,8 @@ API = "core/src/main/java/com/example/core/UserApi.kt"
 LEGACY = "app/src/main/java/com/example/util/LegacyHelper.java"
 STABLE = "core/src/main/java/com/example/core/Stable.kt"
 SINCE = "2026-01-01"
+VARIANT_SAMPLE = os.path.join(HERE, os.pardir, "android-common", "testdata", "variant-sample")
+VARIANT_EXPECTED = os.path.join(HERE, "testdata", "variant-expected.json")
 
 
 def scan(root, **kw):
@@ -266,6 +269,149 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(hs.is_generated_path("app/build/generated/A.kt"))
         self.assertFalse(hs.is_generated_path("app/src/main/java/build/A.kt"))
         self.assertTrue(hs.is_generated_path(".idea/A.kt"))
+
+
+def variant_summary(data):
+    """ファイルごとの [ソースセット, テストか, バリアントの説明, ビルド外か, 変更の数] と、順位の並び、変更の結合。"""
+    files = data["files"]
+    return {
+        "files": {f["path"]: [f["sourceSet"], f["test"], f["inLabel"], f["outside"], f["revisions"]] for f in files},
+        "ranking": [f["path"] for f in sorted(files, key=lambda f: f["rank"])],
+        "couplings": sorted("%s ⇔ %s coexist=%d" % (files[c["a"]]["path"], files[c["b"]]["path"], c["coexist"])
+                            for c in data["couplings"]),
+        "variants": len(data["meta"]["variants"]),
+        "outsideFiles": data["meta"]["outsideFiles"],
+    }
+
+
+def html_ranking(data, v):
+    """HTML でバリアント v を選んだときの順位（template.html の applyRanks と同じ並べ方）。"""
+    fs = [f for f in data["files"] if f["in"] is None or v in f["in"]]
+    fs.sort(key=lambda f: (-f["score"], -f["revisions"], f["path"]))
+    return [f["path"] for f in fs]
+
+
+@unittest.skipUnless(shutil.which("git"), "git コマンドがありません")
+class VariantTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="hotspots-variant-")
+        cls.root = os.path.join(cls.tmp, "p")
+        sample.make_variant(cls.root, VARIANT_SAMPLE)
+        cls.data = scan(cls.root)
+        cls.prod = scan(cls.root, include_tests=False)
+        with open(VARIANT_EXPECTED, encoding="utf-8") as f:
+            cls.expected = json.load(f)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_expected(self):
+        self.assertEqual(variant_summary(self.data), self.expected["withTests"])
+        self.assertEqual(variant_summary(self.prod), self.expected["excludeTests"])
+
+    def test_latest_is_not_a_test_source_set(self):
+        # "latest" は名前に test を含むが本番のフレーバー（以前は --exclude-tests で消えていた）
+        f = by_path(self.prod)[sample.V_LATEST]
+        self.assertEqual((f["sourceSet"], f["test"], f["revisions"]), ("latest", False, 4))   # 追加 + 3 回
+
+    def test_outside_is_ranked_last(self):
+        # src/old の OldThing.kt は変更が多くても、ビルドに入るファイルの後ろに並ぶ
+        files = sorted(self.data["files"], key=lambda f: f["rank"])
+        flags = [f["outside"] for f in files]
+        self.assertEqual(flags, sorted(flags))
+        old = by_path(self.data)[sample.V_OLD]
+        self.assertTrue(old["outside"])
+        self.assertEqual(old["inLabel"], "ビルド外")
+        self.assertGreater(old["score"], min(f["score"] for f in files if not f["outside"]))
+        built_max = max(f["score"] for f in files if not f["outside"])
+        self.assertEqual(max(f["scoreNorm"] for f in files if not f["outside"]), 100.0)
+        self.assertEqual(old["scoreNorm"], round(old["score"] * 100.0 / built_max, 1))
+
+    def test_coupling_between_flavors(self):
+        # free と paid の FeatureGate.kt は同じバリアントに入らない組
+        c = coupling_pairs(self.data)[(sample.V_PAID_GATE, sample.V_FREE_GATE)]
+        self.assertEqual((c["shared"], c["coexist"], c["outside"]), (5, False, False))
+
+    def test_selected_variant_matches_html_selection(self):
+        names = self.data["meta"]["variants"]
+        for name in ("freeDevDebug", "paidProdRelease", "freeLatestStaging", "paidDevStaging"):
+            v = names.index(name)
+            d = scan(self.root, variant=name)
+            self.assertEqual(html_ranking(self.data, v), [f["path"] for f in sorted(d["files"], key=lambda f: f["rank"])])
+            # 変更の結合は、両方のファイルがそのバリアントに入る組だけ
+            ins = {f["path"] for f in self.data["files"] if f["in"] is None or v in f["in"]}
+            expect = {k for k in coupling_pairs(self.data) if k[0] in ins and k[1] in ins}
+            self.assertEqual(set(coupling_pairs(d)), expect)
+            self.assertEqual(d["meta"]["variants"], [name])
+            self.assertEqual(d["meta"]["outsideFiles"], 0)
+
+    def test_unknown_variant_is_rejected(self):
+        with self.assertRaises(hs.av.VariantError):
+            scan(self.root, variant="freeDebug")   # ライブラリのバリアント名
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(hs.main([self.root, "--variant", "freeDebug", "-q",
+                                      "-o", os.path.join(self.tmp, "o.html")]), 2)
+
+    def test_list_variants(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(hs.main([self.root, "--list-variants"]), 0)
+        self.assertIn("アプリ :app: freeDevDebug", out.getvalue())
+
+    def test_outputs(self):
+        js, cs, cc = (os.path.join(self.tmp, n) for n in ("a.json", "a.csv", "c.csv"))
+        html = os.path.join(self.tmp, "a.html")
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(hs.main([self.root, "--since", SINCE, "-o", html, "--json", js, "--csv", cs,
+                                      "--csv-coupling", cc]), 0)
+        self.assertIn("ビルド外のファイルの変更（4 ファイル）は順位の最後", err.getvalue())
+        with open(js, encoding="utf-8") as f:
+            out = json.load(f)
+        row = next(r for r in out["files"] if r["file"] == sample.V_FREE_GATE)
+        self.assertEqual((row["variants"], len(row["in"])), ("free のみ", 9))
+        self.assertIsNone(next(r for r in out["files"] if r["file"] == sample.V_MAIN)["in"])
+        with open(cs, encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(next(r for r in rows if r["file"] == sample.V_OLD)["variants"], "ビルド外")
+        self.assertNotIn("in", rows[0])
+        with open(cc, encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([(r["coexist"], r["outside"]) for r in rows if sample.V_FREE_GATE in (r["fileA"], r["fileB"])], [("0", "0")])
+
+    def test_metrics_from_other_variant_warns(self):
+        js = os.path.join(self.tmp, "m.json")
+        with open(js, "w", encoding="utf-8") as f:
+            json.dump({"meta": {"tool": "android-code-metrics", "variants": ["freeDevDebug"],
+                                "variant": "freeDevDebug"},
+                       "files": [{"file": f["path"], "code": 1, "sumComplexity": 1, "maxComplexity": 1}
+                                 for f in self.data["files"]]}, f)
+        d = scan(self.root, metrics_path=js)
+        self.assertTrue(any("--metrics: freeDevDebug / 今回: すべて" in w for w in d["meta"]["warnings"]))
+        d = scan(self.root, metrics_path=js, variant="freeDevDebug")
+        self.assertFalse(any("--metrics:" in w for w in d["meta"]["warnings"]))
+
+    def test_many_variants_are_fast(self):
+        tmp = tempfile.mkdtemp(prefix="hotspots-many-")
+        try:
+            root = os.path.join(tmp, "p")
+            extra = [("app/src/e%d/java/G%d.kt" % (i % 30, i), "class G%d\n" % i) for i in range(300)]
+            sample.make_variant(root, VARIANT_SAMPLE, extra)
+            path = os.path.join(root, "app", "build.gradle.kts")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            flavors = "".join('        create("e%d") { dimension = "env" }\n' % i for i in range(30))
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text.replace('        create("latest") { dimension = "env" }\n',
+                                     '        create("latest") { dimension = "env" }\n' + flavors))
+            t = time.time()
+            data = scan(root)
+            self.assertLess(time.time() - t, 20)
+            self.assertEqual(len(data["meta"]["variants"]), 2 * 33 * 3)
+            self.assertEqual(by_path(data)["app/src/e0/java/G0.kt"]["inLabel"], "e0 のみ")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

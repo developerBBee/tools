@@ -108,7 +108,8 @@ TOOLS = [
         "label": "ホットスポット（git の履歴）", "main": "hotspots.html",
         "outputs": [("-o", "hotspots.html"), ("--json", "hotspots.json"), ("--csv", "hotspots.csv"),
                     ("--csv-coupling", "coupling.csv")],
-        "exclude_tests": True, "needs_git": True,
+        "exclude_tests": True, "needs_git": True, "variant": "optional",
+        "variant_all": "すべてのバリアント（一部のバリアントだけのファイルに印を付け、ビルド外のファイルは順位の最後に回す）",
     },
 ]
 TOOL_KEYS = [t["key"] for t in TOOLS]
