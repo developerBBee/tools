@@ -14,7 +14,7 @@ open output/AndroidProject/20261214-153012/index.html   # macOS の場合
 ```
 
 ビルドフレーバーのあるプロジェクトでは、`--variant` を省略すると、解析するバリアントを一覧から選ぶように聞かれます（`mermaid` に渡します）。
-`code-metrics`・`deprecation-scan`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` は、`--variant` を明示したときだけそのバリアントを基準にし、省略したときはすべてのバリアントを合わせます。
+`code-metrics`・`deprecation-scan`・`var-to-val`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` は、`--variant` を明示したときだけそのバリアントを基準にし、省略したときはすべてのバリアントを合わせます。
 
 ```sh
 python3 android-run-all/run_all.py /path/to/AndroidProject --list-variants        # バリアントの一覧
@@ -32,6 +32,7 @@ output/
       summary.json               … 実行したコマンド・終了コード・所要時間・出力ファイル
       code-metrics/              … code-metrics.html, code-metrics.json, functions.csv, files.csv, run.log
       deprecation-scan/          … deprecation-report.html, deprecation.json, deprecation.csv, run.log
+      var-to-val/                … var-to-val.html, var-to-val.json, var-to-val.csv, run.log
       unused-resources/          … unused-resources.html, unused-resources.json, unused-resources.csv, run.log
       depgraph/                  … depgraph.html, depgraph.json, run.log
       ui-files/                  … ui-files.html, ui-files.json, ui-files.csv, run.log
@@ -49,6 +50,7 @@ output/
 |---|---|---|
 | `code-metrics` | `android-code-metrics/code_metrics.py` | 最初に実行し、JSON を `hotspots` の `--metrics` に渡します |
 | `deprecation-scan` | `android-deprecation-scan/deprecation_scan.py` | |
+| `var-to-val` | `android-var-to-val/var_to_val.py` | テスト用のソースセットの `var` は、既定で対象にしません（`--exclude-tests` は渡しません） |
 | `unused-resources` | `android-unused-resources/unused_resources.py` | |
 | `depgraph` | `android-depgraph/depgraph.py` | |
 | `ui-files` | `android-ui-files/ui_files.py` | |
@@ -65,6 +67,7 @@ output/
 
 - `code-metrics`: 前回の `code-metrics/code-metrics.json`
 - `deprecation-scan`: 前回の `deprecation-scan/deprecation.json`
+- `var-to-val`: 前回の `var-to-val/var-to-val.json`
 
 | オプション | 説明 |
 |---|---|
@@ -74,7 +77,7 @@ output/
 | `--skip TOOL,...` | 実行しないツールをカンマ区切りで指定します |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。`codestyle` 以外の全ツールに渡します。複数指定できます |
 | `--exclude-tests` | テスト用のソースセットを除外します。対応するツール（`code-metrics`・`deprecation-scan`・`hotspots`）にだけ渡します |
-| `--variant NAME` | 解析するビルドバリアント（例: `freeProdDebug`）。対応するツール（`mermaid`・`code-metrics`・`deprecation-scan`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots`）にだけ渡します。省略すると、対象プロジェクトの `build.gradle(.kts)` から見つけたバリアントを番号つきで表示し、選ばせます（Enter だけなら既定 = 最初の debug のバリアント）。選んだバリアントを渡すのは `mermaid` だけで、`code-metrics`・`deprecation-scan`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` はすべてのバリアントを合わせます |
+| `--variant NAME` | 解析するビルドバリアント（例: `freeProdDebug`）。対応するツール（`mermaid`・`code-metrics`・`deprecation-scan`・`var-to-val`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots`）にだけ渡します。省略すると、対象プロジェクトの `build.gradle(.kts)` から見つけたバリアントを番号つきで表示し、選ばせます（Enter だけなら既定 = 最初の debug のバリアント）。選んだバリアントを渡すのは `mermaid` だけで、`code-metrics`・`deprecation-scan`・`var-to-val`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` はすべてのバリアントを合わせます |
 | `--list-variants` | 対象プロジェクトのバリアントをモジュールごとに表示して終了します |
 | `-y, --yes` | 確認せずに進めます。`--variant` を省略したときは、一覧から選ばずに既定のバリアントを使います |
 | `--title TITLE` | 各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名） |
@@ -95,6 +98,7 @@ output/
   - `unused-resources`: 既定はすべてのバリアントをそれぞれ判定して合わせる。`--variant` を明示したときはそのバリアントを基準にする
   - `code-metrics`: 既定はすべてのバリアントのファイルを数え、ビルド外のファイルは合計に含めない。一部のバリアントだけのファイルに印を付ける。`--variant` を明示したときはそのバリアントに入るファイルだけを数える（前回の結果と解析したバリアントが違うときは、比較の注意を表示する）
   - `deprecation-scan`: 既定はすべてのソースセットを検査し、一部のバリアントだけのファイルの検出に印を付ける。ビルド外の検出は件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルだけを検査する（前回の結果と解析したバリアントが違うときは、比較の注意を表示する）
+  - `var-to-val`: 再代入は常にすべてのバリアントで探す。既定はすべての宣言を出し、一部のバリアントだけのファイルの宣言に印を付け、ビルド外の宣言は件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルの宣言だけを出す
   - `depgraph`: 既定はすべてのバリアントを合わせ、同じ名前のクラスをソースセットごとに分け、一部のバリアントだけのクラス・ビルド外のクラスに印を付ける。循環はバリアントごとに判定する。`--variant` を明示したときはそのバリアントのソースセットだけで作る
   - `ui-files`: 既定はすべてのバリアントを合わせ、一部のバリアントだけのもの・ビルド外のものに印を付ける。`--variant` を明示したときはそのバリアントに入るものだけで作る
   - `stale-tests`: 既定はすべてのバリアントでテストを判定して合わせ、一部のバリアントだけで当てはまる指摘・ビルド外のテストに印を付ける。`--variant` を明示したときはそのバリアントでコンパイルされるテストだけを判定する
