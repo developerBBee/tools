@@ -13,6 +13,7 @@ stale-tests.html
 hotspots.html
 codestyle.html
 var-to-val.html
+visibility.html
 
 # android-run-all の出力
 output/

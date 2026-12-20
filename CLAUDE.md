@@ -43,7 +43,7 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 
 [`docs/roadmap.md`](docs/roadmap.md) にある。主に次の 2 つ。
 
-- 新しいツールの追加（権限・Manifest の点検、文字列・多言語の点検、マジックナンバー、可視性を狭められる宣言など。`val` にできる `var` は `android-var-to-val` で完了）
+- 新しいツールの追加（権限・Manifest の点検、文字列・多言語の点検、マジックナンバーなど。`val` にできる `var` は `android-var-to-val`、可視性を狭められる宣言は `android-visibility` で完了）
 - 静的解析の結果を、開発チームとマネージャー向けのレポート・改善計画（印刷・PDF 向け）に役立てる。**静的解析の結果を AI に読ませない**（結果には対象のパス・クラス名・コード片が入る）。レポートは、ツールがローカルで決まった規則で作る
 
 ## ビルドバリアントの扱い
@@ -72,6 +72,7 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 | `android-hotspots/` | git の履歴の変更の多さと複雑さ（`android-code-metrics` の JSON かコード行数）を掛け合わせてホットスポットを順位付けし、一緒に変わるファイルの組・担当者の偏りとともに単一 HTML / CSV / JSON で出力する。各ファイルにどのバリアントに入るかを付け、ビルド外のファイルは順位の最後に回す。`--variant` で 1 つに絞れる |
 | `android-codestyle/` | `.idea/codeStyles/Project.xml` と `codeStyleConfig.xml` を解析し、コードスタイルの設定（言語ごとのインデント・折り返し・import の並び・並び替えルールなど）を日本語の説明つきで単一 HTML / CSV / JSON / テキストで表示する |
 | `android-var-to-val/` | 再代入されていない Kotlin の `var`（`val` にできるもの）を、ローカル変数・プロパティ・コンストラクタのプロパティ・トップレベルに分けて検出し、「val にできる」「公開・代入なし」「要確認」の区分で単一 HTML / CSV / JSON に一覧化する。Java の setter・レイアウトの双方向バインディングからの代入も探す。再代入はすべてのバリアントで探し、各検出にどのバリアントに入るかを付け、ビルド外は件数に含めず別に示す。`--variant` で 1 つに絞れる |
+| `android-visibility/` | Kotlin の宣言のうち、可視性を狭められるもの（クラス・ファイルの中だけで使う `public` / `internal` / `protected` の宣言）を検出し、「private にできる」「テストからのみ参照」「参照が見つからない」「要確認」（`--suggest-internal` で「internal にできる」も）の区分で単一 HTML / CSV / JSON に一覧化する。Java・レイアウトなどの XML・AndroidManifest.xml からの参照も数える。参照はすべてのバリアントで探し、各検出にどのバリアントに入るかを付け、ビルド外は件数に含めず別に示す。`--variant` で 1 つに絞れる |
 | `android-run-all/` | 上の解析ツールを 1 つのプロジェクトに対してまとめて実行し、`output/<プロジェクト名>/<実行日時>/<ツール名>/` に結果と一覧の `index.html` を出力する。前回の結果があれば自動で比較する |
 | `android-scaffold/` | マルチモジュール構成の Android プロジェクトの雛形を生成する |
 | `placeholder-asset/` | 仮素材（枠線画像）の PNG / SVG を生成する |
