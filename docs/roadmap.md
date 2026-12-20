@@ -11,7 +11,7 @@
 | 権限・Manifest の点検 | `AndroidManifest.xml` の権限、`exported`、`targetSdk` ごとの注意点を一覧にする | バリアントごとにマージされる Manifest（`src/<バリアント>/AndroidManifest.xml`）を考える。[マニフェストのマージ](https://developer.android.com/build/manage-manifests) |
 | 文字列・多言語の点検 | 翻訳漏れ、ハードコードされた文字列、使われていない翻訳を一覧にする | `values-<言語>` の上書きとバリアント（unused-resources の判定を参考にする）。[アプリの多言語対応](https://developer.android.com/guide/topics/resources/localization) |
 | マジックナンバーの検出 | コードに直接書かれた数値（0・1・-1 など自明なものを除く）を一覧にする | 定数の宣言・アノテーションの引数・テストを除く規則 |
-| 不適切な修飾子の検出 | `private` にできる箇所（そのファイル・クラスの中でしか使われていない宣言）など、可視性を狭められる宣言を一覧にする | 参照の解決は depgraph・stale-tests の索引を参考にする。リフレクション・DI（`@Inject`）・XML からの参照があるものは言い切らない |
+| 不適切な修飾子の検出（**完了**: `android-visibility`） | `private` にできる箇所（そのファイル・クラスの中でしか使われていない宣言）など、可視性を狭められる宣言を一覧にする | 参照の解決は名前・場所・パッケージと import で行う。リフレクション・DI（`@Inject`）・XML からの参照があるものは言い切らない。決めたこと（2026-12 に利用者と相談）: 提案は「private にできる」（`protected` → `private` を含む）。「internal にできる」は既定では出さず、`--suggest-internal` を指定し、モジュールが 2 つ以上のときだけ出す。Java は参照元としてだけ数える（Java の宣言は検出しない）。参照が見つからない宣言と、外からの参照がテストだけの宣言は、それぞれ別の区分にする。対象はトップレベルのクラス・入れ子のクラス・関数・プロパティ・`const`・`typealias`。ツール名は `android-visibility` |
 | `val` にできる `var` の検出（**完了**: `android-var-to-val`） | 再代入されていない Kotlin の `var` を一覧にする | ローカル変数とプロパティを分ける。`lateinit`・委譲・外部からの代入があるものは除く。決めたこと: private でないプロパティは「公開・代入なし」として別の区分にする、アノテーション・`open`・Realm / Room のモデルは「要確認」にする、テストの `var` は既定で対象外（テストからの代入は数える） |
 
 - どれも既存のツールと同じ要件（ネットワーク通信なし、Python 3.8 の標準ライブラリだけ、単一 HTML / CSV / JSON、読み取り専用）

@@ -1,0 +1,13 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.example.vis'
+    compileSdk 34
+}
+
+dependencies {
+    implementation project(':core')
+}

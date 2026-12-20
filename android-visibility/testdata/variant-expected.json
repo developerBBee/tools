@@ -1,0 +1,358 @@
+{
+ "withTests": {
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/androidTestDebug/java/com/example/v/DebugMenuTest.kt": [
+    "androidTestDebug",
+    "debug のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    "ビルド外"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/VisFreeOnly.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/VisFreeUser.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/VisMeter.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/VisShared.kt": [
+    "main",
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/VisOld.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/VisMeter.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    "staging のみ"
+   ],
+   "app/src/test/java/com/example/v/CrossVariantTest.kt": [
+    "test",
+    ""
+   ],
+   "app/src/test/java/com/example/v/UtilTest.kt": [
+    "test",
+    ""
+   ],
+   "app/src/testFree/java/com/example/v/FeatureGateTest.kt": [
+    "testFree",
+    "free のみ"
+   ],
+   "app/src/testFree/java/com/example/v/VisFreeTest.kt": [
+    "testFree",
+    "free のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PaidWrongTest.kt": [
+    "testPaid",
+    "paid のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PremiumTest.kt": [
+    "testPaid",
+    "paid のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/VisPaidTest.kt": [
+    "testPaid",
+    "paid のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    "paid のみ"
+   ]
+  },
+  "findings": [
+   "app/src/devRelease/java/com/example/v/Banner.kt:3 Banner unused",
+   "app/src/devRelease/java/com/example/v/Banner.kt:4 value unused",
+   "app/src/free/java/com/example/v/FeatureGate.kt:13 legacy test",
+   "app/src/free/java/com/example/v/VisFreeOnly.kt:4 VisFreeOnly unused",
+   "app/src/free/java/com/example/v/VisFreeOnly.kt:5 fromPaidTest unused",
+   "app/src/free/java/com/example/v/VisFreeUser.kt:3 VisFreeUser unused",
+   "app/src/free/java/com/example/v/VisFreeUser.kt:4 use unused",
+   "app/src/latest/java/com/example/v/LatestFeature.kt:6 LatestFeature review",
+   "app/src/latest/java/com/example/v/LatestFeature.kt:7 show unused",
+   "app/src/main/java/com/example/v/VisShared.kt:7 usedByTestFree test",
+   "app/src/main/java/com/example/v/VisShared.kt:8 inner private",
+   "app/src/old/java/com/example/v/OldScreenActivity.kt:7 OldScreenActivity review",
+   "app/src/old/java/com/example/v/OldThing.kt:7 OldThing unused",
+   "app/src/old/java/com/example/v/OldThing.kt:8 label unused",
+   "app/src/old/java/com/example/v/VisOld.kt:3 VisOld unused",
+   "app/src/old/java/com/example/v/VisOld.kt:4 legacy test",
+   "app/src/paid/java/com/example/v/VisMeter.kt:4 VisMeter unused",
+   "app/src/paid/java/com/example/v/VisMeter.kt:5 level private",
+   "app/src/paid/java/com/example/v/VisMeter.kt:7 show unused",
+   "app/src/staging/java/com/example/v/StagingBanner.kt:3 StagingBanner unused",
+   "app/src/staging/java/com/example/v/StagingBanner.kt:4 id unused",
+   "lib/src/amazon/java/com/example/lib/Store.kt:6 Store unused",
+   "lib/src/amazon/java/com/example/lib/Store.kt:7 name unused",
+   "lib/src/debug/java/com/example/lib/LibDebug.kt:3 LibDebug unused",
+   "lib/src/debug/java/com/example/lib/LibDebug.kt:4 label unused",
+   "lib/src/free/java/com/example/lib/ApiImpl.kt:3 ApiImpl unused",
+   "lib/src/google/java/com/example/lib/Store.kt:5 Store unused",
+   "lib/src/google/java/com/example/lib/Store.kt:6 name unused",
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt:3 ApiImpl unused",
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt:4 premium unused"
+  ],
+  "counts": {
+   "private": 2,
+   "test": 2,
+   "unused": 16,
+   "internal": 0,
+   "review": 1
+  },
+  "scannedFiles": 37,
+  "outsideFiles": 5,
+  "outsideFindings": 9
+ },
+ "excludeTests": {
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    "ビルド外"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/VisFreeOnly.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/VisFreeUser.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/VisMeter.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/VisShared.kt": [
+    "main",
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/VisOld.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/VisMeter.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    "staging のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    "paid のみ"
+   ]
+  },
+  "findings": [
+   "app/src/devRelease/java/com/example/v/Banner.kt:3 Banner unused",
+   "app/src/devRelease/java/com/example/v/Banner.kt:4 value unused",
+   "app/src/free/java/com/example/v/FeatureGate.kt:13 legacy test",
+   "app/src/free/java/com/example/v/VisFreeOnly.kt:4 VisFreeOnly unused",
+   "app/src/free/java/com/example/v/VisFreeOnly.kt:5 fromPaidTest unused",
+   "app/src/free/java/com/example/v/VisFreeUser.kt:3 VisFreeUser unused",
+   "app/src/free/java/com/example/v/VisFreeUser.kt:4 use unused",
+   "app/src/latest/java/com/example/v/LatestFeature.kt:6 LatestFeature review",
+   "app/src/latest/java/com/example/v/LatestFeature.kt:7 show unused",
+   "app/src/main/java/com/example/v/VisShared.kt:7 usedByTestFree test",
+   "app/src/main/java/com/example/v/VisShared.kt:8 inner private",
+   "app/src/old/java/com/example/v/OldScreenActivity.kt:7 OldScreenActivity review",
+   "app/src/old/java/com/example/v/OldThing.kt:7 OldThing unused",
+   "app/src/old/java/com/example/v/OldThing.kt:8 label unused",
+   "app/src/old/java/com/example/v/VisOld.kt:3 VisOld unused",
+   "app/src/old/java/com/example/v/VisOld.kt:4 legacy test",
+   "app/src/paid/java/com/example/v/VisMeter.kt:4 VisMeter unused",
+   "app/src/paid/java/com/example/v/VisMeter.kt:5 level private",
+   "app/src/paid/java/com/example/v/VisMeter.kt:7 show unused",
+   "app/src/staging/java/com/example/v/StagingBanner.kt:3 StagingBanner unused",
+   "app/src/staging/java/com/example/v/StagingBanner.kt:4 id unused",
+   "lib/src/amazon/java/com/example/lib/Store.kt:6 Store unused",
+   "lib/src/amazon/java/com/example/lib/Store.kt:7 name unused",
+   "lib/src/debug/java/com/example/lib/LibDebug.kt:3 LibDebug unused",
+   "lib/src/debug/java/com/example/lib/LibDebug.kt:4 label unused",
+   "lib/src/free/java/com/example/lib/ApiImpl.kt:3 ApiImpl unused",
+   "lib/src/google/java/com/example/lib/Store.kt:5 Store unused",
+   "lib/src/google/java/com/example/lib/Store.kt:6 name unused",
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt:3 ApiImpl unused",
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt:4 premium unused"
+  ],
+  "counts": {
+   "private": 2,
+   "test": 2,
+   "unused": 16,
+   "internal": 0,
+   "review": 1
+  },
+  "scannedFiles": 29,
+  "outsideFiles": 5,
+  "outsideFindings": 9
+ }
+}
