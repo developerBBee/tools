@@ -1,6 +1,6 @@
 # android-run-all
 
-このリポジトリの解析ツールを、1 つの Android プロジェクトに対して**まとめて実行**するツールです。結果は、このリポジトリの `output/` に、プロジェクト名と実行日時ごとにまとめて出力します。各レポートへのリンクをまとめた `index.html` も作ります。
+このリポジトリの解析ツールを、1 つの Android プロジェクトに対して**まとめて実行**するツールです。結果は、このリポジトリの `output/` に、プロジェクト名と実行日時ごとにまとめて出力します。各レポートへのリンクをまとめた `index.html` と、最後に [`android-report`](../android-report/) で印刷・PDF 向けのレポート `report.html` も作ります。
 
 - **Python 3.8 以上の標準ライブラリ**だけで動きます（pip install やビルドは不要です）
 - **ネットワーク通信をしません**。各ツールは、このリポジトリにあるスクリプトをそのまま子プロセスで実行します
@@ -30,6 +30,7 @@ output/
     <実行日時>/                  … YYYYMMDD-HHMMSS（同じ秒に実行した場合は -2, -3 … を付けます）
       index.html                 … 各レポートへのリンクと、成功・失敗の一覧
       summary.json               … 実行したコマンド・終了コード・所要時間・出力ファイル
+      report.html                … 印刷・PDF 向けのレポート（android-report。report.json・report-items.csv・report.log も）
       code-metrics/              … code-metrics.html, code-metrics.json, functions.csv, files.csv, run.log
       deprecation-scan/          … deprecation-report.html, deprecation.json, deprecation.csv, run.log
       var-to-val/                … var-to-val.html, var-to-val.json, var-to-val.csv, run.log
@@ -63,6 +64,10 @@ output/
 
 `android-scaffold` と `placeholder-asset` は解析ツールではないため、実行しません。
 
+### 印刷・PDF 向けのレポート
+
+すべてのツールの実行が終わったら、`android-report/report.py` で、全体の要約・改善項目の一覧（決まった規則で優先度を付けたもの）・ホットスポットの上位をまとめた `report.html` を作り、`index.html` の先頭からリンクします。同じプロジェクトの前回の結果があれば、前回との増減も載せます（`--no-compare` を付けたときは比べません）。作らない場合は `--no-report` を付けてください。レポートの作成に失敗したときは `report.log` に詳細を残し、終了コードを 1 にします。内容と規則は [`android-report` の README](../android-report/README.md) を見てください。
+
 ### 前回の結果との比較
 
 同じプロジェクト名の前回以前の実行結果があれば、いちばん新しいものの JSON を、次のツールの `--compare` に自動で渡します。改善の進み具合をレポートで確認できます。比較しない場合は `--no-compare` を付けてください。
@@ -85,12 +90,13 @@ output/
 | `-y, --yes` | 確認せずに進めます。`--variant` を省略したときは、一覧から選ばずに既定のバリアントを使います |
 | `--title TITLE` | 各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名） |
 | `--args TOOL=ARGS` | 特定のツールに追加で渡す引数です。複数指定できます（例: `--args 'hotspots=--since all --anonymize-authors'`、`--args 'stale-tests=--git'`）。`--args` で `mermaid` に `--variant` を渡した場合は、バリアントの選択をしません |
-| `--no-compare` | 前回の結果との比較をしません |
+| `--no-compare` | 前回の結果との比較をしません（レポートの前回との比較もしません） |
+| `--no-report` | 印刷・PDF 向けのレポート（`report.html`）を作りません |
 | `-n, --dry-run` | 実行するコマンドを表示するだけで、実行しません（何も書き込みません） |
 | `--list-tools` | 実行できるツールの一覧を表示して終了します |
 | `-q` | 進捗の表示を抑制します |
 
-終了コードは、すべて成功（またはスキップ）なら 0、失敗したツールがあれば 1、引数の誤りなどで実行できなければ 2 です。1 つのツールが失敗しても、残りのツールは実行します。
+終了コードは、すべて成功（またはスキップ）なら 0、失敗したツールがあるかレポートの作成に失敗したら 1、引数の誤りなどで実行できなければ 2 です。1 つのツールが失敗しても、残りのツールは実行します。
 
 ## 制限事項
 

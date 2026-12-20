@@ -50,6 +50,7 @@ python3 android-run-all/run_all.py <サンプル> -y --output-root <scratchpad>/
 ### run-all
 
 - 新しいツールは `android-run-all/run_all.py` の `TOOLS` に追加する（`exclude_tests`・`variant`・`compare` などの設定）
+- run-all の結果を集計する `android-report` は、各ツールの JSON の形に依存する。ツールの JSON（区分の名前・`variants` の「ビルド外」・`meta.counts` など）を変えたら、`android-report/test_report.py` も通す。report の件数は各ツールの合計と一致することをテストで確かめている（`check_consistency`）
 - run-all のテストで、特定のツールを「対応していないツールの例」として名指ししない（そのツールを改修したときに壊れる）。`TOOLS` の設定から選ぶ
 
 ### テスト

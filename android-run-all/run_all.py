@@ -11,6 +11,7 @@ android-run-all: このリポジトリの解析ツールを、1 つの Android �
 - android-code-metrics を先に実行し、その JSON を android-hotspots に渡す
 - 同じプロジェクトの前回の結果があれば、android-code-metrics・android-deprecation-scan・
   android-var-to-val・android-visibility の --compare に自動で渡す（--no-compare で無効）
+- 最後に android-report で、印刷・PDF 向けのレポート（report.html）を作る（--no-report で作らない）
 - ビルドバリアント（--variant）を受け付けるツール（今は android-mermaid）に渡す。
   --variant を省略すると、対象プロジェクトの build.gradle から見つけたバリアントの一覧を表示して
   選ばせる（-y を付けたとき・端末から実行していないときは、最初の debug のバリアントを使う）
@@ -127,6 +128,8 @@ TOOLS = [
     },
 ]
 TOOL_KEYS = [t["key"] for t in TOOLS]
+REPORT_SCRIPT = os.path.join(REPO_ROOT, "android-report", "report.py")
+REPORT_FILES = [("-o", "report.html"), ("--json", "report.json"), ("--csv", "report-items.csv")]
 
 
 def parse_tool_list(value, option):
@@ -335,9 +338,44 @@ main{max-width:1000px;margin:0 auto;padding:24px}h1{font-size:22px;margin:0 0 4p
 """
 
 
+def run_report(run_dir, no_compare):
+    """android-report でレポートを作る。summary.json に書く情報を返す。"""
+    cmd = [sys.executable, REPORT_SCRIPT, run_dir, "-q"]
+    for opt, name in REPORT_FILES:
+        cmd += [opt, os.path.join(run_dir, name)]
+    if no_compare:
+        cmd.append("--no-compare")
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        code, output = proc.returncode, proc.stdout.decode("utf-8", "replace")
+    except OSError as ex:
+        code, output = -1, str(ex)
+    with open(os.path.join(run_dir, "report.log"), "w", encoding="utf-8") as f:
+        f.write(output)
+    files = [name for _opt, name in REPORT_FILES if os.path.isfile(os.path.join(run_dir, name))]
+    entry = {"status": "ok" if code == 0 else "failed", "returncode": code, "command": cmd, "files": files}
+    if code != 0:
+        entry["note"] = tail(output, 5)
+    return entry
+
+
 def write_index(run_dir, summary):
     e = html.escape
     rows = []
+    rep = summary.get("report")
+    if rep:
+        if rep["status"] == "ok" and "report.html" in rep["files"]:
+            others = "".join('<li><a href="%s">%s</a></li>' % (e(f), e(f))
+                             for f in rep["files"] + ["report.log"] if f != "report.html")
+            rows.append('<section class="card"><div class="head"><h2>印刷・PDF 向けのレポート</h2>'
+                        '<span class="tool">android-report</span><span class="badge ok">成功</span></div>'
+                        '<p class="scope">全体の要約・改善項目の一覧・ホットスポットの上位。ブラウザの印刷で PDF に保存できます。</p>'
+                        '<a class="main" href="report.html">レポートを開く</a><ul class="files">%s</ul></section>' % others)
+        else:
+            rows.append('<section class="card"><div class="head"><h2>印刷・PDF 向けのレポート</h2>'
+                        '<span class="tool">android-report</span><span class="badge failed">失敗</span></div>'
+                        '<ul class="files"><li><a href="report.log">report.log</a></li></ul>'
+                        '<p class="note">%s</p></section>' % e(rep.get("note") or ""))
     for t in summary["tools"]:
         st = t["status"]
         parts = ['<section class="card"><div class="head"><h2>%s</h2><span class="tool">%s</span>'
@@ -408,6 +446,8 @@ def main(argv=None):
     ap.add_argument("-y", "--yes", action="store_true", help="確認せずに進める（バリアントは既定のものを使う）")
     ap.add_argument("--args", metavar="TOOL=ARGS", action="append",
                     help="特定のツールに追加で渡す引数。例: --args 'hotspots=--since all'。複数指定可")
+    ap.add_argument("--no-report", action="store_true",
+                    help="印刷・PDF 向けのレポート（android-report の report.html）を作らない")
     ap.add_argument("--no-compare", action="store_true",
                     help="前回の結果との比較（code-metrics / deprecation-scan / var-to-val / visibility の --compare）をしない")
     ap.add_argument("-n", "--dry-run", action="store_true", help="実行するコマンドを表示するだけで、実行しない")
@@ -520,10 +560,22 @@ def main(argv=None):
         "seconds": round(time.time() - start_all, 2),
         "tools": results,
     }
-    with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as f:
+    summary_path = os.path.join(run_dir, "summary.json")
+    with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
+    if not args.no_report:
+        log("レポート（android-report）を作成中...")
+        summary["report"] = run_report(run_dir, args.no_compare)
+        if summary["report"]["status"] == "ok":
+            log("レポート: %s" % os.path.join(run_dir, "report.html"))
+        else:
+            log("レポートの作成に失敗しました。詳細: %s" % os.path.join(run_dir, "report.log"))
+        with open(summary_path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, ensure_ascii=False, indent=2)
     index = write_index(run_dir, summary)
     failed = [r["key"] for r in results if r["status"] == "failed"]
+    if summary.get("report", {}).get("status") == "failed":
+        failed.append("report")
     log("")
     log("完了: 成功 %d / 失敗 %d / スキップ %d" % (
         sum(r["status"] == "ok" for r in results), len(failed), sum(r["status"] == "skipped" for r in results)))

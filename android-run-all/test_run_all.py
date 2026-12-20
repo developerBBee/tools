@@ -70,6 +70,12 @@ class RunAllTest(unittest.TestCase):
         hot = next(t for t in summary["tools"] if t["key"] == "hotspots")
         self.assertIn("--metrics", hot["command"])
         self.assertNotIn("--compare", next(t for t in summary["tools"] if t["key"] == "code-metrics")["command"])
+        # 最後に android-report で印刷向けのレポートを作り、index.html からリンクする
+        self.assertEqual(summary["report"]["status"], "ok")
+        self.assertEqual(summary["report"]["files"], ["report.html", "report.json", "report-items.csv"])
+        self.assertTrue(os.path.isfile(os.path.join(run_dir, "report.log")))
+        with open(os.path.join(run_dir, "index.html"), encoding="utf-8") as f:
+            self.assertIn('href="report.html"', f.read())
 
     def test_02_compare_with_previous(self):
         code, _ = quiet_main([self.project, "--output-root", self.out, "-q",
@@ -88,6 +94,30 @@ class RunAllTest(unittest.TestCase):
         with open(os.path.join(self.out, "android", self.runs("android")[-1], "summary.json"), encoding="utf-8") as f:
             summary = json.load(f)
         self.assertNotIn("--compare", summary["tools"][0]["command"])
+
+    def test_no_report(self):
+        code, _ = quiet_main([self.project, "--output-root", self.out, "-q", "--name", "NoReport",
+                              "--only", "code-metrics", "--no-report"])
+        self.assertEqual(code, 0)
+        run_dir = os.path.join(self.out, "NoReport", self.runs("NoReport")[-1])
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "report.html")))
+        with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
+            self.assertNotIn("report", json.load(f))
+
+    def test_report_failure_exit_code(self):
+        saved = run_all.REPORT_SCRIPT
+        run_all.REPORT_SCRIPT = os.path.join(self.tmp, "no-such-report.py")
+        try:
+            code, _ = quiet_main([self.project, "--output-root", self.out, "-q", "--name", "BadReport",
+                                  "--only", "code-metrics"])
+        finally:
+            run_all.REPORT_SCRIPT = saved
+        self.assertEqual(code, 1)
+        run_dir = os.path.join(self.out, "BadReport", self.runs("BadReport")[-1])
+        with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["report"]["status"], "failed")
+        with open(os.path.join(run_dir, "index.html"), encoding="utf-8") as f:
+            self.assertIn("report.log", f.read())
 
     def test_non_git_skips_hotspots_and_failure_exit_code(self):
         nogit = os.path.join(self.tmp, "nogit")
