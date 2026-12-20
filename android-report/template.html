@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__ - 静的解析レポート</title>
+<style>
+/* A4 縦に印刷する想定。外部のフォント・画像は読み込まない */
+@page { size: A4 portrait; margin: 14mm 12mm 16mm; }
+:root { --ink: #1a1a1a; --sub: #555; --line: #bbb; --soft: #f3f3f3;
+        --high: #9b1c1c; --medium: #8a5a00; --low: #3c5a78; --good: #1f6b3a; --bad: #9b1c1c; }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; background: #d9d9d9; color: var(--ink);
+       font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", sans-serif;
+       font-size: 10pt; line-height: 1.55; }
+.page { width: 210mm; min-height: 297mm; margin: 12px auto; padding: 14mm 12mm 16mm; background: #fff;
+        box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+h1 { font-size: 22pt; margin: 2mm 0 6mm; line-height: 1.25; word-break: break-all; }
+h2 { font-size: 14pt; margin: 8mm 0 3mm; padding-bottom: 1.5mm; border-bottom: 2px solid var(--ink); }
+.page > h2:first-child { margin-top: 0; }
+h3 { font-size: 11pt; margin: 6mm 0 2mm; }
+.kicker { margin: 0; color: var(--sub); letter-spacing: .1em; font-size: 9pt; }
+.info { display: grid; grid-template-columns: 22mm 1fr; gap: 1mm 4mm; margin: 0 0 6mm; font-size: 9pt; }
+.info dt { color: var(--sub); }
+.info dd { margin: 0; word-break: break-all; }
+.pricount { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; margin: 0 0 4mm; }
+.pc { border: 1.5px solid var(--line); border-radius: 2mm; padding: 3mm 4mm; display: grid;
+      grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 3mm; align-items: center; }
+.pc .mark { grid-row: 1 / 3; font-size: 18pt; }
+.pc .n { font-size: 18pt; font-weight: bold; line-height: 1.1; }
+.pc .l { font-size: 8.5pt; color: var(--sub); }
+.pc.high { border-color: var(--high); border-width: 2.5px; } .pc.high .mark { color: var(--high); }
+.pc.medium { border-color: var(--medium); border-style: dashed; border-width: 2px; } .pc.medium .mark { color: var(--medium); }
+.pc.low .mark { color: var(--low); }
+table { width: 100%; border-collapse: collapse; margin: 0 0 3mm; }
+thead { display: table-header-group; }
+tr { page-break-inside: avoid; break-inside: avoid; }
+th, td { border: 1px solid var(--line); padding: 1.2mm 2mm; vertical-align: top; text-align: left; }
+thead th { background: var(--soft); font-size: 8.5pt; font-weight: bold; white-space: nowrap; }
+td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.unit { color: var(--sub); font-size: 8pt; margin-left: 1mm; }
+.metrics th.grp { width: 22mm; font-weight: bold; background: #fafafa; }
+.delta { white-space: nowrap; font-size: 9pt; }
+td.delta { text-align: right; }
+.delta.good { color: var(--good); } .delta.bad { color: var(--bad); font-weight: bold; }
+.items td { font-size: 9pt; }
+.items .pcell { width: 22mm; }
+.pri { display: inline-block; font-weight: bold; white-space: nowrap; }
+.pri.high { color: var(--high); } .pri.medium { color: var(--medium); } .pri.low { color: var(--low); }
+tr.high td:first-child { border-left: 4px solid var(--high); }
+tr.medium td:first-child { border-left: 4px dashed var(--medium); }
+tr.low td:first-child { border-left: 4px dotted var(--low); }
+.boost { display: block; font-size: 7.5pt; color: var(--sub); }
+.ilabel { font-weight: bold; }
+.isrc { font-size: 8pt; color: var(--sub); }
+ul.files { margin: 0; padding-left: 4mm; }
+ul.files li { word-break: break-all; }
+code { font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 8.5pt; }
+.fc { color: var(--sub); font-size: 8pt; }
+.hot { font-size: 7pt; border: 1px solid var(--ink); padding: 0 .8mm; border-radius: 1mm; }
+.var { font-size: 7.5pt; color: var(--sub); border: 1px solid var(--line); padding: 0 .8mm; border-radius: 1mm; }
+.more { margin: .5mm 0 0; font-size: 8pt; color: var(--sub); }
+.hint { margin: 1mm 0 0; font-size: 8.5pt; }
+.lead { margin: 0 0 3mm; font-size: 9pt; }
+.legend { margin: 0 0 3mm; font-size: 8pt; color: var(--sub); }
+.notes { margin: 2mm 0 0; padding-left: 5mm; font-size: 8.5pt; color: var(--sub); }
+.empty { padding: 4mm; border: 1px dashed var(--line); color: var(--sub); }
+.hstable td { font-size: 9pt; }
+.hstable td code { word-break: break-all; }
+@media print {
+  body { background: #fff; }
+  .page { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+  .page + .page { page-break-before: always; break-before: page; }
+}
+</style>
+</head>
+<body>
+<!--__BODY__-->
+</body>
+</html>

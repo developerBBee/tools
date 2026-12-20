@@ -1,0 +1,158 @@
+{
+  "items": [
+    {
+      "id": "deprecation.async-task",
+      "priority": "high",
+      "basePriority": "medium",
+      "count": 2,
+      "files": [
+        "app/src/main/java/com/example/report/MainActivity.kt"
+      ]
+    },
+    {
+      "id": "deprecation.viewmodel-providers",
+      "priority": "high",
+      "basePriority": "high",
+      "count": 2,
+      "files": [
+        "app/src/main/java/com/example/report/MainActivity.kt"
+      ]
+    },
+    {
+      "id": "code-metrics.classLines",
+      "priority": "high",
+      "basePriority": "medium",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/MainActivity.kt"
+      ]
+    },
+    {
+      "id": "code-metrics.complexity",
+      "priority": "high",
+      "basePriority": "medium",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/MainActivity.kt"
+      ]
+    },
+    {
+      "id": "code-metrics.functionLines",
+      "priority": "high",
+      "basePriority": "medium",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/MainActivity.kt"
+      ]
+    },
+    {
+      "id": "depgraph.cycles",
+      "priority": "high",
+      "basePriority": "high",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/Cache.kt",
+        "app/src/main/java/com/example/report/Repo.kt"
+      ]
+    },
+    {
+      "id": "stale-tests.broken",
+      "priority": "high",
+      "basePriority": "high",
+      "count": 1,
+      "files": [
+        "app/src/test/java/com/example/report/BrokenTest.kt"
+      ]
+    },
+    {
+      "id": "visibility.unused",
+      "priority": "medium",
+      "basePriority": "medium",
+      "count": 2,
+      "files": [
+        "app/src/main/java/com/example/report/Unused.kt"
+      ]
+    },
+    {
+      "id": "unused-resources.unused",
+      "priority": "medium",
+      "basePriority": "medium",
+      "count": 1,
+      "files": [
+        "app/src/main/res/values/strings.xml"
+      ]
+    },
+    {
+      "id": "visibility.private",
+      "priority": "medium",
+      "basePriority": "low",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/MainActivity.kt"
+      ]
+    },
+    {
+      "id": "code-metrics.java",
+      "priority": "low",
+      "basePriority": "low",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/Legacy.java"
+      ]
+    },
+    {
+      "id": "code-metrics.nesting",
+      "priority": "low",
+      "basePriority": "low",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/Deep.kt"
+      ]
+    },
+    {
+      "id": "code-metrics.params",
+      "priority": "low",
+      "basePriority": "low",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/Legacy.java"
+      ]
+    },
+    {
+      "id": "var-to-val.val",
+      "priority": "low",
+      "basePriority": "low",
+      "count": 1,
+      "files": [
+        "app/src/main/java/com/example/report/Repo.kt"
+      ]
+    }
+  ],
+  "metrics": {
+    "files": 6,
+    "codeLines": 78,
+    "javaRatio": 7.7,
+    "avgComplexity": 3.44,
+    "overFunctions": 3,
+    "deprecationHigh": 2,
+    "deprecationAll": 4,
+    "testFiles": 2,
+    "brokenTests": 1,
+    "suspectTests": 0,
+    "cycles": 1,
+    "unusedResources": 1,
+    "varToVal": 1,
+    "visibility": 1,
+    "unusedDeclarations": 2
+  },
+  "hotspots": [
+    "app/src/main/java/com/example/report/MainActivity.kt",
+    "app/src/main/java/com/example/report/Deep.kt",
+    "app/src/main/java/com/example/report/Repo.kt",
+    "app/src/main/java/com/example/report/Cache.kt",
+    "app/src/main/java/com/example/report/Legacy.java",
+    "app/src/main/java/com/example/report/Unused.kt",
+    "app/src/test/java/com/example/report/BrokenTest.kt",
+    "app/src/test/java/com/example/report/RepoTest.kt"
+  ]
+}
