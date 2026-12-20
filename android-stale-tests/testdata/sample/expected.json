@@ -118,6 +118,15 @@
     "missing-dependency"
    ]
   },
+  "app/src/test/java/com/example/app/user/UserRepositoryArgsTest.kt": {
+   "status": "broken",
+   "kind": "test",
+   "tests": 2,
+   "rules": [
+    "argument-mismatch",
+    "argument-mismatch-instance"
+   ]
+  },
   "app/src/test/java/com/example/app/user/UserRepositoryLegacyTest.kt": {
    "status": "broken",
    "kind": "test",

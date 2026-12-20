@@ -67,6 +67,17 @@ class SampleTest(unittest.TestCase):
         lines = {x["rule"]: (x["line"], x["code"]) for x in self.files[p]["findings"]}
         self.assertEqual(lines["unresolved-import"], (5, "import com.example.app.user.cache.UserCache"))
 
+    def test_argument_mismatch_details(self):
+        p = "app/src/test/java/com/example/app/user/UserRepositoryArgsTest.kt"
+        got = [(x["line"], x["rule"], x["msg"]) for x in self.files[p]["findings"]]
+        self.assertEqual(got, [
+            (15, "argument-mismatch", "User(...): 引数 3 個の呼び出しが宣言に合いません（宣言: User(id, name)）"),
+            (17, "argument-mismatch", "User(...): 名前付き引数 userName が宣言にありません（宣言: User(id, name)）"),
+            (22, "argument-mismatch", "UserRepository.create(...): 引数 0 個の呼び出しが宣言に合いません（宣言: create(api)）"),
+            (16, "argument-mismatch-instance", "repository.loadUser(...)（UserRepository）: 名前付き引数 force が"
+                                               "宣言にありません（宣言: loadUser(id)）"),
+        ])
+
     def test_dependency_in_other_source_set(self):
         p = "app/src/androidTest/java/com/example/app/MockInAndroidTest.kt"
         self.assertTrue(any("test 用の依存関係にしかありません" in m for m in self.msgs(p, "missing-dependency")))
@@ -493,6 +504,153 @@ class ScenarioTest(unittest.TestCase):
         msgs = [x["msg"] for x in files["RepoTest.kt"]["findings"] if x["rule"] == "missing-member"]
         self.assertEqual(len(msgs), 1)
         self.assertIn("gone", msgs[0])
+
+    ARG_MAIN = {
+        "app/src/main/java/com/acme/app/Model.kt": (
+            "package com.acme.app\n\n"
+            "data class User(val id: Int, val name: String = \"\", val tags: List<String> = emptyList())\n"
+            "open class Base(val x: Int) { fun baseCall(a: Int) {} }\n"
+            "class Store(private val repo: Repo, val cache: Map<String, Int> = mapOf()) : Base(1) {\n"
+            "    constructor(repo: Repo, a: Int, b: Int) : this(repo)\n"
+            "    fun load(id: Int, force: Boolean = false): User = User(id)\n"
+            "    fun load(name: String, block: (User) -> Unit) {}\n"
+            "    fun many(vararg ids: Int) {}\n"
+            "    fun withLambda(onDone: () -> Unit) {}\n"
+            "    val callback: (Int) -> Unit = {}\n"
+            "    companion object { fun create(repo: Repo): Store = Store(repo) }\n"
+            "    class Inner(val v: Int)\n"
+            "}\n"
+            "object Config { fun setUp(env: String, debug: Boolean) {} }\n"
+            "class Factory(val a: Int) { companion object { operator fun invoke(): Factory = Factory(1) } }\n"
+            "fun formatUser(user: User, upper: Boolean = false): String = user.name\n"
+            "fun pair(a: (Int, Int) -> Unit = { x, y -> }, b: Int = 0) {}\n"
+            "open class Widget(ctx: Any) : android.view.View(ctx) { fun draw(x: Int) {} }\n"),
+        "app/src/main/java/com/acme/app/Calc.java": (
+            "package com.acme.app;\n\npublic class Calc {\n"
+            "    public Calc(int base) {}\n    public Calc(int base, String name) { this(base); }\n"
+            "    public int add(int a, int b) { return a + b; }\n"
+            "    public int add(int a, int b, int c) { return a + b + c; }\n"
+            "    public static int max(int... xs) { return 0; }\n"
+            "    public void listen(Runnable r) {}\n"
+            "    public void named(@Named(\"x, y\") String s, int b) {}\n}\n"),
+    }
+
+    def test_argument_mismatch_not_reported_for_valid_calls(self):
+        files = dict(self.ARG_MAIN)
+        files["app/src/test/java/com/acme/app/StoreTest.kt"] = (
+            "package com.acme.app\n\nimport org.junit.jupiter.api.Test\n\n"
+            "class FakeStore(repo: Repo) : Store(repo) {\n    fun extra() {}\n}\n\n"
+            "class StoreTest {\n"
+            "    private val store: Store = Store(\n        Repo(),\n        mapOf(\"a, b\" to 1)\n    )\n"
+            "    private val w: Widget = Widget(1)\n"
+            "    @Test fun a() {\n"
+            "        Store(Repo(), 1, 2); Store(repo = Repo(), cache = mapOf())\n"
+            "        User(1); User(1, \"a, b\"); User(id = 1, tags = listOf(\"x\")); User(1).copy(name = \"x\")\n"
+            "        store.load(1); store.load(1, true); store.load(\"n\") { }; store.load(id = 1, force = false,)\n"
+            "        store.load(if (1 < 2) 1 else 2); store.load(mapOf<String, Int>().size)\n"
+            "        store.load(1)\n        {\n        }\n"
+            "        store.many(); store.many(1, 2, 3); store.withLambda { }; store.baseCall(1); store.callback(1)\n"
+            "        Store.create(Repo()); Config.setUp(\"dev\", true); Store.Inner(1); Factory()\n"
+            "        formatUser(User(1)); formatUser(User(1), upper = true); pair(); pair({ a, b -> }, 1)\n"
+            "        Calc(1).add(1, 2); Calc(1, \"x\"); Calc.max(1, 2, 3); Calc(1).listen { }; Calc(1).named(\"a\", 1)\n"
+            "        w.draw()\n"
+            "        val local = { x: Int -> x }\n        local(1)\n"
+            "        object : Base(1) {}\n"
+            "    }\n}\n")
+        files["app/src/test/java/com/acme/app/CalcTest.java"] = (
+            "package com.acme.app;\n\nimport org.junit.jupiter.api.Test;\n\n"
+            "public class CalcTest {\n    @Test public void a() {\n"
+            "        Calc c = new Calc(1);\n        c.add(1, 2);\n        new Calc(1, \"x, y\");\n"
+            "        Calc.max();\n        new User(1, \"x\", null);\n        new Store(null);\n    }\n}\n")
+        files = self.run_scan(files)
+        self.assertEqual(files["StoreTest.kt"]["findings"], [])
+        self.assertEqual(files["CalcTest.java"]["findings"], [])
+
+    def test_argument_mismatch_reported(self):
+        files = dict(self.ARG_MAIN)
+        files["app/src/test/java/com/acme/app/StoreTest.kt"] = (
+            "package com.acme.app\n\nimport org.junit.jupiter.api.Test\n\n"
+            "class StoreTest {\n"
+            "    private val store: Store = Store(Repo())\n"
+            "    @Test fun a() {\n"
+            "        Store()\n"
+            "        User(); User(1, \"a\", listOf(), 3); User(userId = 1)\n"
+            "        store.load(); store.load(1, true, 3); store.baseCall(); store.withLambda(1) { }\n"
+            "        Store.create(); Config.setUp(\"dev\"); Store.Inner()\n"
+            "        formatUser(); formatUser(User(1), lower = true)\n"
+            "        Calc(); Calc(1).add(1)\n"
+            "    }\n}\n")
+        files["app/src/test/java/com/acme/app/CalcTest.java"] = (
+            "package com.acme.app;\n\nimport org.junit.jupiter.api.Test;\n\n"
+            "public class CalcTest {\n    @Test public void a() {\n"
+            "        Calc c = new Calc(1);\n        c.add(1);\n        new Calc();\n        new User();\n    }\n}\n")
+        files = self.run_scan(files)
+        got = sorted((x["rule"], x["msg"].split(":")[0]) for x in files["StoreTest.kt"]["findings"])
+        A, I = "argument-mismatch", "argument-mismatch-instance"
+        self.assertEqual(got, sorted([
+            (A, "Store(...)"), (A, "User(...)"), (A, "User(...)"), (A, "User(...)"),
+            (I, "store.load(...)（Store）"), (I, "store.load(...)（Store）"), (I, "store.baseCall(...)（Store）"),
+            (I, "store.withLambda(...)（Store）"),
+            (A, "Store.create(...)"), (A, "Config.setUp(...)"), (A, "Store.Inner(...)"),
+            (A, "formatUser(...)"), (A, "formatUser(...)"), (A, "Calc(...)"), (A, "Calc(...).add(...)")]))
+        msgs = [x["msg"] for x in files["StoreTest.kt"]["findings"]]
+        self.assertIn("User(...): 名前付き引数 userId が宣言にありません（宣言: User(id, name = …, tags = …)）", msgs)
+        self.assertIn("formatUser(...): 名前付き引数 lower が宣言にありません（宣言: formatUser(user, upper = …)）", msgs)
+        self.assertIn("Store(...): 引数 0 個の呼び出しが宣言に合いません（宣言: Store(repo, cache = …) / "
+                      "Store(repo, a, b)）", msgs)
+        self.assertEqual(len(msgs), 15)
+        self.assertEqual(files["StoreTest.kt"]["status"], "broken")
+        java = sorted((x["rule"], x["msg"].split(":")[0]) for x in files["CalcTest.java"]["findings"])
+        self.assertEqual(java, [(A, "Calc(...)"), (A, "User(...)"), (I, "c.add(...)（Calc）")])
+
+    def test_argument_mismatch_only_in_one_flavor(self):
+        # free と paid で引数の違う Store がある → src/test の Store(1) は paid でだけ合わない
+        files = self.run_scan({
+            "app/build.gradle": "plugins { id 'com.android.application' }\n"
+                                "android { namespace 'com.acme.app'\n  flavorDimensions 'tier'\n"
+                                "  productFlavors { free { dimension 'tier' }\n paid { dimension 'tier' } } }\n"
+                                "dependencies { testImplementation 'junit:junit:4.13.2' }\n",
+            "app/src/free/java/com/acme/app/Store.kt": "package com.acme.app\n\nclass Store(val a: Int)\n",
+            "app/src/paid/java/com/acme/app/Store.kt": "package com.acme.app\n\nclass Store(val a: Int, val b: Int)\n",
+            "app/src/test/java/com/acme/app/StoreTest.kt": (
+                "package com.acme.app\n\nimport org.junit.Test\n\nclass StoreTest { @Test fun a() { Store(1) } }\n"),
+            "app/src/testPaid/java/com/acme/app/PaidStoreTest.kt": (
+                "package com.acme.app\n\nimport org.junit.Test\n\nclass PaidStoreTest { @Test fun a() { Store(1, 2) } }\n")})
+        x = [x for x in files["StoreTest.kt"]["findings"] if x["rule"] == "argument-mismatch"]
+        self.assertEqual(len(x), 1)
+        self.assertEqual(x[0]["inLabel"], "paid")
+        self.assertIn("（paid のバリアントで発生）", x[0]["msg"])
+        self.assertEqual(files["PaidStoreTest.kt"]["findings"], [])
+
+
+class ArgumentParseTest(unittest.TestCase):
+    def test_parse_params(self):
+        self.assertEqual(st.parse_params("@Ann(\"x\") val a: Map<String, Int> = mapOf(), vararg b: Int, "
+                                         "c: (Int, Int) -> Unit = { x, y -> }", True),
+                         [("a", True, False), ("b", False, True), ("c", True, False)])
+        self.assertEqual(st.parse_params("final java.util.Map<String, Integer> m, String... rest", False),
+                         [("m", False, False), ("rest", False, True)])
+        self.assertIsNone(st.parse_params("1, 2", False))
+        self.assertEqual(st.parse_params("", True), [])
+
+    def test_sig_accepts(self):
+        sig = st.Sig([("a", False, False), ("b", True, False), ("f", False, False)], True)
+        self.assertTrue(st.sig_accepts(sig, 1, [], True))          # f(1) { }
+        self.assertTrue(st.sig_accepts(sig, 2, ["f"], False))
+        self.assertFalse(st.sig_accepts(sig, 1, [], False))        # f が足りない
+        self.assertFalse(st.sig_accepts(sig, 1, ["a"], True))      # a に 2 回
+        self.assertFalse(st.sig_accepts(sig, 3, [], True))
+        java = st.Sig([("xs", False, True)], False)
+        self.assertTrue(st.sig_accepts(java, 0, [], False))
+        self.assertTrue(st.sig_accepts(java, 5, [], False))
+        self.assertTrue(st.sig_accepts(java, 0, ["anything"], False))   # Java の宣言への名前付き引数は判定しない
+
+    def test_parse_call(self):
+        body = 'f(a, b = 1) { }\ng(*xs)\nh(1)\n{ }\nk(a < b, c)'
+        self.assertEqual(st.parse_call(body, 1, True), (1, ["b"], True))
+        self.assertIsNone(st.parse_call(body, body.index("g(") + 1, True))
+        self.assertIsNone(st.parse_call(body, body.index("h(") + 1, True))
+        self.assertEqual(st.parse_call(body, body.index("k(") + 1, True), (2, [], False))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ android-stale-tests: Android プロジェクトの test / androidTest ソース�
 - 主な検出内容
   - プロジェクト内に存在しないクラス・関数・パッケージの import
   - 存在しないメンバー（Foo.bar / mock した変数の repo.load() など）、見つからないクラス名
+  - 引数の数・名前付き引数の名前が宣言に合わない呼び出し（Foo(...) / Foo.bar(...) / repo.load(...) など）
   - 存在しないリソース（R.string.x）、レイアウトがない ViewBinding
   - 参照できないクラス（別モジュールのテストや別のテストソースセットにしかない）
   - AndroidX 移行済みなのに残っている android.support、Kotlin synthetics、android.test の古い API
@@ -69,12 +70,18 @@ RULES = OrderedDict([
                            "ViewBinding のレイアウトや、Safe Args の遷移先が見つからない")),
     ("missing-member", ("error", "存在しないメンバー",
                         "Foo.bar のように、プロジェクト内のクラス・object・companion・enum に存在しないメンバーを使っている")),
+    ("argument-mismatch", ("error", "引数が合わない",
+                           "コンストラクタ・Foo.bar(...)・トップレベル関数の呼び出しの引数の数・名前付き引数の名前が、"
+                           "プロジェクト内の宣言（どのオーバーロードにも）に合わない")),
     ("support-library", ("error", "android.support の残り",
                          "AndroidX に移行済みのプロジェクトで android.support のクラスを使っている")),
     ("synthetics", ("error", "Kotlin synthetics",
                     "kotlinx.android.synthetic を使っている。kotlin-android-extensions は Kotlin 1.8 で削除された")),
     ("missing-instance-member", ("warning", "存在しないメンバー（変数経由）",
                                  "型がプロジェクト内のクラスの変数（mock した変数など）から、存在しない関数・プロパティを呼んでいる")),
+    ("argument-mismatch-instance", ("warning", "引数が合わない（変数経由）",
+                                    "型がプロジェクト内のクラスの変数（mock した変数など）からの呼び出しの引数の数・"
+                                    "名前付き引数の名前が、宣言（どのオーバーロードにも）に合わない")),
     ("unresolved-type", ("warning", "見つからないクラス名",
                          "import も同じパッケージの宣言もないクラス名を使っている（外部のワイルドカード import があるファイルは調べない）")),
     ("missing-resource", ("warning", "存在しないリソース",
@@ -244,8 +251,14 @@ def _blank(s):
     return "".join("\n" if ch == "\n" else " " for ch in s)
 
 
-def tokenize(src, kotlin):
-    """コメントと文字列・文字リテラルを空白にした本文を返す。位置は保持する。"""
+def tokenize(src, kotlin, literals=None):
+    """コメントと文字列・文字リテラルを空白にした本文を返す。位置は保持する。
+    literals: リストを渡すと、文字列・文字リテラルの (始まり, 終わり) を足す（引数の数を数えるため）。"""
+    def lit(t):
+        if literals is not None:
+            literals.append((i, i + len(t)))
+        return _blank(t)
+
     out = []
     i, n = 0, len(src)
     while i < n:
@@ -283,14 +296,14 @@ def tokenize(src, kotlin):
                     break
                 j += 1
             end = min(j + len(delim), n) if src.startswith(delim, j) else min(j, n)
-            out.append(_blank(src[i:end]))
+            out.append(lit(src[i:end]))
             i = end
         elif c == "'":
             j = i + 1
             while j < n and src[j] != "'" and src[j] != "\n":
                 j += 2 if src[j] == "\\" else 1
             j = min(j + 1, n)
-            out.append(_blank(src[i:j]))
+            out.append(lit(src[i:j]))
             i = j
         else:
             out.append(c)
@@ -359,6 +372,81 @@ def strip_generics(s):
         prev = s
         s = re.sub(r"<[^<>]*>", "", s)
     return s
+
+
+GENERIC_ARGS_RE = re.compile(r"(?<=[\w?])<[\w\s,.?*:]*>")
+
+
+def match_paren(code, start):
+    """code[start] の '(' に対応する ')' の位置。見つからない・対応が崩れているときは -1。"""
+    depth = 0
+    for j in range(start, len(code)):
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                return j if c == ")" else -1
+            if depth < 0:
+                return -1
+    return -1
+
+
+def split_args(s):
+    """引数・仮引数の並びを、最上位の ',' で分ける。型引数（List<A, B>）と関数型の -> の中では分けない。
+    a < b のような比較は、< の前に空白があれば型引数とみなさない。"""
+    s = s.replace("->", "  ")
+    prev = None if "<" in s else s
+    while prev != s:
+        prev = s
+        s = GENERIC_ARGS_RE.sub(lambda m: " " * len(m.group(0)), s)
+    parts, depth, start = [], 0, 0
+    for k, ch in enumerate(s):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append((start, k))
+            start = k + 1
+    parts.append((start, len(s)))
+    return [s[a:b].strip() for a, b in parts if s[a:b].strip()]
+
+
+def _has_default(part):
+    depth = 0
+    for k, ch in enumerate(part):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "=" and depth == 0 and part[k + 1:k + 2] != "=" and part[k - 1:k] not in ("=", "!", "<", ">"):
+            return True
+    return False
+
+
+ANNOTATION_USE_RE = re.compile(r"@[\w.]+(?::[\w.]+)?(?:\s*\((?:[^()]|\([^()]*\))*\))?")
+K_PARAM_RE = re.compile(r"\s*(?:(?:vararg|noinline|crossinline|val|var|private|protected|internal|public|override|"
+                        r"open|final|lateinit)\s+)*([A-Za-z_]\w*)\s*:")
+
+
+def parse_params(s, kotlin):
+    """仮引数の並びを [(名前, 既定値があるか, vararg か)] にする。読み取れなければ None。"""
+    params = []
+    for part in split_args(s):
+        part = ANNOTATION_USE_RE.sub(" ", part)
+        if kotlin:
+            m = K_PARAM_RE.match(part)
+            if not m:
+                return None
+            params.append((m.group(1), _has_default(part), bool(re.search(r"(?<![\w$])vararg\b", part))))
+        else:
+            m = re.search(r"([A-Za-z_]\w*)\s*(?:\[\s*\]\s*)*$", part)
+            if not m or len(re.findall(r"[A-Za-z_][\w.]*", part)) < 2:
+                return None
+            params.append((m.group(1), False, "..." in part))
+    return params
 
 
 _CONT_RE = re.compile(r"[ \t\n]*(?::|,|where\b|\{|\)|by\b|extends\b|implements\b)")
@@ -498,14 +586,31 @@ def module_name(mdir):
 # ---------------------------------------------------------------------------
 # Kotlin / Java の解析
 # ---------------------------------------------------------------------------
+class Sig(object):
+    """関数・コンストラクタの引数の並び。params: (名前, 既定値があるか, vararg か) のタプル。"""
+    __slots__ = ("params", "kotlin")
+
+    def __init__(self, params, kotlin):
+        self.params = tuple(params)
+        self.kotlin = kotlin
+
+    def text(self, name):
+        return "%s(%s)" % (name, ", ".join(("vararg " if v else "") + n + (" = …" if dflt else "")
+                                           for n, dflt, v in self.params))
+
+
 class Decl(object):
     __slots__ = ("name", "fqn", "pkg", "ctx", "keyword", "kinds", "supers", "members", "nested", "outer",
-                 "line", "start", "hdr_end", "body", "end")
+                 "line", "start", "hdr_end", "body", "end", "funcs", "props", "ctors", "unknown")
 
     def __init__(self, **kw):
         self.kinds = set()
         self.supers = []
         self.members = set()
+        self.funcs = defaultdict(list)   # 関数名 → [Sig]
+        self.props = set()               # プロパティ・フィールドの名前（関数型のプロパティの呼び出しは調べない）
+        self.ctors = None                # [Sig]（None: コンストラクタを調べない）
+        self.unknown = set()             # 宣言の引数を読み取れなかった関数名
         self.nested = {}
         self.outer = None
         self.body = None
@@ -523,9 +628,11 @@ class Decl(object):
 
 class FileCtx(object):
     __slots__ = ("rel", "module", "sset", "skind", "kotlin", "text", "code", "pkg", "imports", "explicit",
-                 "wildcards", "decls", "toplevel", "lines", "mask", "outside")
+                 "wildcards", "decls", "toplevel", "lines", "mask", "outside", "topfuncs", "literals")
 
     def __init__(self, **kw):
+        self.literals = ()
+        self.topfuncs = defaultdict(list)   # Kotlin のトップレベル関数（拡張関数を除く）の名前 → [Sig]
         self.mask = 0          # 本番のファイル: 宣言が存在するバリアント。テストのファイル: コンパイルされるバリアント
         self.outside = False   # どのバリアントのソースセットにも入らない場所
         for k, v in kw.items():
@@ -593,7 +700,8 @@ def _enum_entries(view):
 
 
 def parse_source(text, rel, module, sset, skind, kotlin, ext, generic_ext):
-    code = tokenize(text, kotlin)
+    literals = []
+    code = tokenize(text, kotlin, literals)
     pm = PACKAGE_RE.search(code)
     pkg = pm.group(1) if pm else ""
     imports, explicit, wildcards = [], {}, []
@@ -607,7 +715,8 @@ def parse_source(text, rel, module, sset, skind, kotlin, ext, generic_ext):
         else:
             explicit[alias or fq.rsplit(".", 1)[-1]] = fq
     ctx = FileCtx(rel=rel, module=module, sset=sset, skind=skind, kotlin=kotlin, text=text, code=code, pkg=pkg,
-                  imports=imports, explicit=explicit, wildcards=wildcards, decls=[], toplevel=set(), lines=None)
+                  imports=imports, explicit=explicit, wildcards=wildcards, decls=[], toplevel=set(), lines=None,
+                  literals=literals)
 
     decls = []
     for m in DECL_RE.finditer(code):
@@ -646,14 +755,27 @@ def parse_source(text, rel, module, sset, skind, kotlin, ext, generic_ext):
                 close = header.find(")", paren.end())
                 for pm2 in CTOR_PROP_RE.finditer(header[paren.end() - 1:close if close >= 0 else len(header)]):
                     d.members.add(pm2.group(1))
+                    d.props.add(pm2.group(1))
                     _add_accessors(pm2.group(1), d.members)
+                pclose = match_paren(header, paren.end() - 1)
+                params = parse_params(header[paren.end():pclose], True) if pclose >= 0 else None
+                d.ctors = [Sig(params, True)] if params is not None else None
+                if params is not None and "data" in d.kinds:
+                    d.funcs["copy"].append(Sig([(n, True, False) for n, _, _ in params], True))
+            else:
+                d.ctors = []   # 主コンストラクタなし（あとで副コンストラクタを足す）
         elif kw == "record":
             pm2 = re.match(r"\s*(?:<[^>]*>)?\s*\(([^)]*)\)", header)
+            d.ctors = []
             if pm2:
                 for p in split_top(pm2.group(1)):
                     nm = re.findall(r"([A-Za-z_]\w*)\s*$", p)
                     if nm:
                         d.members.add(nm[0])
+                params = parse_params(pm2.group(1), False)
+                d.ctors = [Sig(params, False)] if params is not None else None
+        else:
+            d.ctors = []
         decls.append(d)
     for m in ANNOTATION_DECL_RE.finditer(code):
         hdr_end, body = scan_header(code, m.end(), kotlin)
@@ -684,11 +806,12 @@ def parse_source(text, rel, module, sset, skind, kotlin, ext, generic_ext):
             best.nested[d.name] = d
             if "companion" in d.kinds:
                 best.kinds.add("has-companion")
+    views = {}
     for d in decls:
         d.fqn = ".".join(x for x in [pkg, d.display] if x)
         if d.body is None:
             continue
-        view = flat_view(code, d.body + 1, d.end)
+        view = views[id(d)] = flat_view(code, d.body + 1, d.end)
         if kotlin:
             _add_members_kotlin(view, d.members, ext, generic_ext)
         else:
@@ -701,11 +824,17 @@ def parse_source(text, rel, module, sset, skind, kotlin, ext, generic_ext):
                     d.members.add(m.group(1))
         if "enum" in d.kinds:
             d.members.update(_enum_entries(view))
+    for d in decls:
+        _collect_sigs(d, views.get(id(d)), kotlin, decls)
     # companion の中身は外側のクラスのメンバーとしても扱う（Foo.bar で使えるため）
     for d in decls:
         if "companion" in d.kinds and d.outer is not None:
             d.outer.members |= d.members
             d.outer.nested.update(d.nested)
+            for k, v in d.funcs.items():
+                d.outer.funcs[k].extend(v)
+            d.outer.props |= d.props
+            d.outer.unknown |= d.unknown
 
     if kotlin:
         top = flat_view(code, 0, len(code))
@@ -715,8 +844,98 @@ def parse_source(text, rel, module, sset, skind, kotlin, ext, generic_ext):
         local_members = set()
         _add_members_kotlin(top, local_members, ext, generic_ext, toplevel=True)
         ctx.toplevel = local_members
+        unknown = set()
+        _kotlin_sigs(top, ctx.topfuncs, unknown)
+        for name in unknown:
+            ctx.topfuncs[name].append(None)
     ctx.decls = decls
     return ctx
+
+
+def _kotlin_sigs(view, funcs, unknown):
+    """view（入れ子の { } を空白にしたもの）から、レシーバーのない fun の引数の並びを集める。"""
+    for m in K_FUN_RE.finditer(view):
+        if m.group(2):
+            continue
+        close = match_paren(view, m.end() - 1)
+        params = parse_params(view[m.end():close], True) if close >= 0 else None
+        if params is None:
+            unknown.add(m.group(3))
+        else:
+            funcs[m.group(3)].append(Sig(params, True))
+
+
+J_CALLABLE_RE = re.compile(r"(?<![\w.$@])([A-Za-z_]\w*)\s*\(")
+J_AFTER_DECL_RE = re.compile(r"\s*(?:throws\s+[\w.,\s]+?)?\s*(?:\{|;|default\b)")
+J_MODIFIERS = {"public", "private", "protected"}
+
+
+def _java_sigs(d, view):
+    """Java のクラスの本体（flat_view）から、メソッドとコンストラクタの引数の並びを集める。"""
+    for m in J_CALLABLE_RE.finditer(view):
+        name = m.group(1)
+        if name in JAVA_KEYWORDS:
+            continue
+        close = match_paren(view, m.end() - 1)
+        if close < 0 or not J_AFTER_DECL_RE.match(view, close + 1):
+            continue
+        before = view[:m.start()].rstrip()
+        pw = re.search(r"([\w$]+)$", before)
+        if name == d.name:
+            if not (before == "" or before[-1] in "{};)" or (pw and pw.group(1) in J_MODIFIERS)):
+                continue
+        elif not before or not (before[-1] in ">]" or (pw and pw.group(1) not in ("new", "return", "throw", "else"))):
+            continue
+        params = parse_params(view[m.end():close], False)
+        if name != d.name:
+            d.members.add(name)   # J_METHOD_RE は引数に ( ) のあるメソッド（@Named("x") など）を拾えない
+            _add_accessors(name, d.members)
+        if name == d.name:
+            if params is None or d.ctors is None:
+                d.ctors = None
+            else:
+                d.ctors.append(Sig(params, False))
+        elif params is None:
+            d.unknown.add(name)
+        else:
+            d.funcs[name].append(Sig(params, False))
+
+
+def _collect_sigs(d, view, kotlin, decls):
+    """宣言 d の関数・コンストラクタの引数の並びと、プロパティの名前を集める。view: d の本体の flat_view。"""
+    if d.kinds & {"interface", "object", "annotation", "enum", "typealias", "companion"}:
+        d.ctors = None
+    if d.body is None:
+        if d.ctors == [] and not kotlin and d.keyword == "class":
+            d.ctors = [Sig((), False)]
+        elif d.ctors == [] and kotlin:
+            d.ctors = [Sig((), True)]
+        return
+    lo = d.body + 1
+    # 入れ子のクラスのヘッダー（constructor(...) など）は、このクラスのものではない
+    for o in decls:
+        if o.outer is d:
+            a, b = max(o.start - lo, 0), max(o.hdr_end - lo, 0)
+            view = view[:a] + _blank(view[a:b]) + view[b:]
+    if kotlin:
+        _kotlin_sigs(view, d.funcs, d.unknown)
+        for m in K_PROP_RE.finditer(view):
+            if not m.group(2):
+                d.props.add(m.group(3))
+        if d.ctors is not None:
+            for m in re.finditer(r"(?<![\w.$])constructor\s*\(", view):
+                close = match_paren(view, m.end() - 1)
+                params = parse_params(view[m.end():close], True) if close >= 0 else None
+                if params is None:
+                    d.ctors = None
+                    break
+                d.ctors.append(Sig(params, True))
+        if d.ctors == []:
+            d.ctors = [Sig((), True)]
+    else:
+        _java_sigs(d, view)
+        if d.ctors == []:
+            d.ctors = [Sig((), False)]
 
 
 def parse_aidl(text, rel, module, sset, skind):
@@ -873,6 +1092,9 @@ class Project(object):
         self.main_toplevel_names = set()
         self.main_file_bases = set()
         self.ext = defaultdict(set)
+        self.top_funcs = defaultdict(list)   # (パッケージ, 関数名) → [トップレベルに宣言のある FileCtx]
+        self.top_fun_names = set()
+        self.ext_all = None
         self.generic_ext = set()
         self.resources = defaultdict(set)
         self.layouts = set()
@@ -1015,6 +1237,38 @@ class Project(object):
             closed = closed and sclosed
         self.memo[key] = (ms, closed)
         return ms, closed
+
+    def funcs_of(self, d, guard=None):
+        """(関数名 → [Sig], プロパティ名, 引数を読み取れなかった関数名, 完全に分かっているか)。親のものも含む。"""
+        key = ("funcs", id(d))
+        if key in self.memo:
+            return self.memo[key]
+        guard = guard or set()
+        if key in guard:
+            return {}, set(), set(), False
+        guard.add(key)
+        funcs = defaultdict(list)
+        for k, v in d.funcs.items():
+            funcs[k].extend(v)
+        props, unknown = set(d.props), set(d.unknown)
+        closed = not (d.kinds & {"typealias", "aidl", "annotation"})
+        for s in d.supers:
+            base = strip_generics(s)
+            if base in CLOSED_SUPERS:
+                continue
+            cands = self.resolve_type(base, d.ctx)
+            if not cands:
+                closed = False
+                continue
+            same = [c for c in cands if c.ctx.mask & d.ctx.mask] or cands
+            f2, p2, u2, c2 = self.funcs_of(same[0], guard)
+            for k, v in f2.items():
+                funcs[k].extend(v)
+            props |= p2
+            unknown |= u2
+            closed = closed and c2
+        self.memo[key] = (funcs, props, unknown, closed)
+        return self.memo[key]
 
     def ext_names_for(self, d, guard=None):
         guard = guard or set()
@@ -1233,6 +1487,9 @@ def scan_project(root, excludes=(), project_packages=(), external_packages=(), u
         for d in ctx.decls:
             proj.types_by_fqn[d.fqn].append(d)
             proj.types_by_name[d.name].append(d)
+        for name in ctx.topfuncs:
+            proj.top_funcs[(ctx.pkg, name)].append(ctx)
+            proj.top_fun_names.add(name)
         if ctx.toplevel:
             proj.toplevel[ctx.pkg] |= ctx.toplevel
             facade = re.search(r"@file\s*:\s*JvmName\s*\(\s*\"(\w+)\"", text)
@@ -1240,6 +1497,11 @@ def scan_project(root, excludes=(), project_packages=(), external_packages=(), u
             fd = Decl(name=fname, pkg=ctx.pkg, ctx=ctx, keyword="facade", line=1, start=0, hdr_end=0, end=0)
             fd.kinds.add("facade")
             fd.members = set(ctx.toplevel)
+            fd.ctors = None
+            for name, sigs in ctx.topfuncs.items():
+                if None in sigs:
+                    fd.unknown.add(name)
+                fd.funcs[name] = [x for x in sigs if x is not None]
             fd.fqn = ".".join(x for x in [ctx.pkg, fname] if x)
             proj.types_by_fqn[fd.fqn].append(fd)
             proj.types_by_name[fname].append(fd)
@@ -1607,6 +1869,8 @@ def analyze_test(proj, ctx):
     body = re.sub(r"^[ \t]*(?:import|package)\b[^\n]*", lambda m: " " * len(m.group(0)), code, flags=re.M)
     check_types(proj, ctx, body, imported_names, external_wildcard, add)
     check_members(proj, ctx, body, imported_names, add)
+    argbody = fill_literals(body, ctx.literals)
+    check_calls(proj, ctx, body, argbody, imported_names, add)
     check_resources(proj, ctx, body, add)
 
     universe = proj.universe(ctx)
@@ -1774,24 +2038,7 @@ def check_members(proj, ctx, body, imported_names, add):
                 % (tname, member, d.display, member), miss=miss)
 
     # 変数経由のアクセス
-    var_types = defaultdict(set)
-    if ctx.kotlin:
-        for m in K_TYPED_RE.finditer(body):
-            var_types[m.group(1)].add(m.group(2))
-        for m in K_INIT_RE.finditer(body):
-            t = m.group(2) or m.group(3) or m.group(4)
-            var_types[m.group(1)].add(t)
-    else:
-        for m in J_VARDECL_RE.finditer(body):
-            var_types[m.group(2)].add(m.group(1))
-    resolved = {}
-    for var, types in var_types.items():
-        if len(types) != 1:
-            continue
-        t = next(iter(types))
-        cands = visible_types(t)
-        if cands and not (cands[0].kinds & {"facade", "annotation"}):
-            resolved[var] = cands
+    resolved = variable_types(proj, ctx, body)
     if not resolved:
         return
     pat = re.compile(r"(?:(?<![\w.$])|(?<=this\.))(%s)\s*(?:\?|!!)?\s*\.\s*([A-Za-z_]\w*)"
@@ -1808,6 +2055,297 @@ def check_members(proj, ctx, body, imported_names, add):
             d = next((x for x in cands if x.ctx.mask & miss), cands[0])
             add("missing-instance-member", m.start(1), "%s.%s: %s に %s が見つかりません"
                 % (var, member, d.display, member), miss=miss)
+
+
+def variable_types(proj, ctx, body):
+    """ファイル内で型が 1 つに決まる変数 → その型の宣言（参照できるもの）。"""
+    var_types = defaultdict(set)
+    if ctx.kotlin:
+        for m in K_TYPED_RE.finditer(body):
+            var_types[m.group(1)].add(m.group(2))
+        for m in K_INIT_RE.finditer(body):
+            t = m.group(2) or m.group(3) or m.group(4)
+            var_types[m.group(1)].add(t)
+    else:
+        for m in J_VARDECL_RE.finditer(body):
+            var_types[m.group(2)].add(m.group(1))
+    resolved = {}
+    for var, types in var_types.items():
+        if len(types) != 1:
+            continue
+        t = next(iter(types))
+        cands = [d for d in proj.resolve_type(t, ctx) if proj.visible(d, ctx)]
+        if cands and not (cands[0].kinds & {"facade", "annotation"}):
+            resolved[var] = cands
+    return resolved
+
+
+CALL_TARGS = r"\s*(?:<[^<>()\n]*(?:<[^<>()\n]*>[^<>()\n]*)*>)?\s*"
+K_DECL_WORDS = {"fun", "class", "interface", "object", "val", "var", "typealias", "enum", "annotation", "is", "as",
+                "constructor", "import", "package"}
+
+
+TRAILING_LAMBDA_RE = re.compile(r"[ \t]*(\n\s*)?(\w+@\s*)?\{")
+NAMED_ARG_RE = re.compile(r"([A-Za-z_]\w*)\s*=(?!=)")
+
+
+def parse_call(body, pos, kotlin, lambda_ok=True):
+    """body[pos] が '(' か '{' の呼び出しの引数を読む。
+    (位置引数の数, 名前付き引数の名前のリスト, 末尾のラムダがあるか)。判定しない形（*spread、名前付きのあとの
+    位置引数、改行をはさんだ { など）や読み取れないときは None。"""
+    npos, named, trailing = 0, [], False
+    if body[pos] == "(":
+        close = match_paren(body, pos)
+        if close < 0:
+            return None
+        for a in split_args(body[pos + 1:close]):
+            nm = NAMED_ARG_RE.match(a) if kotlin else None
+            if nm:
+                named.append(nm.group(1))
+            elif named or (kotlin and a.startswith("*")):
+                return None
+            else:
+                npos += 1
+        if kotlin and lambda_ok:
+            m = TRAILING_LAMBDA_RE.match(body, close + 1)
+            if m:
+                if m.group(1):
+                    return None   # 改行のあとの { が末尾のラムダかは決めない
+                trailing = True
+    elif kotlin:
+        trailing = True
+    else:
+        return None
+    return npos, named, trailing
+
+
+def sig_accepts(sig, npos, named, trailing):
+    """引数の並び sig が、この呼び出しを受け付けるか（Java の宣言への名前付き引数は判定しない）。"""
+    params = sig.params
+    if named and not sig.kotlin:
+        return True
+    filled = set()
+    avail = len(params)
+    if trailing:
+        if not params:
+            return False
+        filled.add(len(params) - 1)
+        avail -= 1
+    vi = next((i for i in range(avail) if params[i][2]), None)
+    if vi is None:
+        if npos > avail:
+            return False
+        filled.update(range(npos))
+    else:
+        filled.update(range(min(npos, vi + 1) if npos <= vi else vi + 1))
+    names = [p[0] for p in params]
+    for n in named:
+        if n not in names or names.index(n) in filled:
+            return False
+        filled.add(names.index(n))
+    return all(i in filled or p[1] or p[2] for i, p in enumerate(params))
+
+
+def mismatch_message(label, name, sigs, call):
+    npos, named, trailing = call
+    shown = " / ".join(x.text(name) for x in sigs[:3]) + (" ほか %d 件" % (len(sigs) - 3) if len(sigs) > 3 else "")
+    bad = [n for n in named if all(n not in [p[0] for p in x.params] for x in sigs if x.kotlin)]
+    if bad and any(x.kotlin for x in sigs):
+        return "%s: 名前付き引数 %s が宣言にありません（宣言: %s）" % (label, ", ".join(bad), shown)
+    k = npos + len(named) + (1 if trailing else 0)
+    return "%s: 引数 %d 個の呼び出しが宣言に合いません（宣言: %s）" % (label, k, shown)
+
+
+def fill_literals(body, literals):
+    """文字列・文字リテラルの位置を 0 で埋める（空白のままだと引数として数えられない）。"""
+    if not literals:
+        return body
+    out, prev = [], 0
+    for a, b in literals:
+        out.append(body[prev:a])
+        out.append(re.sub(r"[^\n]", "0", body[a:b]))
+        prev = b
+    out.append(body[prev:])
+    return "".join(out)
+
+
+def check_calls(proj, ctx, body, argbody, imported_names, add):
+    """関数・コンストラクタの呼び出しの引数の数・名前付き引数の名前を、宣言と比べる。
+    argbody: body と同じ位置で、文字列リテラルを 0 で埋めたもの（引数を数えるのに使う）。"""
+    kotlin = ctx.kotlin
+    local = local_names(ctx, body)
+    allowed_any = ANY_MEMBERS | proj.generic_ext | imported_names
+    reported = OrderedDict()
+    judged = {}
+
+    def member_sigs(d, name):
+        funcs, props, unknown, closed = proj.funcs_of(d)
+        if not closed or name in props or name in unknown or not funcs.get(name) or name in allowed_any:
+            return None
+        if name in proj.ext_names_for(d):
+            return None
+        return funcs[name]
+
+    def judge(entries, call):
+        """entries: [(バリアントのマスク, [Sig] か None（判定しない）)]。合わないバリアントのマスクと Sig の一覧。"""
+        have = there = 0
+        sigs_all = []
+        for mask, sigs in entries:
+            there |= mask
+            if sigs is None or any(sig_accepts(x, *call) for x in sigs):
+                have |= mask
+            else:
+                sigs_all.extend(x for x in sigs if x not in sigs_all)
+        return there & ctx.mask & ~have, sigs_all
+
+    def check(rule, key, pos, label, name, entries, open_pos, lambda_ok=True):
+        call = parse_call(argbody, open_pos, kotlin, lambda_ok)
+        if call is None:
+            return
+        ck = (key, call[0], tuple(call[1]), call[2])
+        if ck not in judged:
+            judged[ck] = judge(entries, call)
+        miss, sigs = judged[ck]
+        if not miss:
+            return
+        msg = mismatch_message(label, name, sigs, call)
+        if (key, msg) in reported:
+            reported[(key, msg)][3] += 1
+        else:
+            reported[(key, msg)] = [rule, pos, msg, 1, miss]
+
+    def visible_types(name):
+        return [d for d in proj.resolve_type(name, ctx) if proj.visible(d, ctx)]
+
+    def ctor_entries(cands):
+        out = []
+        for d in cands:
+            if d.kinds & {"facade", "aidl"} or d.ctors is None or d.funcs.get("invoke"):
+                continue
+            out.append((d.ctx.mask, d.ctors))
+        return out
+
+    # コンストラクタ（Kotlin: Foo(...)、Java: new Foo(...)）
+    if kotlin:
+        ctor_re = r"(?<![\w.$@:])([A-Z]\w*(?:\.[A-Z]\w*)*)" + CALL_TARGS + r"\("
+    else:
+        ctor_re = r"\bnew\s+([A-Z]\w*(?:\.[A-Z]\w*)*)" + CALL_TARGS + r"\("
+    for m in re.finditer(ctor_re, body):
+        tname = m.group(1)
+        if kotlin:
+            pw = re.search(r"(\w+)\s*$", body[max(0, m.start() - 40):m.start()])
+            if (pw and pw.group(1) in K_DECL_WORDS) or tname in local or tname in proj.top_fun_names:
+                continue
+            # 親クラスのコンストラクタの呼び出しなら、直後の { はクラスの本体
+            in_header = any(d.start <= m.start() < d.hdr_end for d in ctx.decls) or \
+                bool(re.search(r"\bobject\s*:\s*$", body[max(0, m.start() - 40):m.start()]))
+        else:
+            in_header = False
+        cands = visible_types(tname)
+        entries = ctor_entries(cands)
+        if not entries:
+            continue
+        d = cands[0]
+        check("argument-mismatch", ("ctor", tname), m.start(1), "%s(...)" % d.display, d.display, entries,
+              m.end() - 1, not in_header)
+
+    # Foo.bar(...)（object・companion・static）
+    for m in re.finditer(r"(?<![\w.$])([A-Z]\w*)\s*\.\s*([a-z_]\w*)" + CALL_TARGS + (r"([({])" if kotlin else r"(\()"),
+                         body):
+        tname, name = m.group(1), m.group(2)
+        cands = [d for d in visible_types(tname) if "annotation" not in d.kinds]
+        if not cands:
+            continue
+        entries = [(d.ctx.mask, member_sigs(d, name)) for d in cands]
+        check("argument-mismatch", ("static", tname, name), m.start(1), "%s.%s(...)" % (cands[0].display, name),
+              name, entries, m.start(3))
+
+    # コンストラクタの呼び出しに続く呼び出し（Kotlin: Foo().bar(...)、Java: new Foo().bar(...)）
+    chain = (r"(?<![\w.$])([A-Z]\w*)" if kotlin else r"\bnew\s+([A-Z]\w*)") + \
+        r"\s*\((?:[^()]|\([^()]*\))*\)\s*(?:\?|!!)?\s*\.\s*([A-Za-z_]\w*)" + CALL_TARGS + \
+        (r"([({])" if kotlin else r"(\()")
+    for m in re.finditer(chain, body):
+        tname, name = m.group(1), m.group(2)
+        if tname in local or tname in proj.top_fun_names:
+            continue
+        cands = [d for d in visible_types(tname) if not (d.kinds & {"facade", "annotation", "object"})]
+        if not cands:
+            continue
+        entries = [(d.ctx.mask, member_sigs(d, name)) for d in cands]
+        check("argument-mismatch", ("new", tname, name), m.start(1), "%s(...).%s(...)" % (cands[0].display, name),
+              name, entries, m.start(3))
+
+    # 変数経由（repo.load(...)、every { repo.load(any()) } など）
+    resolved = variable_types(proj, ctx, body)
+    if resolved:
+        pat = re.compile(r"(?:(?<![\w.$])|(?<=this\.))(%s)\s*(?:\?|!!)?\s*\.\s*([A-Za-z_]\w*)%s%s"
+                         % ("|".join(re.escape(v) for v in sorted(resolved, key=len, reverse=True)), CALL_TARGS,
+                            r"([({])" if kotlin else r"(\()"))
+        for m in pat.finditer(body):
+            var, name = m.group(1), m.group(2)
+            cands = resolved[var]
+            entries = [(d.ctx.mask, member_sigs(d, name)) for d in cands]
+            check("argument-mismatch-instance", ("var", var, name), m.start(1),
+                  "%s.%s(...)（%s）" % (var, name, cands[0].display), name, entries, m.start(3))
+
+    # トップレベル関数（Kotlin: import したもの・同じパッケージ・ワイルドカード。Java: static import したもの）
+    own = set()
+    for d in ctx.decls:
+        own |= proj.members_of(d)[0]
+    for m in re.finditer(r"(?<![\w.$:@])([a-z_]\w*)" + CALL_TARGS + (r"([({])" if kotlin else r"(\()"), body):
+        name = m.group(1)
+        if name in local or name in own or name in KOTLIN_BUILTINS:
+            continue
+        pw = re.search(r"(\w+)\s*$", body[max(0, m.start() - 40):m.start()])
+        if pw and pw.group(1) in K_DECL_WORDS | {"new"}:
+            continue
+        entries = top_level_entries(proj, ctx, name, member_sigs)
+        if not entries:
+            continue
+        check("argument-mismatch", ("top", name), m.start(1), "%s(...)" % name, name, entries, m.start(2))
+
+    for rule, pos, msg, count, miss in reported.values():
+        add(rule, pos, msg + ("（%d 箇所）" % count if count > 1 else ""), miss=miss)
+
+
+def top_level_entries(proj, ctx, name, member_sigs):
+    """トップレベル関数 name の呼び出し先: [(バリアントのマスク, [Sig] か None)]。プロジェクトの関数でなければ []。"""
+    def from_files(pkg, real):
+        out = []
+        for fctx in proj.top_funcs.get((pkg, real), ()):
+            if not proj.kind_visible(_CtxRef(fctx), ctx):
+                continue
+            sigs = fctx.topfuncs[real]
+            out.append((fctx.mask, None if None in sigs else sigs))
+        return out
+
+    fq = ctx.explicit.get(name)
+    if fq:
+        if "." not in fq:
+            return []
+        parent, real = fq.rsplit(".", 1)
+        out = from_files(parent, real)
+        if out:
+            return out
+        return [(d.ctx.mask, member_sigs(d, real)) for d in proj.types_by_fqn.get(parent, [])
+                if proj.visible(d, ctx)]
+    if proj.ext_all is None:
+        proj.ext_all = set().union(*proj.ext.values()) if proj.ext else set()
+    if not ctx.kotlin or name in proj.ext_all or name in proj.generic_ext:
+        return []
+    out = from_files(ctx.pkg, name)
+    if out:
+        return out
+    for w in ctx.wildcards:
+        out += from_files(w, name)
+    return out
+
+
+class _CtxRef(object):
+    __slots__ = ("ctx",)
+
+    def __init__(self, ctx):
+        self.ctx = ctx
 
 
 def check_resources(proj, ctx, body, add):
