@@ -1,0 +1,66 @@
+# ツール開発の手引き（ナレッジ）
+
+このリポジトリでツールを作る・直すときの進め方と、これまでの作業でつまずいた点です。
+ビルドバリアントに関することは [`variant-support.md`](variant-support.md) にあります。
+
+## 1. 進め方
+
+1. **基準を記録する**: 変更前のツールで、既存の `testdata` と `android-common/testdata/variant-sample/` を解析し、JSON をスクラッチパッドに保存しておく。変更後に比べて、意図した差だけが出ていることを確かめる（「既存サンプルの結果は変わらない」を確かめてから新しい区分を足す）
+2. **ダミーのサンプルで確かめる**: 対象プロジェクトのコードは使わない。足りないケースは、ツールの `testdata/` か `variant-sample` に追加する。Android の仕様に関わるケースは、公式ドキュメントで確かめてから書く
+3. **期待結果をファイルに置く**: 検出のあるファイルだけを出すツールは、サンプルの検出が少なく誤りに気づきにくい。すべての対象ファイルに 1 件だけ当たるルールなどを足して、全ファイルの所属を期待結果と比べる（deprecation-scan の `ANY_FILE_RULE`）
+4. **作業単位ごとにコミットして push する**: 1 ツール 1 コミットが目安。コミットメッセージは `Add tool: <name>` / `Modify <name>: <内容>`
+5. **自動レビュー**: push の 10 分後に 1 回だけ、PR のレビュー・コメント・チェックを確認する（繰り返し確認しない）。指摘があれば対応・返信する
+6. **報告**: 作業後の報告の最後に PR のリンクを付ける。Android の仕様の説明には公式ドキュメントのリンクを添える
+
+## 2. 確認のコマンド（コミット前に毎回）
+
+```sh
+# 全ツールのテスト
+for d in android-*/; do ls $d/test_*.py >/dev/null 2>&1 || continue; (cd $d && python3 -m unittest discover -p 'test_*.py' 2>&1 | tail -1); done
+
+# Python 3.8 の文法（3.9 以降の構文を使っていないか）
+python3 -c "import ast,glob; [ast.parse(open(p).read(), feature_version=(3,8)) for p in glob.glob('android-*/*.py')+glob.glob('android-*/testdata/*.py')]"
+
+# pyflakes（未使用の import など。標準ライブラリではないので、スクラッチパッドに入れて使う）
+pip install --target <scratchpad>/pf pyflakes && PYTHONPATH=<scratchpad>/pf python3 -m pyflakes android-*/*.py
+
+# run-all を通しで（hotspots を動かすには git リポジトリが必要。variant-sample を git の外にコピーし、git init して履歴を付ける）
+python3 android-run-all/run_all.py <サンプル> -y --output-root <scratchpad>/out
+```
+
+- **Python 3.8 での実行**: 文法のチェックだけでは、3.9 以降の標準ライブラリの API（`str.removeprefix` など）を見落とす。`uv python install 3.8` で 3.8 を入れ（この環境では uv が使える）、全テストと run-all を 3.8 で実行する。run-all は各ツールを同じ Python で起動するので、run-all を 3.8 で動かせば全ツールを 3.8 で通しで確かめられる
+- **HTML**: Playwright（`require('playwright')`、インストール不要）で、幅 1500px のスクリーンショットを撮り、コンソールのエラーがないこと・絞り込みの操作で件数が変わることを確かめる
+
+## 3. ツールの作りの約束
+
+### CLI
+
+- 引数の誤り（存在しないバリアント名など）は、メッセージを「エラー: 」で始めて標準エラーに出し、終了コード 2 にする。run-all もこれにそろえる
+- 解析結果の判定による終了コード（`--fail-on` など）は 1
+- `-q` で進捗とサマリーを止める。対話がある場合は `-y` で省略できるようにする
+
+### 出力
+
+- CSV は BOM 付き UTF-8（Excel でそのまま開ける）。列を足すときは**末尾に**足す（既存の列の位置を変えない）
+- JSON の `meta.tool` にツール名を入れ、`--compare` で別のツールの JSON を受け付けない
+- 数え方を変えたときは、以前の版の JSON と `--compare` で比べたときに注意を出す（JSON の `meta` に新しいキーがあるかで以前の版を見分ける。code-metrics・deprecation-scan の `compare_notes`）
+- HTML は単一ファイル。データは `/*__XXX_DATA__*/null` の位置に JSON で埋め込み、`</` と `<!--` をエスケープする
+- HTML の絞り込みの結果は、CLI の同じ指定の結果と一致させ、それをテストで確かめる（例: HTML のバリアントの選択 = `--variant`。順位を付けるツールは、HTML 側でも同じ並べ方で付け直す。パスの比較は `localeCompare` ではなく文字コード順）
+
+### run-all
+
+- 新しいツールは `android-run-all/run_all.py` の `TOOLS` に追加する（`exclude_tests`・`variant`・`compare` などの設定）
+- run-all のテストで、特定のツールを「対応していないツールの例」として名指ししない（そのツールを改修したときに壊れる）。`TOOLS` の設定から選ぶ
+
+### テスト
+
+- テストは標準ライブラリの `unittest` だけで書く
+- ダミーの git リポジトリが必要なテストは、日時と作者を固定してコミットする（`android-hotspots/testdata/make_sample_repo.py`）
+- 18 個以上のバリアント・数百ファイルで数秒以内に終わることを確かめるテストを置く
+
+## 4. つまずいた点
+
+- **`android-common/testdata/variant-sample` は、このリポジトリの git の中にある**。「git リポジトリでない場合」を確かめるつもりで使うと、実際には git の中として動く。git の有無を確かめるときは、スクラッチパッドにコピーしてから使う
+- **CLI の動作確認で、出力ファイルを使い回さない**。複数の指定で同じ JSON に書くと、最後の実行の結果を読んで判断を誤る（`--variant` 付きの結果を「すべてのバリアント」の結果と取り違えた）
+- **ツールごとに終了コードやメッセージの形がずれやすい**。新しいツールを足したら、全ツールで同じ指定（存在しないバリアント名など）を試して比べる
+- **共通モジュールに移した処理と同じ判定を、ツールの中に残さない**。stale-tests は、登録されていないディレクトリのテストの推定だけ独自の判定（`lower().startswith("test")`）が残っていて、`src/testdata` をテストとみなしていた
