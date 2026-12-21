@@ -4,7 +4,7 @@ Kotlin の宣言のうち、**アクセス修飾子（可視性）を狭めら�
 
 - **Python 3.8 以上の標準ライブラリ**だけで動きます（pip install やビルドは不要です）
 - **ネットワーク通信をしません**。HTML は JS / CSS を埋め込んだ単一ファイルで、外部リソースを読み込みません
-- 対象プロジェクトのファイルは読むだけで、書き換えません（修飾子を直すのは開発者が行います）
+- 対象プロジェクトのファイルは読むだけで、書き換えません（修飾子を直すのは開発者が行います。結果のうち「private にできる」を書き換えるには [`android-refactor`](../android-refactor/) を使えます）
 
 Kotlin の宣言は、修飾子を書かなければ `public` になります。使う範囲より広く公開された宣言は、どこから使われているかを追いにくくし、変更の影響を広げます。宣言したクラス（トップレベルならファイル）の中でしか使わないものは `private` にできます（[Visibility modifiers](https://kotlinlang.org/docs/visibility-modifiers.html)）。
 
@@ -155,7 +155,7 @@ fun publicForPlugins() = Unit
 - CSV の列: `status, kind, name, visibility, suggest, module, sourceSet, file, line, container, code, reasons, insideRefs, testRefs, outsideRefs, refSamples, variants`（列を足すときは末尾に足します）
   - `visibility` は今の可視性（書いていなければ `public`）、`suggest` は提案する可視性
   - `insideRefs` はクラス・ファイルの中の参照の数、`testRefs`・`outsideRefs` は外からの参照（テスト・本番）の数、`refSamples` は外からの参照の場所（最大 8 か所）
-- JSON: `meta`（`tool`・件数 `counts`・`kindCounts`・対象外の件数 `skipped`・`variants`・`suggestInternal`・`multiModule` など）と `findings`（CSV と同じ項目と、入るバリアントの一覧 `in`。すべてなら `null`）
+- JSON: `meta`（`tool`・件数 `counts`・`kindCounts`・対象外の件数 `skipped`・`variants`・`suggestInternal`・`multiModule` など）と `findings`（CSV と同じ項目と、入るバリアントの一覧 `in`（すべてなら `null`）、`android-refactor` が書き換える位置の `column`（宣言の名前の列、1 始まり））
 
 ## 制限事項
 

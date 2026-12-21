@@ -4,7 +4,7 @@ Kotlin の `var` のうち、**再代入されていないもの（`val` にで�
 
 - **Python 3.8 以上の標準ライブラリ**だけで動きます（pip install やビルドは不要です）
 - **ネットワーク通信をしません**。HTML は JS / CSS を埋め込んだ単一ファイルで、外部リソースを読み込みません
-- 対象プロジェクトのファイルは読むだけで、書き換えません（`var` を `val` に直すのは開発者が行います）
+- 対象プロジェクトのファイルは読むだけで、書き換えません（`var` を `val` に直すのは開発者が行います。結果のうち「val にできる」を書き換えるには [`android-refactor`](../android-refactor/) を使えます）
 
 `val` にすると、値が変わらないことがコードから分かり、意図しない再代入をコンパイラが防ぎます。Kotlin の公式のコーディング規約も、ローカル変数・プロパティには、あとで変えるものでなければ `val` を使うよう勧めています（[Coding conventions: Immutability](https://kotlinlang.org/docs/coding-conventions.html#immutability)、[Properties](https://kotlinlang.org/docs/properties.html)）。
 
@@ -130,7 +130,7 @@ var cache = HashMap<String, Int>()
 ## 出力
 
 - CSV の列: `status, kind, name, visibility, module, sourceSet, file, line, container, code, reasons, variants`（列を足すときは末尾に足します）
-- JSON: `meta`（`tool`・件数 `counts`・`kindCounts`・対象外の件数 `skipped`・`variants` など）と `findings`（CSV と同じ項目と、入るバリアントの一覧 `in`。すべてなら `null`）
+- JSON: `meta`（`tool`・件数 `counts`・`kindCounts`・対象外の件数 `skipped`・`variants` など）と `findings`（CSV と同じ項目と、入るバリアントの一覧 `in`（すべてなら `null`）、`android-refactor` が書き換える位置の `column`（`var` の列、1 始まり）と `setter`（本体のない `private set` などの範囲 `[開始の行, 列, 終わりの行, 列]`。ないときは `null`））
 
 ## 制限事項
 

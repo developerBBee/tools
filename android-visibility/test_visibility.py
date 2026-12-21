@@ -111,6 +111,15 @@ class SampleTest(unittest.TestCase):
         act, exp = actual(self.data), expected()
         self.assertFalse(act ^ exp, diff_message(act, exp))
 
+    def test_column_points_to_name(self):
+        # android-refactor が書き換える位置: column は宣言の名前の位置
+        rows = list(vis.readable_findings(self.data))
+        self.assertTrue(rows)
+        for r in rows:
+            with open(os.path.join(SAMPLE, r["file"]), encoding="utf-8") as f:
+                line = f.read().split("\n")[r["line"] - 1]
+            self.assertTrue(line[r["column"] - 1:].lstrip("`").startswith(r["name"]), r)
+
     def test_tests_are_excluded_by_default(self):
         data = scan(include_tests=False)
         act, exp = actual(data), expected(include_tests=False)

@@ -198,7 +198,7 @@ class Pending:
 
 class Decl:
     __slots__ = ("names", "pos", "line", "col", "kind", "block", "owner", "pending", "mods", "annotations",
-                 "has_init", "delegate", "extension", "accessor", "setter_vis", "scope_end", "decl_end",
+                 "has_init", "delegate", "extension", "accessor", "setter_vis", "setter_span", "scope_end", "decl_end",
                  "file", "skip", "reasons", "status", "container", "vis")
 
     def __init__(self):
@@ -206,6 +206,7 @@ class Decl:
         self.skip = None
         self.status = None
         self.vis = ""
+        self.setter_span = None
 
 
 class Site:
@@ -568,7 +569,7 @@ class KotlinFile:
         t = self.tok(j)
         d.has_init = t == "="
         d.delegate = t == "by"
-        d.accessor, d.setter_vis, extra = self._accessors(j, d.kind)
+        d.accessor, d.setter_vis, extra, d.setter_span = self._accessors(j, d.kind)
         d.annotations += extra
         d.decl_end = toks[j][1] if j < n else len(self.text)
         self.decls.append(d)
@@ -673,17 +674,20 @@ class KotlinFile:
         return p - 2
 
     def _accessors(self, j, kind):
-        """宣言の後に続く get / set。(独自のアクセサがあるか, setter の可視性, setter のアノテーション)。"""
+        """宣言の後に続く get / set。
+        (独自のアクセサがあるか, setter の可視性, setter のアノテーション, 本体のない setter の範囲)。
+        範囲は (修飾子・アノテーションの先頭の位置, set の直後の位置)。"""
         if kind not in ("member", "top"):
-            return False, None, []
+            return False, None, [], None
         toks = self.toks
         n = len(toks)
         k = self._statement_end(j)
-        custom, svis, anns = False, None, []
+        custom, svis, anns, span = False, None, [], None
         for _ in range(2):
             m = self.sig_next(k - 1) if k < n and toks[k][0] == "\n" else k
             if m >= n:
                 break
+            start = m
             # 修飾子・アノテーションを飛ばす
             vis = None
             local_anns = []
@@ -717,6 +721,7 @@ class KotlinFile:
             elif t == "set":
                 svis = vis
                 anns += local_anns
+                span = (toks[start][1], toks[m][1] + len(t))
             else:
                 anns += local_anns
             # 次の行へ
@@ -724,7 +729,7 @@ class KotlinFile:
             if nt == "(":
                 k = self._find_close(m + 1) + 1
             k = self._statement_end(k)
-        return custom, svis, anns
+        return custom, svis, anns, span
 
     def _statement_end(self, j):
         """j から始まる式の終わり（文の区切りの改行のトークンの添字）。"""
@@ -1150,6 +1155,14 @@ def container_of(kf, d):
     return ".".join(x for x in (outer, d.pending.name) if x)
 
 
+def setter_range(kf, d):
+    """本体のない setter（private set など）の範囲 [開始の行, 列, 終わりの行, 列]（列は 1 始まり、終わりは含まない）。"""
+    if not d.setter_span:
+        return None
+    (l1, c1), (l2, c2) = kf.line_col(d.setter_span[0]), kf.line_col(d.setter_span[1])
+    return [l1, c1 + 1, l2, c2 + 1]
+
+
 def make_snippet(raw_line, col):
     line = raw_line.rstrip().replace("\t", " ")
     lead = len(line) - len(line.lstrip())
@@ -1247,7 +1260,7 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None)
                 "f": row_i, "line": d.line, "col": col, "name": ", ".join(d.names), "kind": d.kind,
                 "vis": d.vis, "status": d.status, "reasons": d.reasons, "deferred": not d.has_init,
                 "container": container_of(kf, d),
-                "code": code,
+                "code": code, "column": d.col + 1, "setter": setter_range(kf, d),
             })
     if sel is not None:
         variants, nv, all_mask = [variants[sel]], 1, 1
@@ -1340,6 +1353,8 @@ def readable_findings(data):
             ("container", f["container"]), ("code", f["code"]), ("reasons", " / ".join(f["reasons"])),
             ("variants", fl["vl"]),
             ("in", None if fl["v"] is None else [names[i] for i in fl["v"]]),
+            ("column", f["column"]),
+            ("setter", f["setter"]),
         ])
 
 
@@ -1365,6 +1380,8 @@ def write_csv(data, out_path):
         w.writerow(CSV_COLUMNS)
         for row in readable_findings(data):
             row.pop("in")
+            row.pop("column")   # android-refactor 向け（JSON だけに出す）
+            row.pop("setter")
             row["status"] = STATUS_LABELS[row["status"]]
             row["kind"] = KIND_LABELS[row["kind"]]
             w.writerow(list(row.values()))
