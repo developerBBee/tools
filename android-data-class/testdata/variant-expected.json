@@ -1,0 +1,343 @@
+{
+ "excludeTests": {
+  "counts": {
+   "move": 0,
+   "ready": 3,
+   "review": 1
+  },
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PaidPrice.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    "ビルド外"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FlavorBase.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestInfo.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/SharedScreen.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldModel.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/FlavorBase.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    "staging のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    "paid のみ"
+   ]
+  },
+  "findings": [
+   "app/flavors/paid/java/com/example/v/PaidPrice.kt:3 PaidPrice ready",
+   "app/src/latest/java/com/example/v/LatestInfo.kt:3 LatestInfo ready",
+   "app/src/main/java/com/example/v/SharedScreen.kt:6 Coordinates ready",
+   "app/src/old/java/com/example/v/OldModel.kt:3 OldModel ready",
+   "app/src/paid/java/com/example/v/FlavorBase.kt:6 PaidScreen review"
+  ],
+  "outsideFiles": 5,
+  "outsideFindings": 1,
+  "scannedFiles": 29,
+  "skipped": [
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt:5 noprops",
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt:7 framework",
+   "app/src/free/java/com/example/v/FeatureGate.kt:7 noprops",
+   "app/src/free/java/com/example/v/FlavorBase.kt:6 open",
+   "app/src/free/java/com/example/v/SettingsActivity.kt:7 framework",
+   "app/src/free/java/com/example/v/UpsellActivity.kt:9 framework",
+   "app/src/latest/java/com/example/v/LatestFeature.kt:6 framework",
+   "app/src/main/java/com/example/v/ListActivity.kt:7 framework",
+   "app/src/main/java/com/example/v/MainActivity.kt:8 framework",
+   "app/src/main/java/com/example/v/SharedScreen.kt:4 framework",
+   "app/src/old/java/com/example/v/OldScreenActivity.kt:7 framework",
+   "app/src/old/java/com/example/v/OldThing.kt:7 noprops",
+   "app/src/paid/java/com/example/v/FlavorBase.kt:4 open",
+   "app/src/paid/java/com/example/v/SettingsActivity.kt:7 framework",
+   "lib/src/free/java/com/example/lib/ApiImpl.kt:3 noprops",
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt:3 noprops"
+  ]
+ },
+ "withTests": {
+  "counts": {
+   "move": 0,
+   "ready": 4,
+   "review": 1
+  },
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PaidPrice.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/androidTestDebug/java/com/example/v/DebugMenuTest.kt": [
+    "androidTestDebug",
+    "debug のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    "ビルド外"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FlavorBase.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestInfo.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/SharedScreen.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldModel.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/FlavorBase.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    "staging のみ"
+   ],
+   "app/src/test/java/com/example/v/CrossVariantTest.kt": [
+    "test",
+    ""
+   ],
+   "app/src/test/java/com/example/v/UtilTest.kt": [
+    "test",
+    ""
+   ],
+   "app/src/testFree/java/com/example/v/FeatureGateTest.kt": [
+    "testFree",
+    "free のみ"
+   ],
+   "app/src/testFree/java/com/example/v/FreeFixture.kt": [
+    "testFree",
+    "free のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PaidWrongTest.kt": [
+    "testPaid",
+    "paid のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PremiumTest.kt": [
+    "testPaid",
+    "paid のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    "paid のみ"
+   ]
+  },
+  "findings": [
+   "app/flavors/paid/java/com/example/v/PaidPrice.kt:3 PaidPrice ready",
+   "app/src/latest/java/com/example/v/LatestInfo.kt:3 LatestInfo ready",
+   "app/src/main/java/com/example/v/SharedScreen.kt:6 Coordinates ready",
+   "app/src/old/java/com/example/v/OldModel.kt:3 OldModel ready",
+   "app/src/paid/java/com/example/v/FlavorBase.kt:6 PaidScreen review",
+   "app/src/testFree/java/com/example/v/FreeFixture.kt:3 FreeFixture ready"
+  ],
+  "outsideFiles": 5,
+  "outsideFindings": 1,
+  "scannedFiles": 36,
+  "skipped": [
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt:5 noprops",
+   "app/src/androidTestDebug/java/com/example/v/DebugMenuTest.kt:5 noprops",
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt:7 framework",
+   "app/src/free/java/com/example/v/FeatureGate.kt:7 noprops",
+   "app/src/free/java/com/example/v/FlavorBase.kt:6 open",
+   "app/src/free/java/com/example/v/SettingsActivity.kt:7 framework",
+   "app/src/free/java/com/example/v/UpsellActivity.kt:9 framework",
+   "app/src/latest/java/com/example/v/LatestFeature.kt:6 framework",
+   "app/src/main/java/com/example/v/ListActivity.kt:7 framework",
+   "app/src/main/java/com/example/v/MainActivity.kt:8 framework",
+   "app/src/main/java/com/example/v/SharedScreen.kt:4 framework",
+   "app/src/old/java/com/example/v/OldScreenActivity.kt:7 framework",
+   "app/src/old/java/com/example/v/OldThing.kt:7 noprops",
+   "app/src/paid/java/com/example/v/FlavorBase.kt:4 open",
+   "app/src/paid/java/com/example/v/SettingsActivity.kt:7 framework",
+   "app/src/test/java/com/example/v/CrossVariantTest.kt:6 noprops",
+   "app/src/test/java/com/example/v/UtilTest.kt:5 noprops",
+   "app/src/testFree/java/com/example/v/FeatureGateTest.kt:6 noprops",
+   "app/src/testPaid/java/com/example/v/PaidWrongTest.kt:6 noprops",
+   "app/src/testPaid/java/com/example/v/PremiumTest.kt:5 noprops",
+   "lib/src/free/java/com/example/lib/ApiImpl.kt:3 noprops",
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt:3 noprops"
+  ]
+ }
+}
