@@ -18,6 +18,9 @@ data-class.html
 refactor.html
 refactor.patch
 refactor-selection.json
+add-log.html
+add-log.patch
+add-log-selection.json
 
 # android-run-all の出力
 output/

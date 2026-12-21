@@ -1,0 +1,185 @@
+# android-add-log
+
+Kotlin / Java の関数（メソッド）の先頭に、**関数が呼ばれたことを示す Timber の verbose ログ**を足すツールです。
+
+```kotlin
+override fun onCreate(savedInstanceState: Bundle?) {
+    Timber.v("MainActivity.onCreate") // android-add-log
+    super.onCreate(savedInstanceState)
+```
+
+```java
+public void run() {
+    Timber.v("LegacyHelper.run"); // android-add-log
+    System.out.println("run");
+```
+
+- **既定では書き込みません**（dry-run）。差分（`add-log.patch`）と HTML のプレビュー（`add-log.html`）を出します。`--apply` を指定したときだけ、対象のファイルに書き込みます
+- 足した行には目印（`// android-add-log`）を付けます。`--remove` で、目印の付いた行だけを消せます。もう一度実行しても二重には足しません
+- **Python 3.8 以上の標準ライブラリ**だけで動きます（pip install やビルドは不要です）
+- **ネットワーク通信をしません**。HTML は JS / CSS を埋め込んだ単一ファイルで、外部リソースを読み込みません。AI は使いません
+
+`Timber.v` は Verbose の優先度でログを出します（[Timber](https://github.com/JakeWharton/timber)、[Log.v](https://developer.android.com/reference/android/util/Log#v(java.lang.String,%20java.lang.String))）。ログが出るのは、アプリが `Timber.plant(...)` で Tree を植えたときだけです。ふつうはデバッグビルドだけで `Timber.plant(Timber.DebugTree())` を呼びます（DebugTree はクラス名をタグにします）。
+
+## 使い方
+
+```sh
+# 1. 差分とプレビューを作る（書き込まない）
+python3 android-add-log/add_log.py /path/to/AndroidProject
+open add-log.html   # macOS の場合
+
+# 2a. すべてを書き込む（確認を省くときは -y）
+python3 android-add-log/add_log.py /path/to/AndroidProject --apply
+
+# 2b. HTML のチェックボックスで選んで「選択を保存」した JSON の分だけ書き込む
+python3 android-add-log/add_log.py /path/to/AndroidProject --select ~/Downloads/add-log-selection.json --apply
+
+# 2c. 差分を git で当てる（対象のプロジェクトのルートで）
+cd /path/to/AndroidProject && git apply /path/to/add-log.patch
+
+# 3. 調べ終わったら、足したログを消す
+python3 android-add-log/add_log.py /path/to/AndroidProject --remove --apply
+```
+
+```sh
+# 場所・言語・バリアントを絞る
+python3 android-add-log/add_log.py /path/to/AndroidProject --include 'app/src/main/java/com/example/login/*'
+python3 android-add-log/add_log.py /path/to/AndroidProject --lang kotlin --variant freeDebug
+
+# 既定で対象外の関数にも足す
+python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructors --include-composable
+```
+
+書き込んだあとは、ビルドして確かめてください。プロジェクトの依存に Timber がないときは注意を出します（`implementation 'com.jakewharton.timber:timber:<版>'` を追加してください）。
+
+| オプション | 説明 |
+|---|---|
+| `project` | 対象の Android プロジェクトのルート |
+| `--remove` | このツールで足したログ（目印 `// android-add-log` の付いた `Timber.v(...)` の行と `import timber.log.Timber` の行）を消します |
+| `--lang LANG` | 対象の言語（`kotlin` / `java`）。複数指定できます。既定は両方 |
+| `--include GLOB` | このパス（ルートからの相対パスの glob）のファイルだけを対象にします。複数指定できます |
+| `--exclude GLOB` | 対象から外すパス（ルートからの相対パスの glob）。複数指定できます |
+| `--variant NAME` | このビルドバリアント（例: `freeDebug`）に入るファイルだけを対象にします |
+| `--list-variants` | ビルドバリアントの一覧を表示して終了します |
+| `--include-tests` | テスト（`test` / `androidTest` / `testFixtures`）のファイルも対象にします |
+| `--include-constructors` | コンストラクタにも足します（Kotlin の `init` ブロック・セカンダリコンストラクタ、Java のコンストラクタ） |
+| `--include-composable` | `@Composable` の関数にも足します |
+| `--include-object-methods` | `toString` / `equals` / `hashCode` にも足します |
+| `--exclude-private` | `private` の関数には足しません |
+| `--select JSON` | HTML の「選択を保存」で保存した JSON。選んだ変更だけを当てます |
+| `-o, --output` | 出力 HTML（既定: `add-log.html`） |
+| `--patch PATH` | 出力する差分（既定: `add-log.patch`） |
+| `--csv PATH` | 変更の一覧を CSV（BOM 付き UTF-8）でも出力します |
+| `--json PATH` | 変更の一覧を JSON でも出力します |
+| `--apply` | 選んだ変更を対象のファイルに書き込みます（既定は書き込みません） |
+| `-y, --yes` | `--apply` の確認を省きます。端末から実行していないとき（パイプ・CI など）は、`-y` がないと書き込みません |
+| `-q, --quiet` | サマリーの表示を抑制します |
+
+終了コードは、成功なら 0、引数の誤り（存在しないディレクトリ・バリアント、別のツールの選択の JSON、`--apply` で確認できないなど）なら 2 です。メッセージは「エラー: 」で始まります。
+
+## 足す規則
+
+### メッセージ
+
+`"クラス名.関数名"` です。引数の値は出しません（個人情報などがログに出ないように）。
+
+| 場所 | メッセージの例 |
+|---|---|
+| クラスのメソッド | `MainActivity.onCreate` |
+| 入れ子のクラス（`inner` を含む）・Java の入れ子のクラス・インターフェース | `MainActivity.Inner.work` / `LegacyHelper.Listener.onOther` |
+| `companion object`（名前があっても） | 外側のクラス名（`MainActivity.create`） |
+| `object` の宣言 | その名前（`Registry.register`） |
+| 無名オブジェクト（`object : Runnable { ... }`）・Java の無名クラス・enum の定数の本体 | 外側の名前のあるクラス（`MainActivity.run`） |
+| トップレベルの関数 | ファイル名（`Utils.kt` の `topLevel` は `Utils.topLevel`） |
+| コンストラクタ・`init` | `<init>`（`Session.<init>`） |
+
+- オーバーロードは同じメッセージになります。Kotlin の `$` は `\$` にします
+- 呼び出しごとのタグは、Timber の DebugTree が付けるクラス名です
+
+### 対象にする関数
+
+| 関数 | 既定 | 変えるオプション |
+|---|---|---|
+| 本体のある関数・メソッド（`private` を含む） | 足す | `--exclude-private` で `private` を外す |
+| コンストラクタ（Kotlin の `init`・セカンダリコンストラクタ、Java のコンストラクタ） | 足さない | `--include-constructors` |
+| `@Composable` の関数（再コンポーズのたびに出るため） | 足さない | `--include-composable` |
+| `toString` / `equals` / `hashCode`（ログの出力の中で呼ばれて多くなるため） | 足さない | `--include-object-methods` |
+| 本体のない関数（`abstract`・インターフェース・`external`）、ローカル関数（関数の中の関数）、無名関数・ラムダ、プロパティの `get()` / `set()` | 扱わない | ― |
+| テストのファイル | 足さない | `--include-tests` |
+| どのバリアントにも入らない場所（ビルド外）のファイル | 足さない | ― |
+
+- テストのソースセットと「ビルド外」は、共通モジュール `android-common/android_variants.py` で Gradle の設定から決めます（[ビルドバリアントの設定](https://developer.android.com/build/build-variants)）。一部のバリアントだけに入るファイル（`src/paid/` など）には、HTML・CSV にバリアントを示します
+
+### 足す位置と形
+
+| 元の形 | 足した後 |
+|---|---|
+| `fun a() {` の次の行から本体 | `{` の次の行に、本体の 1 行目と同じ字下げで足す |
+| `fun a() { // コメント` | コメントの行の次に足す |
+| `fun a() {}` / `fun a() { }` | `{`・ログ・`}` の 3 行にする |
+| `fun a() { count = 0 }`（1 行の本体） | `{` の後ろで改行してログを足し、本体の文と `}` をそれぞれ次の行に送る |
+| Java のコンストラクタで、最初の文が `super(...)` / `this(...)` | その文の後ろに足す（Java ではこれらの呼び出しが最初の文でなければならないため） |
+| Kotlin の式本体 `fun a(): Int = x`（戻り値の型あり） | `fun a(): Int {` ／ ログ ／ `return x` ／ `}` にする（「式をブロックにして追加する」） |
+
+- 字下げの 1 段は、ファイルの行頭にタブが多ければタブ、そうでなければ空白 4 つです
+- 改行（LF / CRLF）・BOM・ファイルの最後の改行の有無はそのまま残します。文字コードは UTF-8 だけを扱います
+
+### 書き換えないもの（「要確認」）
+
+| 理由 | 例 |
+|---|---|
+| 式本体で戻り値の型が書かれていない（ブロックにすると `return` の型を書く必要があるため） | `fun untyped() = count + 1` |
+| 式本体の式の終わりを決められない | 括弧が閉じていないなど |
+| 最初の文が `contract { }`（contract は本体の最初の文でなければならないため。[Contracts](https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.contracts/contract.html)） | `fun isReady(v: Any?): Boolean { contract { ... } ... }` |
+| 別の `Timber` を import しているファイル | `import com.example.vendor.Timber` |
+
+### `import timber.log.Timber`
+
+- ファイルに `import timber.log.Timber`（または `import timber.log.*`）がなければ、目印付きで足します（`import timber.log.Timber // android-add-log`）
+- 位置は import の並び（名前の順）の中です。import がなければ `package` の後ろ（空行を挟む）、`package` もなければ `@file:` のアノテーションの後ろかファイルの先頭です
+- ログを 1 つも足さないファイルには足しません
+
+### 二重に足さない
+
+本体の最初の文（`{` の後ろのコメントは飛ばす）が、目印の付いた `Timber.v(...)` の行なら「すでにある」にして足しません。関数の名前を変えた後でも、メッセージは書き換えません（`--remove` で消してから足し直してください）。
+
+## 消す（`--remove`）
+
+- 目印の付いた行のうち、`Timber.v("...")`（Java は `;` 付き）だけの行を、行ごと消します。手で書き換えた行（目印はあるが形が違うもの）は消しません
+- 目印の付いた `import timber.log.Timber` は、ほかに `Timber` を使っていなければ消します（足したときの空行も消します）。目印のない import は残します
+- 式本体をブロックにしたもの・1 行の本体を複数行にしたものは、ブロックの形のまま残ります（ログの行だけを消します）
+- `--remove` は、テスト・ビルド外のファイルも含めて目印を探します（`--include` / `--exclude` / `--lang` で絞れます）
+
+## HTML の操作
+
+- 上のカード: 言語ごとの「追加する」（`--remove` では「消す」）件数と、選んだ変更の件数。言語のカードをクリックすると表示を切り替えます（`--lang` の結果と同じになります）
+- タブ: 「追加するもの」と「追加しないもの（すでにある・要確認・対象外）」。追加しないものには理由を出します
+- ファイルごとに、変更の前後の行（`-` / `+`）を表示します。import を足すファイルには印を付けます。チェックボックスで当てる変更を選びます
+- 「選択を保存」で、選んだ変更（表示している言語のもの）を `add-log-selection.json` に保存します（ブラウザのダウンロード。ネットワークは使いません）。`--select` に渡すと、その変更だけを当てます
+
+## 出力
+
+- 差分（`add-log.patch`）: unified diff。パスは `a/<ルートからの相対パス>` / `b/…` なので、対象のルートで `git apply` / `patch -p1` で当てられます
+- CSV の列: `id, state, selected, lang, file, line, name, category, private, variants, before, after, reason`（列を足すときは末尾に足します）
+- JSON: `meta`（`tool`・`mode`（`add` / `remove`）・対象・指定・状態ごとの件数 `states`・書き換えないファイルの数 `skipped`・選んだ件数・注意 `warnings` など）、`changes`（変更ごとの `id`・状態・言語・場所・メッセージ `name`・種類 `category`・前後の行 `lines`・理由・選んだか）、`importFiles`（import を変えるファイル）
+- `--select` の JSON: `{"tool": "android-add-log", "ids": ["<パス>:<行>:<メッセージ>", ...]}`
+
+## 制限事項
+
+- 構文の解析は正規表現と括弧の対応による軽量なものです（コンパイラは使いません）。サンプルでは、書き換え後の Kotlin・Java がコンパイルできることを確かめていますが、書き込んだあとは必ずビルドで確かめてください
+- Kotlin の式本体の終わりは、改行の前後の記号（行末の演算子・`.`・`?:`・`else` など）で決めます。行頭の `+` / `-` などで続けた式は、Kotlin でも別の文になるので、同じく終わりとみなします
+- 戻り値の型を推論に任せた式本体は書き換えません（型が分からないため）
+- `inline` 関数・`suspend` 関数・拡張関数にも足します。`inline` 関数では、呼び出し元にログの呼び出しが展開されます
+- Java の `record` のコンパクトコンストラクタ、Kotlin のプライマリコンストラクタ（本体がない）には足しません。`init` ブロックがあれば `--include-constructors` でそこに足します
+- 足すログは呼び出しのたびに出ます。頻繁に呼ばれる関数（`onDraw`・`getView`・`RecyclerView.Adapter` のバインドなど）では大量になるので、`--include` / `--exclude` や HTML の選択で絞ってください
+- run-all には組み込んでいません（解析ではなく書き換えのツールのため）
+
+## ファイル構成
+
+| ファイル | 内容 |
+|---|---|
+| `add_log.py` | 本体 |
+| `template.html` | HTML のテンプレート（データを埋め込んで出力します） |
+| `test_add_log.py` | テスト（`python3 -m unittest test_add_log`） |
+| `testdata/sample/` | 足すケースを集めたダミーのプロジェクト（式本体・1 行の本体・コメント付きの `{`・無名オブジェクト・enum の定数の本体・contract・`@Composable`・別の Timber・CRLF・BOM・最後の改行なし・フレーバー・テスト・ビルド外など） |
+| `testdata/expected.patch` | サンプルの期待する差分 |
