@@ -904,3 +904,222 @@ def module_label(modules, rel):
         return "(no-gradle)"
     mod = modules.get(rel)
     return mod.name if mod else (":" + rel.replace("/", ":") if rel else ":")
+
+
+# ---------------------------------------------------------------------------
+# 依存関係（dependencies { } とバージョンカタログ）
+# ---------------------------------------------------------------------------
+def norm_key(s):
+    """バージョンカタログの別名の照合用（jakewharton-timber / jakewharton_timber → jakewharton.timber）。"""
+    return s.lower().replace("-", ".").replace("_", ".")
+
+
+class Catalog(object):
+    """バージョンカタログ（*.versions.toml）の [libraries] と [bundles]。"""
+
+    def __init__(self):
+        self.libs = {}       # 別名（norm_key）→ "group:name"
+        self.bundles = {}    # 別名（norm_key）→ [ライブラリの別名, ...]
+
+
+def parse_catalog(text):
+    cat = Catalog()
+    section = None
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        raw = lines[i].split("#", 1)[0].rstrip()
+        i += 1
+        sm = re.match(r"^\s*\[([\w.-]+)\]\s*$", raw)
+        if sm:
+            section = sm.group(1)
+            continue
+        km = re.match(r"^\s*([\w.-]+)\s*=\s*(.*)$", raw)
+        if not km:
+            continue
+        key, val = norm_key(km.group(1)), km.group(2)
+        if section == "libraries":
+            mm = re.search(r"module\s*=\s*\"([^\"]+)\"", val)
+            if mm:
+                cat.libs[key] = mm.group(1)
+            else:
+                g = re.search(r"group\s*=\s*\"([^\"]+)\"", val)
+                n = re.search(r"name\s*=\s*\"([^\"]+)\"", val)
+                if g and n:
+                    cat.libs[key] = g.group(1) + ":" + n.group(1)
+                else:
+                    s = re.match(r"\s*\"([^\"]+)\"", val)
+                    if s:
+                        cat.libs[key] = s.group(1)
+        elif section == "bundles":
+            buf = val
+            while "]" not in buf and i < len(lines):
+                buf += " " + lines[i].split("#", 1)[0]
+                i += 1
+            cat.bundles[key] = [norm_key(x) for x in re.findall(r"\"([^\"]+)\"", buf)]
+    return cat
+
+
+# KTS の "testFreeImplementation"(...) のような引用符付きの設定名も読む
+DEP_RE = re.compile(r"(?:^|[{;])[ \t]*(?:\"([A-Za-z]\w*)\"[ \t]*(?=\()|([A-Za-z]\w*))[ \t]*(?:\(|[ \t])[ \t]*([^\n;{}]*)",
+                    re.MULTILINE)
+CONFIG_SUFFIX_RE = re.compile(r"(Implementation|Api|CompileOnly|RuntimeOnly|Compile)$")
+
+
+def dep_source_set(cfg):
+    """設定名から、依存関係を追加するソースセットの名前（testFreeImplementation → testFree、implementation → main）。"""
+    base = CONFIG_SUFFIX_RE.sub("", cfg) if cfg[:1].islower() else cfg
+    if base == cfg:
+        base = re.sub(r"(implementation|api|compileOnly|runtimeOnly|compile)$", "", cfg)
+    return base or "main"
+
+
+def dep_config_kind(cfg):
+    """設定名の種類（"implementation" / "api" / "compileOnly" / "runtimeOnly" / "compile"）。依存の設定でなければ None。"""
+    m = re.search(r"(?:^|(?<=[a-z0-9]))(implementation|Implementation|api|Api|compileOnly|CompileOnly|"
+                  r"runtimeOnly|RuntimeOnly|compile|Compile)$", cfg)
+    if not m:
+        return None
+    k = m.group(1)
+    return k[:1].lower() + k[1:]
+
+
+def strip_comments(src):
+    """コメントを空白にする（文字列リテラルは残す。位置と改行は保持）。Gradle のスクリプト用。"""
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        nx = src[i + 1] if i + 1 < n else ""
+        if c == "/" and nx == "/":
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif c == "/" and nx == "*":
+            j = src.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(_blank(src[i:j]))
+            i = j
+        elif c in "\"'":
+            delim = '"""' if src.startswith('"""', i) else ("'''" if src.startswith("'''", i) else c)
+            j = i + len(delim)
+            while j < n and not src.startswith(delim, j):
+                if src[j] == "\\":
+                    j += 1
+                elif src[j] == "\n" and len(delim) == 1:
+                    break
+                j += 1
+            j = min(n, j + len(delim))
+            out.append(src[i:j])
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def find_catalogs(root, excludes=()):
+    """{アクセサー名: Catalog}。
+
+    *.versions.toml はファイル名をアクセサー名にする（gradle/libs.versions.toml → libs）。settings.gradle(.kts) の
+    versionCatalogs { create("deps") { from(files("gradle/deps.toml")) } } で名前を付けたものは、その名前にする。"""
+    catalogs = {}
+    named = {}
+    for f in ("settings.gradle", "settings.gradle.kts"):
+        p = os.path.join(root, f)
+        if os.path.isfile(p):
+            text = strip_comments(read_text(p)[0])
+            for m in re.finditer(r"(?:create\s*\(\s*[\"'](\w+)[\"']\s*\)|\b(\w+))\s*\{[^{}]*?from\s*\(?\s*files\s*\(\s*"
+                                 r"[\"']([^\"']+)[\"']", text):
+                name = m.group(1) or m.group(2)
+                named[os.path.normpath(os.path.join(root, m.group(3)))] = name
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel = "" if rel == "." else rel
+        dirnames[:] = sorted(d for d in dirnames if d not in ALWAYS_SKIP_DIRS and d not in OUTSIDE_SRC_SKIP_DIRS and
+                             d != "src" and not any(fnmatch.fnmatch((rel + "/" + d).lstrip("/"), p) for p in excludes))
+        for f in sorted(filenames):
+            p = os.path.normpath(os.path.join(dirpath, f))
+            if f.endswith(".versions.toml") or p in named:
+                name = named.get(p) or f[:-len(".versions.toml")]
+                catalogs.setdefault(name, parse_catalog(read_text(p)[0]))
+    return catalogs
+
+
+# 依存の宣言: 設定名（"..." で囲んだ KTS の書き方も）と、その引数（括弧の中は複数行でもよい。括弧なしは行末まで）
+DEP_DECL_RE = re.compile(r"(?:^|[{;\n])[ \t]*(?:\"([A-Za-z]\w*)\"|([A-Za-z]\w*))[ \t]*(\(|[ \t]+(?=\S))")
+CATALOG_REF_RE = re.compile(r"(?<![\w.$])([A-Za-z]\w*)((?:\.[A-Za-z_]\w*)+)")
+
+
+def declared_library(text, catalogs, group, artifact):
+    """build.gradle(.kts) の本文で、ライブラリ group:artifact を宣言している (ソースセット名, 設定の種類) の集合。
+
+    直接の座標（"group:artifact:版"、Groovy の group: '...', name: '...'）と、バージョンカタログの参照
+    （libs.xxx、libs.bundles.xxx）を読む。コメントの中は数えない。
+    例: implementation → ("main", "implementation")、debugImplementation → ("debug", "implementation")。"""
+    text = strip_comments(text)
+    out = set()
+    coord_re = re.compile(r"^%s:%s(?::|$)" % (re.escape(group), re.escape(artifact)))
+    for m in DEP_DECL_RE.finditer(text):
+        cfg = m.group(1) or m.group(2)
+        kind = dep_config_kind(cfg)
+        if kind is None:
+            continue
+        if m.group(3) == "(":
+            o = m.end() - 1
+            arg = text[o + 1:match_paren(text, o)]
+        else:
+            e = text.find("\n", m.end())
+            arg = text[m.end():len(text) if e < 0 else e]
+        coords = [s for s in re.findall(r"[\"']([^\"'\n]+)[\"']", arg)]
+        g = re.search(r"\bgroup\s*[:=]\s*[\"']([^\"']+)[\"']", arg)
+        a = re.search(r"\bname\s*[:=]\s*[\"']([^\"']+)[\"']", arg)
+        if g and a:
+            coords.append(g.group(1) + ":" + a.group(1))
+        bare = re.sub(r"[\"'][^\"'\n]*[\"']", " ", arg)
+        for rm in CATALOG_REF_RE.finditer(bare):
+            c = catalogs.get(rm.group(1))
+            if c is None:
+                continue
+            rest = rm.group(2)[1:]
+            if rest.startswith("bundles."):
+                coords += [c.libs[k] for k in c.bundles.get(norm_key(rest[8:]), []) if k in c.libs]
+            elif norm_key(rest) in c.libs:
+                coords.append(c.libs[norm_key(rest)])
+        if any(coord_re.match(s.strip()) for s in coords):
+            out.add((dep_source_set(cfg), kind))
+    return out
+
+
+def project_dependencies(text):
+    """build.gradle(.kts) の本文で、依存している別のモジュール [(":path", 設定の種類)]（project(":core") と
+    projects.core の書き方）。コメントの中は数えない。"""
+    text = strip_comments(text)
+    out = []
+    for m in DEP_DECL_RE.finditer(text):
+        cfg = m.group(1) or m.group(2)
+        kind = dep_config_kind(cfg)
+        if kind is None:
+            continue
+        if m.group(3) == "(":
+            o = m.end() - 1
+            arg = text[o + 1:match_paren(text, o)]
+        else:
+            e = text.find("\n", m.end())
+            arg = text[m.end():len(text) if e < 0 else e]
+        for pm in re.finditer(r"project\s*\(\s*(?:path\s*[:=]\s*)?[\"']([^\"']+)[\"']", arg):
+            p = pm.group(1)
+            out.append((p if p.startswith(":") else ":" + p, kind))
+        for pm in re.finditer(r"(?<![\w.])projects((?:\.\w+)+)", arg):
+            out.append(("~" + pm.group(1)[1:].replace(".", ":"), kind))   # 型安全なアクセサー（名前の照合は呼び出し側で）
+    return out
+
+
+def build_file(root, module_rel):
+    """モジュールの build.gradle(.kts) のパス（なければ None）。"""
+    for f in ("build.gradle.kts", "build.gradle"):
+        p = os.path.join(root, module_rel, f) if module_rel else os.path.join(root, f)
+        if os.path.isfile(p):
+            return p
+    return None

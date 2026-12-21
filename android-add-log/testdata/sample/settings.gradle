@@ -1,2 +1,3 @@
 rootProject.name = "AddLogSample"
 include ':app'
+include ':core', ':feature', ':ui', ':legacy'

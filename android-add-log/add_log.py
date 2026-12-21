@@ -55,6 +55,7 @@ TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 DATA_MARKER = "/*__ADD_LOG_DATA__*/null"
 
 MARKER = "// android-add-log"
+DEFAULT_PREFIX = "[add-log] "   # Logcat でこのツールのログだけを絞り込むための、メッセージの接頭辞
 TIMBER_IMPORT = "timber.log.Timber"
 OUTSIDE_LABEL = "ビルド外"
 ALWAYS_SKIP_DIRS = set(av.ALWAYS_SKIP_DIRS) | {"node_modules", ".svn", ".hg", "__pycache__"}
@@ -63,10 +64,11 @@ SET_KINDS = ("main", "test", "androidTest", "testFixtures")
 
 LANGS = ["kotlin", "java"]
 LANG_LABELS = {"kotlin": "Kotlin", "java": "Java"}
-STATES = ["add", "convert", "remove", "exists", "review", "excluded"]
-STATE_LABELS = {"add": "追加する", "convert": "式をブロックにして追加する", "remove": "消す",
+STATES = ["add", "convert", "update", "remove", "exists", "review", "excluded"]
+STATE_LABELS = {"add": "追加する", "convert": "式をブロックにして追加する", "update": "行番号などを直す", "remove": "消す",
                 "exists": "すでにある", "review": "要確認（書き換えない）", "excluded": "対象外"}
-APPLICABLE = ("add", "convert", "remove")
+APPLICABLE = ("add", "convert", "update", "remove")
+TOKEN_RE = re.compile("\x00(\\d+)\x00")   # 行番号の仮の印（書き換えた後の行が決まってから置き換える）
 CATEGORIES = ["function", "constructor", "composable", "objectMethod"]
 CATEGORY_LABELS = {"function": "関数", "constructor": "コンストラクタ・init", "composable": "@Composable",
                    "objectMethod": "toString / equals / hashCode"}
@@ -184,7 +186,7 @@ def ctx_of(loc):
 
 
 def plan_masks(modules, ctxs, warnings):
-    """(バリアントの並び, コンテキスト → 含まれるバリアントのビットマスク)。var-to-val と同じ。"""
+    """(バリアントの並び, コンテキスト → 含まれるバリアントのビットマスク, variant_plans の結果)。var-to-val と同じ。"""
     plans, notes = av.variant_plans(modules)
     for n in notes:
         warnings.append("バリアントの対応を決められません: " + n)
@@ -204,7 +206,7 @@ def plan_masks(modules, ctxs, warnings):
             if not name.startswith("?") and mrel in sets and any(name in sets[mrel][k] for k in SET_KINDS):
                 m |= 1 << v
         mask[ctx] = m
-    return variants, mask
+    return variants, mask, plans
 
 
 def mask_label(m, all_mask, variants):
@@ -702,6 +704,14 @@ def java_member(c, s, b, cls, stack):
 # ---------------------------------------------------------------------------
 # 書き換えの位置
 # ---------------------------------------------------------------------------
+def log_literal(lang, message):
+    """メッセージの文字列リテラル（"..."）。"""
+    msg = message.replace("\\", "\\\\").replace('"', '\\"')
+    if lang == "kotlin":
+        msg = msg.replace("$", "\\$")
+    return '"%s"' % msg
+
+
 def log_stmt(lang, message):
     if lang == "kotlin":
         msg = message.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
@@ -732,11 +742,16 @@ def body_indent(sf, c, open_pos, decl_indent, unit):
 
 
 def already_logged(sf, c, pos):
-    """位置 pos（本体の "{" の直後など）の後ろの最初の文が、このツールのログか（コメントは飛ばす）。"""
+    """位置 pos（本体の "{" の直後など）の後ろの最初の文が、このツールのログか（コメントは飛ばす）。
+
+    ログなら、その文字列リテラルの (開始, 終わり)（直せない形なら None）。ログでなければ False。"""
     j = skip_ws(c, pos)
     e = sf.text.find("\n", j)
     line = sf.text[j:len(sf.text) if e < 0 else e]
-    return line.startswith("Timber.v(") and MARKER in line
+    if not (line.startswith("Timber.v(") and MARKER in line):
+        return False
+    m = re.match(r'Timber\.v\(("(?:[^"\\\n]|\\.)*")\)', line)
+    return (j + m.start(1), j + m.end(1)) if m else None
 
 
 def plan_block(sf, c, f, stmt, unit):
@@ -754,8 +769,9 @@ def plan_block(sf, c, f, stmt, unit):
         j = skip_ws(c, b + 1)
         if re.match(r"contract\s*[({]", c[j:]):
             return None, "review", "最初の文が contract のため、前に文を置けません"
-    if already_logged(sf, c, insert_after):
-        return None, "exists", ""
+    lit = already_logged(sf, c, insert_after)
+    if lit is not False:
+        return lit, "exists", ""
     decl_indent = sf.indent_of(f.pos)
     ind = body_indent(sf, c, insert_after - 1, decl_indent, unit)
     nl = sf.nl
@@ -956,9 +972,11 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
     files = find_files(root, includes, excludes, index)
     warnings = []
     ctxs = sorted({ctx_of(loc) for _, _, _, locs in files for loc in locs}, key=lambda x: (x[0] or "", x[1]))
-    variants, ctx_mask = plan_masks(modules, ctxs, warnings)
+    variants, ctx_mask, plans = plan_masks(modules, ctxs, warnings)
     all_mask = (1 << len(variants)) - 1
     sel = [v[0] for v in variants].index(variant) if variant else None
+    timber = None if remove else TimberDeps(root, modules, excludes)
+    no_timber = Counter()   # Timber のないモジュール → ファイルの数
     out = []
     skipped = Counter()
     for path, rel, lang, locs in files:
@@ -979,27 +997,101 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
             if sel is not None and not (m >> sel & 1):
                 skipped["variant"] += 1
                 continue
+            tm = 0
+            for loc in locs:
+                tm |= timber.mask(loc, plans)
+            tm &= m
+            if not tm or (sel is not None and not (tm >> sel & 1)):
+                skipped["noTimber"] += 1
+                no_timber[locs[0].module] += 1
+                continue
+            note = ""
+            if tm != m:
+                have = [i for i in range(len(variants)) if tm >> i & 1]
+                lack = [i for i in range(len(variants)) if (m & ~tm) >> i & 1]
+                note = ("Timber の依存は %s のバリアントだけにあります（%s ではコンパイルできません）"
+                        % (av.describe_variant_set(have, variants) or ", ".join(variants[i][0] for i in have),
+                           av.describe_variant_set(lack, variants) or ", ".join(variants[i][0] for i in lack)))
+            label = (label, note)
         out.append((path, rel, lang, label))
-    return out, skipped, warnings
+    if timber is not None:
+        if no_timber:
+            warnings.append("Timber の依存（implementation / api）がないモジュールのファイルは書き換えません: %s（%d ファイル）"
+                            % (timber.names(no_timber), sum(no_timber.values())))
+        for rel in sorted(no_timber, key=lambda r: r or ""):
+            src = timber.via_api(rel)
+            if src:
+                warnings.append("%s は %s の api から Timber を使えますが、%s の build.gradle に Timber の宣言がないため"
+                                "対象にしていません" % (timber.names([rel]), timber.names(src), timber.names([rel])))
+        if not any(timber.sets.values()):
+            warnings.append("Timber（com.jakewharton.timber:timber）を implementation / api で宣言しているモジュールが"
+                            "見つかりません。依存に追加し、Application で Timber.plant(Timber.DebugTree()) を呼んでください")
+    return out, skipped, warnings, sorted(timber.names([r]) for r, v in timber.sets.items() if v) if timber else []
 
 
-def timber_dependency(root):
-    """Gradle の設定（build.gradle(.kts)・libs.versions.toml）に Timber があるか。"""
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in ALWAYS_SKIP_DIRS and d not in OUTSIDE_SRC_SKIP_DIRS
-                       and d != "src"]
-        for f in filenames:
-            if f in ("build.gradle", "build.gradle.kts") or f.endswith(".versions.toml"):
-                try:
-                    with open(os.path.join(dirpath, f), "r", encoding="utf-8", errors="replace") as fh:
-                        if "com.jakewharton.timber" in fh.read():
-                            return True
-                except OSError:
-                    continue
-    return False
+TIMBER_GROUP, TIMBER_ARTIFACT = "com.jakewharton.timber", "timber"
+# Timber を使えるとみなす設定（コンパイルのクラスパスに入るもの）。compileOnly は実行時に無いおそれ、runtimeOnly はコンパイルに入らない
+TIMBER_KINDS = ("implementation", "api", "compile")
 
 
-def plan_file_add(sf, rel, lang, label, opts):
+class TimberDeps(object):
+    """モジュールごとに、Timber を宣言しているソースセット（implementation → main、debugImplementation → debug）。
+
+    そのモジュールの build.gradle(.kts) に書いたものだけを数える（依存先のモジュールの api から届くものは数えない）。"""
+
+    def __init__(self, root, modules, excludes=()):
+        self.modules = modules
+        catalogs = av.find_catalogs(root, excludes)
+        self.sets = {}       # モジュールの相対ディレクトリ → {ソースセット名}
+        self.api = set()     # Timber を api（compile）で公開しているモジュール
+        self.texts = {}
+        for rel in modules:
+            path = av.build_file(root, rel)
+            text = av.read_text(path)[0] if path else ""
+            self.texts[rel] = text
+            decl = av.declared_library(text, catalogs, TIMBER_GROUP, TIMBER_ARTIFACT)
+            self.sets[rel] = {ss for ss, kind in decl if kind in TIMBER_KINDS}
+            if any(kind in ("api", "compile") for _, kind in decl):
+                self.api.add(rel)
+
+    def names(self, rels):
+        return ", ".join(sorted(av.module_label(self.modules, r) for r in rels))
+
+    def mask(self, loc, plans):
+        """ファイルの場所 loc で Timber が使えるバリアントのビットマスク。"""
+        decl = self.sets.get(loc.module) or set()
+        if not decl:
+            return 0
+        kind = loc.test_kind
+        m = 0
+        for v, (_, _, _, sets) in enumerate(plans):
+            if sets is None:
+                m |= 1 << v   # バリアントを読み取れない: 宣言があれば使えるとみなす
+                continue
+            ms = sets.get(loc.module) or {}
+            names = set(ms.get("main", []))
+            if kind:
+                names |= set(ms.get(kind, []))
+            if decl & names:
+                m |= 1 << v
+        return m
+
+    def via_api(self, rel):
+        """自分では宣言せず、依存先のモジュールの api から Timber が届くモジュールなら、その依存先 [相対ディレクトリ]。"""
+        def key(name):   # :feature-login と projects.featureLogin を同じにする
+            return re.sub(r"[-_]", "", name.lstrip(":~").lower())
+        by_name = {mod.name: r for r, mod in self.modules.items()}
+        by_key = {key(mod.name): r for r, mod in self.modules.items()}
+        out = []
+        for target, kind in av.project_dependencies(self.texts.get(rel, "")):
+            r = by_key.get(key(target)) if target.startswith("~") else by_name.get(target)
+            if r is not None and r in self.api and kind in TIMBER_KINDS and r not in out:
+                out.append(r)
+        return out
+
+
+def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
+    label, note = label if isinstance(label, tuple) else (label, "")
     c = clean_source(sf.text, kotlin=lang == "kotlin")
     base = os.path.splitext(os.path.basename(rel))[0]
     funcs = parse_kotlin(c, base) if lang == "kotlin" else parse_java(c, base)
@@ -1015,6 +1107,7 @@ def plan_file_add(sf, rel, lang, label, opts):
             ("id", change_id(rel, line, f.message)), ("state", "excluded"), ("lang", lang), ("file", rel),
             ("line", line), ("name", f.message), ("category", f.category), ("private", f.private),
             ("variants", label), ("reason", ""), ("lines", []), ("selected", False),
+            ("message", prefix + f.message),
         ])
         changes.append(ch)
         why = excluded_reason(f, opts)
@@ -1024,15 +1117,25 @@ def plan_file_add(sf, rel, lang, label, opts):
         if conflict:
             ch["state"], ch["reason"] = "review", conflict
             continue
-        stmt = log_stmt(lang, f.message)
+        token = "\x00%d\x00" % len(changes)
+        text = "%s%s (%s:%s)" % (prefix, f.message, os.path.basename(rel), token)
+        stmt = log_stmt(lang, text)
         if f.kind == "expr":
             edits, state, why = plan_expr(sf, c, f, stmt, unit)
         else:
             edits, state, why = plan_block(sf, c, f, stmt, unit)
-        ch["state"], ch["reason"] = state, why
+        if state == "exists":
+            if edits:
+                # すでにあるログ: 行番号・関数名・接頭辞が今のものと違えば直す（同じなら、行が決まってから「すでにある」に戻す）
+                a, b = edits
+                ch["_old"] = sf.text[a:b]
+                edits = [(a, b, log_literal(lang, text))]
+                state = "update"
+            ch["reason"] = ""
+        ch["state"], ch["reason"] = state, why or (note if state in ("add", "convert") else "")
+        ch["message"] = text
         if edits:
-            ch["edits"] = edits
-            ch["lines"] = preview(sf, edits)
+            ch["_tmpl"] = edits
     return changes, (imp or [])
 
 
@@ -1071,7 +1174,7 @@ def plan_file_remove(sf, rel, lang, label):
         ch = OrderedDict([
             ("id", change_id(rel, k, msg)), ("state", "remove"), ("lang", lang), ("file", rel), ("line", k),
             ("name", msg), ("category", ""), ("private", False), ("variants", label), ("reason", ""),
-            ("lines", []), ("selected", False),
+            ("lines", []), ("selected", False), ("message", msg),
         ])
         ch["edits"] = [(s, e, "")]
         ch["lines"] = preview(sf, ch["edits"])
@@ -1079,12 +1182,73 @@ def plan_file_remove(sf, rel, lang, label):
     return changes, import_edits
 
 
+def final_lines(sf, edits):
+    """編集 edits を当てた後の行番号を求める関数 f(位置, 置き換えの中の位置) を返す。"""
+    edits = sorted(edits, key=lambda x: (x[0], x[1]))
+    starts = [e[0] for e in edits]
+    acc = [0]
+    for s, e, r in edits:
+        acc.append(acc[-1] + r.count("\n") - sf.text.count("\n", s, e))
+
+    def line_of(pos, rep_text=None, k=0):
+        i = bisect.bisect_left(starts, pos) if rep_text is not None else bisect.bisect_right(starts, pos)
+        # pos より前で終わる編集の改行の増減（同じ位置の編集は、置き換えの中の位置なら含めない）
+        delta = acc[i]
+        return sf.line_no(pos) + delta + (rep_text[:k].count("\n") if rep_text is not None else 0)
+    return line_of
+
+
+def resolve_lines(changes, sfs, imports):
+    """ログのメッセージの行番号（仮の印）を、書き換えた後のファイルの行番号にする。
+
+    選んだ変更は、同じファイルの選んだ変更（と import）をすべて当てた後の行。選んでいない変更は、
+    適用できる変更をすべて当てた後の行（プレビュー用）。すでにあるログ（update）は、直した後のリテラルが今と
+    同じなら「すでにある」に戻す。"""
+    by_file = OrderedDict()
+    for ch in changes:
+        if "_tmpl" in ch:
+            by_file.setdefault(ch["file"], []).append(ch)
+    for rel, chs in by_file.items():
+        sf = sfs[rel]
+        imp = imports.get(rel) or []
+        for group in ([c for c in chs if c["selected"]], [c for c in chs if not c["selected"]]):
+            if not group:
+                continue
+            base = [c for c in chs if c["selected"]] if group[0]["selected"] else \
+                [c for c in chs if c["state"] in APPLICABLE]
+            edits = [e for c in base for e in c["_tmpl"]] + (imp if base else [])
+            line_of = final_lines(sf, edits)
+            for ch in group:
+                out = []
+                for s, e, r in ch["_tmpl"]:
+                    def sub(m, s=s, r=r):
+                        return str(line_of(s, r, m.start()))
+                    out.append((s, e, TOKEN_RE.sub(sub, r)))
+                line = None
+                for s, e, r in ch["_tmpl"]:
+                    m = TOKEN_RE.search(r)
+                    if m:
+                        line = line_of(s, r, m.start())
+                ch["message"] = TOKEN_RE.sub(str(line), ch["message"]) if line else ch["message"]
+                if ch["state"] == "update" and out[0][2] == ch["_old"]:
+                    ch["state"], ch["selected"] = "exists", False
+                    continue
+                ch["edits"] = out
+                ch["lines"] = preview(sf, out)
+    for ch in changes:
+        ch.pop("_tmpl", None)
+        ch.pop("_old", None)
+        if ch["state"] not in APPLICABLE:
+            ch.pop("edits", None)
+
+
 def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, include_tests=False,
-               opts=None, select=None, remove=False):
+               opts=None, select=None, remove=False, prefix=DEFAULT_PREFIX):
     """書き換えの計画を作る（ファイルには書き込まない）。"""
     t0 = time.time()
     opts = opts or {}
-    files, skipped, warnings = scan_files(project, includes, excludes, variant, include_tests, langs, remove)
+    files, skipped, warnings, timber_modules = scan_files(project, includes, excludes, variant, include_tests, langs,
+                                                          remove)
     changes = []
     sfs = {}
     imports = {}
@@ -1100,7 +1264,7 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
                 continue
             chs, imp = plan_file_remove(sf, rel, lang, label)
         else:
-            chs, imp = plan_file_add(sf, rel, lang, label, opts)
+            chs, imp = plan_file_add(sf, rel, lang, label, opts, prefix)
         if chs or imp:
             sfs[rel] = sf
             imports[rel] = imp
@@ -1110,18 +1274,16 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
     for ch in changes:
         if ch["state"] not in APPLICABLE:
             continue
-        spans = [(a, b) for a, b, _ in ch["edits"]]
+        key = "_tmpl" if "_tmpl" in ch else "edits"
+        spans = [(a, b) for a, b, _ in ch[key]]
         prev = taken.setdefault(ch["file"], [])
         if any(a < te and ts < b or (a == b == ts == te) for a, b in spans for ts, te in prev):
             ch["state"], ch["reason"], ch["lines"] = "review", "ほかの変更と同じ位置を書き換えます", []
-            del ch["edits"]
+            del ch[key]
             continue
         prev += spans
     if unreadable:
         warnings.append("UTF-8 として読めない %d 個のファイルは対象外にしました" % unreadable)
-    if not remove and changes and not timber_dependency(project):
-        warnings.append("Gradle の設定に Timber（com.jakewharton.timber:timber）の依存が見つかりません。"
-                        "依存に追加し、Application で Timber.plant(Timber.DebugTree()) を呼んでください")
     select_ids = None
     if select is not None:
         select_ids = set(select)
@@ -1130,6 +1292,8 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             warnings.append("--select の %d 件は、今回の対象に見つかりませんでした（例: %s）" % (len(missing), missing[0]))
     for ch in changes:
         ch["selected"] = ch["state"] in APPLICABLE and (select_ids is None or ch["id"] in select_ids)
+    if not remove:
+        resolve_lines(changes, sfs, imports)
     changes.sort(key=lambda x: (x["file"], x["line"], x["name"]))
     meta = OrderedDict([
         ("tool", TOOL_NAME), ("mode", "remove" if remove else "add"),
@@ -1139,9 +1303,12 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
         ("langs", [x for x in LANGS if x in langs]),
         ("includes", list(includes)), ("excludes", list(excludes)), ("variant", variant or ""),
         ("options", OrderedDict((k, bool(v)) for k, v in sorted(opts.items()))),
+        ("prefix", "" if remove else prefix),
         ("includeTests", bool(include_tests)), ("select", select is not None),
         ("files", len(files)),
-        ("skipped", OrderedDict((k, skipped[k]) for k in ("test", "outside", "variant", "lang") if skipped[k])),
+        ("skipped", OrderedDict((k, skipped[k]) for k in ("test", "outside", "variant", "lang", "noTimber")
+                                if skipped[k])),
+        ("timberModules", timber_modules),
         ("states", OrderedDict((s, sum(1 for x in changes if x["state"] == s)) for s in STATES)),
         ("selectedChanges", sum(1 for x in changes if x["selected"])),
         ("selectedFiles", len({x["file"] for x in changes if x["selected"]})),
@@ -1235,7 +1402,7 @@ def write_html(plan, out_path, patch):
 
 
 CSV_COLUMNS = ["id", "state", "selected", "lang", "file", "line", "name", "category", "private", "variants",
-               "before", "after", "reason"]
+               "before", "after", "reason", "message"]
 
 
 def write_csv(plan, out_path):
@@ -1247,7 +1414,8 @@ def write_csv(plan, out_path):
             after = "\n".join(r["text"] for r in ch["lines"] if r["t"] != "del")
             w.writerow([ch["id"], STATE_LABELS[ch["state"]], "1" if ch["selected"] else "", LANG_LABELS[ch["lang"]],
                         ch["file"], ch["line"], ch["name"], CATEGORY_LABELS.get(ch["category"], ""),
-                        "1" if ch["private"] else "", ch["variants"], before, after, ch["reason"]])
+                        "1" if ch["private"] else "", ch["variants"], before, after, ch["reason"],
+                        ch.get("message", "")])
 
 
 def write_json(plan, out_path):
@@ -1274,8 +1442,9 @@ def print_summary(plan, out=None):
     if meta["mode"] == "remove":
         print("  消すログ: %d 件" % st["remove"], file=out)
     else:
-        print("  追加する: %d 件（うち式をブロックにする %d 件）／ すでにある %d ／ 要確認 %d ／ 対象外 %d"
-              % (st["add"] + st["convert"], st["convert"], st["exists"], st["review"], st["excluded"]), file=out)
+        print("  追加する: %d 件（うち式をブロックにする %d 件）／ 行番号などを直す %d ／ すでにある %d ／ 要確認 %d ／ 対象外 %d"
+              % (st["add"] + st["convert"], st["convert"], st["update"], st["exists"], st["review"], st["excluded"]),
+              file=out)
     sk = meta["skipped"]
     notes = []
     if sk.get("test"):
@@ -1284,6 +1453,8 @@ def print_summary(plan, out=None):
         notes.append("ビルド外 %d" % sk["outside"])
     if sk.get("variant"):
         notes.append("ほかのバリアント %d" % sk["variant"])
+    if sk.get("noTimber"):
+        notes.append("Timber のないモジュール %d" % sk["noTimber"])
     if notes:
         print("  書き換えないファイル: %s" % "、".join(notes), file=out)
     print("選んだ変更: %d 件（%d ファイル。import を変えるファイル %d）"
@@ -1331,6 +1502,9 @@ def main(argv=None):
     ap.add_argument("--include-composable", action="store_true", help="@Composable の関数にも足す")
     ap.add_argument("--include-object-methods", action="store_true", help="toString / equals / hashCode にも足す")
     ap.add_argument("--exclude-private", action="store_true", help="private の関数には足さない")
+    ap.add_argument("--prefix", default=DEFAULT_PREFIX,
+                    help="メッセージの先頭に付ける文字列。Logcat でこのツールのログだけを絞り込むのに使う"
+                         "（既定: \"%s\"。\"\" で付けない）" % DEFAULT_PREFIX)
     ap.add_argument("--select", metavar="JSON", help="HTML の「選択を保存」で保存した JSON。選んだ変更だけを当てる")
     ap.add_argument("-o", "--output", default="add-log.html", help="出力 HTML（既定: add-log.html）")
     ap.add_argument("--patch", default="add-log.patch", help="出力する差分（既定: add-log.patch）")
@@ -1347,12 +1521,14 @@ def main(argv=None):
         lines = av.describe_variants(av.find_modules(args.project, args.exclude))
         print("\n".join(lines) if lines else "ビルドバリアントが見つかりません（Gradle の android { } を読み取れません）")
         return 0
+    if re.search(r"[\x00-\x1f\x7f\u2028\u2029]", args.prefix):
+        return fail("--prefix に改行・制御文字は使えません")
     opts = {"constructors": args.include_constructors, "composable": args.include_composable,
             "object_methods": args.include_object_methods, "exclude_private": args.exclude_private}
     try:
         select = load_select(args.select) if args.select else None
         plan = build_plan(args.project, args.lang or LANGS, args.include, args.exclude, args.variant,
-                          args.include_tests, opts, select, args.remove)
+                          args.include_tests, opts, select, args.remove, args.prefix)
     except InputError as e:
         return fail(str(e))
     except av.VariantError as e:

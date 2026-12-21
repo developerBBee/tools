@@ -254,5 +254,77 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual([l.source_set for l in index.classify_all("app/src/old/A.kt")], [None])
 
 
+
+class DependencyTest(unittest.TestCase):
+    CATALOG = (
+        "[versions]\ntimber = \"5.0.1\"\n\n[libraries]\n"
+        "jakewharton-timber = { module = \"com.jakewharton.timber:timber\", version.ref = \"timber\" }\n"
+        "timber-g = { group = \"com.jakewharton.timber\", name = \"timber\", version = \"5.0.1\" }\n"
+        "junit = \"junit:junit:4.13.2\"  # コメント\n\n"
+        "[bundles]\nlogging = [\n    \"jakewharton-timber\",\n    \"junit\",\n]\n"
+    )
+
+    def lib(self, text, catalogs=None):
+        cats = {"libs": av.parse_catalog(self.CATALOG)} if catalogs is None else catalogs
+        return sorted(av.declared_library(text, cats, "com.jakewharton.timber", "timber"))
+
+    def test_catalog(self):
+        c = av.parse_catalog(self.CATALOG)
+        self.assertEqual(c.libs["jakewharton.timber"], "com.jakewharton.timber:timber")
+        self.assertEqual(c.libs["timber.g"], "com.jakewharton.timber:timber")
+        self.assertEqual(c.libs["junit"], "junit:junit:4.13.2")
+        self.assertEqual(c.bundles["logging"], ["jakewharton.timber", "junit"])
+
+    def test_declared_library(self):
+        self.assertEqual(self.lib("dependencies {\n    implementation 'com.jakewharton.timber:timber:5.0.1'\n}"),
+                         [("main", "implementation")])
+        self.assertEqual(self.lib('dependencies {\n    implementation("com.jakewharton.timber:timber:$v")\n}'),
+                         [("main", "implementation")])
+        self.assertEqual(self.lib("dependencies {\n    debugImplementation group: 'com.jakewharton.timber', "
+                                  "name: 'timber', version: '5.0.1'\n}"), [("debug", "implementation")])
+        self.assertEqual(self.lib("dependencies {\n    api(\n        libs.jakewharton.timber\n    )\n}"),
+                         [("main", "api")])
+        self.assertEqual(self.lib('dependencies {\n    "freeImplementation"(libs.bundles.logging)\n}'),
+                         [("free", "implementation")])
+        self.assertEqual(self.lib("dependencies {\n    testImplementation libs.timber.g\n"
+                                  "    compileOnly 'com.jakewharton.timber:timber:5'\n}"),
+                         [("main", "compileOnly"), ("test", "implementation")])
+        # コメント・別のアーティファクト・カタログにない参照は数えない
+        self.assertEqual(self.lib("dependencies {\n    // implementation 'com.jakewharton.timber:timber:5'\n"
+                                  "    /* api libs.jakewharton.timber */\n"
+                                  "    implementation 'com.jakewharton.timber:timber-lint:5'\n"
+                                  "    implementation libs.other.timber\n}"), [])
+        # カタログのアクセサー名が違えば読まない
+        self.assertEqual(self.lib("dependencies { implementation(deps.jakewharton.timber) }"), [])
+
+    def test_find_catalogs_and_projects(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(tmp, "gradle"))
+            with open(os.path.join(tmp, "gradle", "libs.versions.toml"), "w") as f:
+                f.write(self.CATALOG)
+            with open(os.path.join(tmp, "gradle", "shared.toml"), "w") as f:
+                f.write("[libraries]\nlog = \"com.jakewharton.timber:timber:5.0.1\"\n")
+            with open(os.path.join(tmp, "settings.gradle.kts"), "w") as f:
+                f.write('dependencyResolutionManagement {\n    versionCatalogs {\n        create("deps") {\n'
+                        '            from(files("gradle/shared.toml"))\n        }\n    }\n}\n')
+            cats = av.find_catalogs(tmp)
+            self.assertEqual(sorted(cats), ["deps", "libs"])
+            self.assertEqual(self.lib("dependencies { implementation(deps.log) }", cats), [("main", "implementation")])
+        finally:
+            shutil.rmtree(tmp)
+        self.assertEqual(av.project_dependencies("dependencies {\n    implementation project(':core')\n"
+                                                 "    api(projects.featureLogin)\n"
+                                                 "    // implementation project(':old')\n}"),
+                         [(":core", "implementation"), ("~featureLogin", "api")])
+
+    def test_dep_config(self):
+        self.assertEqual(av.dep_source_set("testFreeImplementation"), "testFree")
+        self.assertEqual(av.dep_source_set("implementation"), "main")
+        self.assertEqual(av.dep_config_kind("freeDebugApi"), "api")
+        self.assertEqual(av.dep_config_kind("kapt"), None)
+        self.assertEqual(av.dep_config_kind("debugCompileOnly"), "compileOnly")
+
+
 if __name__ == "__main__":
     unittest.main()

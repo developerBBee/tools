@@ -535,8 +535,7 @@ def norm_dep(s):
     return "." + re.sub(r"[-_.:/()\"'\s,+]+", ".", s.lower()) + "."
 
 
-def norm_key(s):
-    return s.lower().replace("-", ".").replace("_", ".")
+norm_key = av.norm_key
 
 
 def binding_name(layout):
@@ -956,65 +955,17 @@ def parse_aidl(text, rel, module, sset, skind):
 # ---------------------------------------------------------------------------
 # Gradle
 # ---------------------------------------------------------------------------
-class Catalog(object):
-    def __init__(self):
-        self.libs = {}
-        self.bundles = {}
-
-
-def parse_catalog(text):
-    cat = Catalog()
-    section = None
-    lines = text.split("\n")
-    i = 0
-    while i < len(lines):
-        raw = lines[i].split("#", 1)[0].rstrip()
-        i += 1
-        sm = re.match(r"^\s*\[([\w.-]+)\]\s*$", raw)
-        if sm:
-            section = sm.group(1)
-            continue
-        km = re.match(r"^\s*([\w.-]+)\s*=\s*(.*)$", raw)
-        if not km:
-            continue
-        key, val = norm_key(km.group(1)), km.group(2)
-        if section == "libraries":
-            mm = re.search(r"module\s*=\s*\"([^\"]+)\"", val)
-            if mm:
-                cat.libs[key] = mm.group(1)
-            else:
-                g = re.search(r"group\s*=\s*\"([^\"]+)\"", val)
-                n = re.search(r"name\s*=\s*\"([^\"]+)\"", val)
-                if g and n:
-                    cat.libs[key] = g.group(1) + ":" + n.group(1)
-                else:
-                    s = re.match(r"\s*\"([^\"]+)\"", val)
-                    if s:
-                        cat.libs[key] = s.group(1)
-        elif section == "bundles":
-            buf = val
-            while "]" not in buf and i < len(lines):
-                buf += " " + lines[i].split("#", 1)[0]
-                i += 1
-            cat.bundles[key] = [norm_key(x) for x in re.findall(r"\"([^\"]+)\"", buf)]
-    return cat
-
-
-# KTS の "testFreeImplementation"(...) のような引用符付きの設定名も読む
-DEP_RE = re.compile(r"(?:^|[{;])[ \t]*(?:\"([A-Za-z]\w*)\"[ \t]*(?=\()|([A-Za-z]\w*))[ \t]*(?:\(|[ \t])[ \t]*([^\n;{}]*)",
-                    re.MULTILINE)
-CONFIG_SUFFIX_RE = re.compile(r"(Implementation|Api|CompileOnly|RuntimeOnly|Compile)$")
+# バージョンカタログ・依存の設定名の読み取りは共通モジュール（android_variants）のものを使う
+Catalog = av.Catalog
+parse_catalog = av.parse_catalog
+DEP_RE = av.DEP_RE
+CONFIG_SUFFIX_RE = av.CONFIG_SUFFIX_RE
 PROJECT_DEP_RE = re.compile(r"project\s*\(\s*(?:path\s*[:=]\s*)?[\"']([^\"']+)[\"']")
 DOTTED_RE = re.compile(r"(?<![\w.$])([A-Za-z]\w*)((?:\.[A-Za-z_]\w*)+)")
 EXT_VALUE_RE = re.compile(r"[\"']?([A-Za-z_]\w*)[\"']?\s*[:=]\s*[\"']([^\"'$\s]+:[^\"'\s]+)[\"']")
 
 
-def dep_source_set(cfg):
-    """設定名から、依存関係を追加するソースセットの名前（testFreeImplementation → testFree、implementation → main）。"""
-    base = CONFIG_SUFFIX_RE.sub("", cfg) if cfg[:1].islower() else cfg
-    if base == cfg:
-        base = re.sub(r"(implementation|api|compileOnly|runtimeOnly|compile)$", "", cfg)
-    return base or "main"
+dep_source_set = av.dep_source_set
 
 
 def dep_category(cfg):

@@ -1,0 +1,11 @@
+[versions]
+timber = "5.0.1"
+
+[libraries]
+jakewharton-timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
+junit = "junit:junit:4.13.2"
+
+[bundles]
+logging = [
+    "jakewharton-timber",
+]

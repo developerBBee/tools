@@ -4,17 +4,18 @@ Kotlin / Java の関数（メソッド）の先頭に、**関数が呼ばれた�
 
 ```kotlin
 override fun onCreate(savedInstanceState: Bundle?) {
-    Timber.v("MainActivity.onCreate") // android-add-log
+    Timber.v("[add-log] MainActivity.onCreate (MainActivity.kt:14)") // android-add-log
     super.onCreate(savedInstanceState)
 ```
 
 ```java
 public void run() {
-    Timber.v("LegacyHelper.run"); // android-add-log
+    Timber.v("[add-log] LegacyHelper.run (LegacyHelper.java:34)"); // android-add-log
     System.out.println("run");
 ```
 
 - **既定では書き込みません**（dry-run）。差分（`add-log.patch`）と HTML のプレビュー（`add-log.html`）を出します。`--apply` を指定したときだけ、対象のファイルに書き込みます
+- メッセージの先頭に接頭辞（既定は `[add-log] `）を付けます。Logcat でこの文字列を検索すると、このツールで足したログだけに絞り込めます（`--prefix` で変えられます）
 - 足した行には目印（`// android-add-log`）を付けます。`--remove` で、目印の付いた行だけを消せます。もう一度実行しても二重には足しません
 - **Python 3.8 以上の標準ライブラリ**だけで動きます（pip install やビルドは不要です）
 - **ネットワーク通信をしません**。HTML は JS / CSS を埋め込んだ単一ファイルで、外部リソースを読み込みません。AI は使いません
@@ -50,7 +51,7 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --lang kotlin --varia
 python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructors --include-composable
 ```
 
-書き込んだあとは、ビルドして確かめてください。プロジェクトの依存に Timber がないときは注意を出します（`implementation 'com.jakewharton.timber:timber:<版>'` を追加してください）。
+書き込んだあとは、ビルドして確かめてください。**Timber を依存に宣言しているモジュールのファイルだけ**を書き換えます（下の「対象にするモジュール」）。
 
 | オプション | 説明 |
 |---|---|
@@ -66,6 +67,7 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 | `--include-composable` | `@Composable` の関数にも足します |
 | `--include-object-methods` | `toString` / `equals` / `hashCode` にも足します |
 | `--exclude-private` | `private` の関数には足しません |
+| `--prefix TEXT` | メッセージの先頭に付ける文字列（既定: `[add-log] `）。`--prefix ""` で付けません。改行・制御文字は使えません |
 | `--select JSON` | HTML の「選択を保存」で保存した JSON。選んだ変更だけを当てます |
 | `-o, --output` | 出力 HTML（既定: `add-log.html`） |
 | `--patch PATH` | 出力する差分（既定: `add-log.patch`） |
@@ -81,11 +83,20 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 
 ### メッセージ
 
-`"クラス名.関数名"` です。引数の値は出しません（個人情報などがログに出ないように）。
+`"[add-log] クラス名.関数名 (ファイル名.kt:行番号)"`（接頭辞 + クラス名.関数名 + 末尾のリンク）です。引数の値は出しません（個人情報などがログに出ないように）。
+
+- **接頭辞**: このツールで足したログだけを Logcat で絞り込むための文字列です。Android Studio の Logcat の検索欄に `message:[add-log]` と入れると絞り込めます（`message:` はメッセージに含まれるかで絞り込むキー）（[Logcat のクエリ](https://developer.android.com/studio/debug/logcat#key-value-search)）。`adb logcat` なら `| grep "\[add-log\]"` です
+- **タグ**: 付けません。Timber の DebugTree が、呼び出したクラス名を自動でタグにします（[Timber](https://github.com/JakeWharton/timber)）。クラス名のタグでの絞り込みはそのまま使えます
+- 接頭辞の `"`・`\`（と Kotlin の `$`）はエスケープします
+
+- **末尾のリンク** `(MainActivity.kt:14)`: 拡張子付きのファイル名と、足したログ（`Timber.v(...)`）の行番号です。行番号は、同じファイルに選んだ変更（ほかの関数へのログ・式本体の書き換え・import）をすべて当てた後の行です。Android Studio の Logcat は、メッセージの中の `ファイル名.kt:行番号` / `ファイル名.java:行番号` をリンクにし、クリックするとその行を開きます。プロジェクトに同じ名前のファイルが複数あるとき（フレーバーごとの同名ファイルなど）は、どれを開くかを選ぶリンクになります（Android Studio の [`SimpleFileLinkFilter`](https://github.com/JetBrains/android/blob/master/logcat/src/com/android/tools/idea/logcat/hyperlinks/SimpleFileLinkFilter.kt)。公式ドキュメントには書かれていない動きです）
+- ファイル名が英字・`_` 以外で始まるもの、英数字・`.`・`_`・`-` 以外の文字を含むものは、リンクになりません
+
+下の表の例は、接頭辞と末尾のリンクを除いた部分です。
 
 | 場所 | メッセージの例 |
 |---|---|
-| クラスのメソッド | `MainActivity.onCreate` |
+| クラスのメソッド | `MainActivity.onCreate`（実際のメッセージは `[add-log] MainActivity.onCreate`） |
 | 入れ子のクラス（`inner` を含む）・Java の入れ子のクラス・インターフェース | `MainActivity.Inner.work` / `LegacyHelper.Listener.onOther` |
 | `companion object`（名前があっても） | 外側のクラス名（`MainActivity.create`） |
 | `object` の宣言 | その名前（`Registry.register`） |
@@ -95,6 +106,23 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 
 - オーバーロードは同じメッセージになります。Kotlin の `$` は `\$` にします
 - 呼び出しごとのタグは、Timber の DebugTree が付けるクラス名です
+
+### 対象にするモジュール
+
+そのモジュール自身の `build.gradle` / `build.gradle.kts` に、Timber（`com.jakewharton.timber:timber`）を `implementation` / `api`（古い `compile` も）で宣言しているモジュールのファイルだけに足します。
+
+| 書き方 | 例 |
+|---|---|
+| Groovy に直接 | `implementation 'com.jakewharton.timber:timber:5.0.1'`、`implementation "com.jakewharton.timber:timber:$timberVersion"`、`implementation group: 'com.jakewharton.timber', name: 'timber', version: '5.0.1'` |
+| Kotlin Script に直接 | `implementation("com.jakewharton.timber:timber:5.0.1")` |
+| バージョンカタログ | `implementation(libs.timber)`、`api(libs.jakewharton.timber)`（別名 `jakewharton-timber`）、`implementation(libs.bundles.logging)`（バンドル） |
+
+- バージョンカタログは `gradle/libs.versions.toml`（アクセサー `libs`）のほか、ほかの `*.versions.toml` と、settings の `versionCatalogs { create("deps") { from(files("…")) } }` で付けた名前も読みます（[バージョンカタログ](https://developer.android.com/build/migrate-to-catalogs)）
+- コメントの中の宣言は数えません。`compileOnly`（実行時に無いおそれ）・`runtimeOnly`（コンパイルに入らない）は数えません
+- **一部のバリアントだけ**（`debugImplementation`・`freeImplementation` など）: そのファイルが入るバリアントのうち、どれか 1 つで Timber を使えれば足します。使えないバリアントがあるときは「Timber の依存は debug のバリアントだけにあります（release ではコンパイルできません）」のように理由の欄に示します（[依存関係の設定](https://developer.android.com/build/dependencies#dependency_configurations)）。`--variant` を指定したときは、そのバリアントで使えるファイルだけに足します
+- テストのファイル（`--include-tests`）は、`testImplementation` / `androidTestImplementation` の宣言も数えます
+- **依存先のモジュールの `api` から届く Timber は数えません**。たとえば `:feature` が `implementation project(':core')` で、`:core` が `api(libs.timber)` のとき、`:feature` は対象外にして注意を出します
+- Timber のないモジュールのファイルは、「書き換えないファイル: Timber のないモジュール N」の件数と、モジュール名の注意だけに出します（関数ごとの一覧には出しません）
 
 ### 対象にする関数
 
@@ -139,13 +167,18 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 - 位置は import の並び（名前の順）の中です。import がなければ `package` の後ろ（空行を挟む）、`package` もなければ `@file:` のアノテーションの後ろかファイルの先頭です
 - ログを 1 つも足さないファイルには足しません
 
-### 二重に足さない
+### 二重に足さない・行番号を直す
 
-本体の最初の文（`{` の後ろのコメントは飛ばす）が、目印の付いた `Timber.v(...)` の行なら「すでにある」にして足しません。関数の名前を変えた後でも、メッセージは書き換えません（`--remove` で消してから足し直してください）。
+本体の最初の文（`{` の後ろのコメントは飛ばす）が、目印の付いた `Timber.v(...)` の行なら、新しくは足しません。
+
+- そのログのメッセージが、今のもの（接頭辞・クラス名.関数名・ファイル名・行番号）と同じなら「すでにある」にします
+- 違えば「行番号などを直す」にして、メッセージの文字列だけを書き換えます。ログを足した後にコードを編集して行がずれたとき、関数・ファイルの名前や `--prefix` を変えたとき、以前の版で足したもの（末尾のリンクがない）は、もう一度実行すると直ります
+- 行番号は、その回に足す・直す変更をすべて当てた後の行で決めます。そのため、ログのない関数が残っているファイルでは、それらに足す分だけ既存のログの行番号も直ります。HTML で一部だけを選んで `--select` で当てたときも、選んだ変更だけを当てた後の行になります（HTML のプレビューの行番号は、すべてを選んだときのものです）
+- 文字列を手で書き換えた行（文字列リテラル 1 つでない形）は直しません
 
 ## 消す（`--remove`）
 
-- 目印の付いた行のうち、`Timber.v("...")`（Java は `;` 付き）だけの行を、行ごと消します。手で書き換えた行（目印はあるが形が違うもの）は消しません
+- 目印の付いた行のうち、`Timber.v("...")`（Java は `;` 付き）だけの行を、行ごと消します。接頭辞が何でも（付いていなくても）消します。手で書き換えた行（目印はあるが形が違うもの）は消しません
 - 目印の付いた `import timber.log.Timber` は、ほかに `Timber` を使っていなければ消します（足したときの空行も消します）。目印のない import は残します
 - 式本体をブロックにしたもの・1 行の本体を複数行にしたものは、ブロックの形のまま残ります（ログの行だけを消します）
 - `--remove` は、テスト・ビルド外のファイルも含めて目印を探します（`--include` / `--exclude` / `--lang` で絞れます）
@@ -153,16 +186,16 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 ## HTML の操作
 
 - 上のカード: 言語ごとの「追加する」（`--remove` では「消す」）件数と、選んだ変更の件数。言語のカードをクリックすると表示を切り替えます（`--lang` の結果と同じになります）
-- タブ: 「追加するもの」と「追加しないもの（すでにある・要確認・対象外）」。追加しないものには理由を出します
+- タブ: 「追加・修正するもの」（追加する・式をブロックにして追加する・行番号などを直す）と「追加しないもの（すでにある・要確認・対象外）」。追加しないものには理由を出します
 - ファイルごとに、変更の前後の行（`-` / `+`）を表示します。import を足すファイルには印を付けます。チェックボックスで当てる変更を選びます
 - 「選択を保存」で、選んだ変更（表示している言語のもの）を `add-log-selection.json` に保存します（ブラウザのダウンロード。ネットワークは使いません）。`--select` に渡すと、その変更だけを当てます
 
 ## 出力
 
 - 差分（`add-log.patch`）: unified diff。パスは `a/<ルートからの相対パス>` / `b/…` なので、対象のルートで `git apply` / `patch -p1` で当てられます
-- CSV の列: `id, state, selected, lang, file, line, name, category, private, variants, before, after, reason`（列を足すときは末尾に足します）
-- JSON: `meta`（`tool`・`mode`（`add` / `remove`）・対象・指定・状態ごとの件数 `states`・書き換えないファイルの数 `skipped`・選んだ件数・注意 `warnings` など）、`changes`（変更ごとの `id`・状態・言語・場所・メッセージ `name`・種類 `category`・前後の行 `lines`・理由・選んだか）、`importFiles`（import を変えるファイル）
-- `--select` の JSON: `{"tool": "android-add-log", "ids": ["<パス>:<行>:<メッセージ>", ...]}`
+- CSV の列: `id, state, selected, lang, file, line, name, category, private, variants, before, after, reason, message`（`name` は「クラス名.関数名」、`message` は接頭辞を付けた実際のメッセージ）（列を足すときは末尾に足します）
+- JSON: `meta`（`tool`・`mode`（`add` / `remove`）・対象・指定・接頭辞 `prefix`・Timber を宣言しているモジュール `timberModules`・状態ごとの件数 `states`・書き換えないファイルの数 `skipped`・選んだ件数・注意 `warnings` など）、`changes`（変更ごとの `id`・状態・言語・場所・「クラス名.関数名」`name`・実際のメッセージ `message`・種類 `category`・前後の行 `lines`・理由・選んだか）、`importFiles`（import を変えるファイル）
+- `--select` の JSON: `{"tool": "android-add-log", "ids": ["<パス>:<行>:<クラス名.関数名>", ...]}`（接頭辞を変えても同じ id です）
 
 ## 制限事項
 
@@ -172,6 +205,7 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 - `inline` 関数・`suspend` 関数・拡張関数にも足します。`inline` 関数では、呼び出し元にログの呼び出しが展開されます
 - Java の `record` のコンパクトコンストラクタ、Kotlin のプライマリコンストラクタ（本体がない）には足しません。`init` ブロックがあれば `--include-constructors` でそこに足します
 - 足すログは呼び出しのたびに出ます。頻繁に呼ばれる関数（`onDraw`・`getView`・`RecyclerView.Adapter` のバインドなど）では大量になるので、`--include` / `--exclude` や HTML の選択で絞ってください
+- Timber の依存は、各モジュールの `build.gradle(.kts)` の `dependencies { }` を文字列として読んで判定します。`ext` の変数（`implementation deps.timber`）・`buildSrc` の定数・規約プラグインや `allprojects { }` で足した依存は読めないため、そのモジュールは対象外になります
 - run-all には組み込んでいません（解析ではなく書き換えのツールのため）
 
 ## ファイル構成
@@ -181,5 +215,5 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 | `add_log.py` | 本体 |
 | `template.html` | HTML のテンプレート（データを埋め込んで出力します） |
 | `test_add_log.py` | テスト（`python3 -m unittest test_add_log`） |
-| `testdata/sample/` | 足すケースを集めたダミーのプロジェクト（式本体・1 行の本体・コメント付きの `{`・無名オブジェクト・enum の定数の本体・contract・`@Composable`・別の Timber・CRLF・BOM・最後の改行なし・フレーバー・テスト・ビルド外など） |
+| `testdata/sample/` | 足すケースを集めたダミーのプロジェクト（Timber の宣言の書き方が違う複数のモジュール（Groovy・KTS・カタログの別名とバンドル・`debugImplementation`・依存先の `api` だけ）、式本体・1 行の本体・コメント付きの `{`・無名オブジェクト・enum の定数の本体・contract・`@Composable`・別の Timber・CRLF・BOM・最後の改行なし・フレーバー・テスト・ビルド外など） |
 | `testdata/expected.patch` | サンプルの期待する差分 |
