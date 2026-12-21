@@ -66,14 +66,28 @@ CONTINUE_PREV = {"=", ".", "?.", ",", "+", "-", "*", "/", "%", "&&", "||", "?:",
 CONTINUE_NEXT = {".", "?.", "?:", "&&", "||", "as", ")", "]", "->", ":"}
 CTRL_OWNERS = {"if", "when", "catch"}
 LOOP_OWNERS = {"for", "while"}
+# ラムダの中でも this が変わらない（レシーバーがないか、対象のプロパティを持たない）と分かっている関数。
+# これ以外のラムダは apply / with / DSL のようにレシーバーが変わるかもしれないので、代入先を決めつけない
+PLAIN_LAMBDA_CALLEES = {
+    "let", "also", "takeIf", "takeUnless", "repeat", "lazy", "synchronized", "use", "useLines", "forEachLine",
+    "forEach", "forEachIndexed", "onEach", "map", "mapIndexed", "mapNotNull", "flatMap", "filter", "filterNot",
+    "any", "all", "none", "count", "find", "first", "firstOrNull", "last", "lastOrNull", "fold", "reduce",
+    "sumOf", "sortedBy", "sortBy", "groupBy", "associate", "associateBy", "associateWith", "getOrPut", "getOrElse",
+    "launch", "async", "withContext", "runBlocking", "collect", "collectLatest", "observe", "subscribe",
+    "post", "postDelayed", "runOnUiThread", "thread", "Thread", "Runnable", "setOnClickListener",
+    "setOnLongClickListener"}
 
 IGNORE_RE = re.compile(r"var-to-val:ignore(-next-line)?")
 TWO_WAY_RE = re.compile(r"@=\{([^}]*)\}")
+# カスタムビューの属性への片方向バインディング（自動 setter）。android: と tools: は除く
+ONE_WAY_RE = re.compile(r"""\b(?!android:|tools:)\w+:([A-Za-z_]\w*)\s*=\s*["']@\{""")
+JAVA_SETTER_RE = re.compile(r"\b(set[A-Z]\w*)\s*\(|::\s*(set[A-Z]\w*)")
+IMPORT_ALIAS_RE = re.compile(r"^[ \t]*import[ \t]+[\w.`]*\.(`[^`\n]+`|\w+)[ \t]+as[ \t]+(`[^`\n]+`|\w+)", re.MULTILINE)
 XML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 SNIPPET_MAX = 200
 
 TOKEN_RE = re.compile(
-    r"`[^`\n]+`|[A-Za-z_][A-Za-z0-9_]*|0[xXbB][0-9A-Fa-f_]+[uUlL]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[fFdDuUlL]*"
+    r"`[^`\n]+`|[^\W\d]\w*|0[xXbB][0-9A-Fa-f_]+[uUlL]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[fFdDuUlL]*"
     r"|\?\.|\?:|::|\.\.<|\.\.|->|\+\+|--|===|!==|==|!=|<=|>=|\+=|-=|\*=|/=|%=|&&|\|\||\n|[^\s]")
 
 
@@ -172,7 +186,8 @@ def clean_source(src):
 # Kotlin の構造（ブロック・宣言・代入）
 # ---------------------------------------------------------------------------
 class Block:
-    __slots__ = ("start", "end", "parent", "kind", "sub", "name", "interface", "model", "depth")
+    __slots__ = ("start", "end", "parent", "kind", "sub", "name", "interface", "model", "depth",
+                 "companion", "receiver", "in_loop", "handler")
 
     def __init__(self, start, parent, kind, sub, name=None):
         self.start, self.end, self.parent = start, None, parent
@@ -182,11 +197,16 @@ class Block:
         self.interface = False
         self.model = None         # Realm / Room のモデルなら理由の文字列
         self.depth = 0
+        self.companion = False    # companion object（private のメンバーに外側のクラスからも代入できる）
+        self.receiver = False     # 中の this が外側と違うかもしれない（拡張関数・apply などのラムダ）
+        self.in_loop = False      # 中括弧のないループの本体にある（for (...) if (...) { ここ }）
+        self.handler = False      # catch / finally
 
 
 class Pending:
     """class / fun のキーワードを見てから、本体の { が来るまでの状態。"""
-    __slots__ = ("kind", "depth", "eq", "name", "pos", "block", "interface", "header_start")
+    __slots__ = ("kind", "depth", "eq", "name", "pos", "block", "interface", "header_start", "companion",
+                 "extension")
 
     def __init__(self, kind, depth, name, pos, interface=False):
         self.kind, self.depth, self.name, self.pos = kind, depth, name, pos
@@ -194,6 +214,8 @@ class Pending:
         self.block = None
         self.interface = interface
         self.header_start = pos
+        self.companion = False
+        self.extension = False    # 拡張関数
 
 
 class Decl:
@@ -210,12 +232,14 @@ class Decl:
 
 
 class Site:
-    __slots__ = ("name", "pos", "op", "qual", "block", "file", "branch")
+    __slots__ = ("name", "pos", "op", "qual", "block", "file", "branch", "in_loop", "receiver")
 
     def __init__(self, name, pos, op, qual, block):
         self.name, self.pos, self.op, self.qual, self.block = name, pos, op, qual, block
         self.file = None
         self.branch = False   # 中括弧のない分岐の先頭（a -> x = 1、else x = 2、if (c) x = 1）
+        self.in_loop = False  # 中括弧のないループの本体
+        self.receiver = False   # 本体が式の拡張関数の中（this が外側と違うかもしれない）
 
 
 def tokenize(text):
@@ -224,6 +248,11 @@ def tokenize(text):
 
 def ident(t):
     return t[0].isalpha() or t[0] == "_" or t[0] == "`"
+
+
+def toks_adjacent(a, b):
+    """トークン a の直後に（空白なしで）b が続くか。"""
+    return a[1] + len(a[0]) == b[1]
 
 
 def bare(name):
@@ -241,6 +270,7 @@ class KotlinFile:
         self.sites = []
         self.refs = []          # (名前, 位置) プロパティ参照 ::name
         self.match = {}
+        self.brace_match = {}   # } のトークンの添字 → { の添字
         self.line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
         self._parse()
 
@@ -268,8 +298,10 @@ class KotlinFile:
     def _parse(self):
         toks = self.toks
         n = len(toks)
-        # frames: [ブロックの添字 or None(ファイル), 括弧のスタック [(文字, 直前のトークン, トークンの添字)]]
-        frames = [[None, []]]
+        # frames: [ブロックの添字 or None(ファイル), 括弧のスタック [(文字, 直前のトークン, トークンの添字)],
+        #          { のトークンの添字, } のあとに戻す pending]
+        # pending を戻すのは、class A(val cb: () -> Unit = {}) { ... } のように、本体の前に { } があるため
+        frames = [[None, [], None, None]]
         pending = None
         open_stack = []
         last_owner = None   # 直前に閉じた ( の前のトークン
@@ -294,6 +326,7 @@ class KotlinFile:
                 p = self.sig_prev(i)
                 pt = self.tok(p)
                 parent = frame[0]
+                receiver = pending is not None and pending.kind == "fun" and pending.extension
                 if pt == "init" and not parens:
                     b = Block(pos, parent, "code", "init", "init")
                 elif pt == ")" and last_owner == "constructor" and not parens:
@@ -303,11 +336,14 @@ class KotlinFile:
                     if pending.kind == "class":
                         b = Block(pos, parent, "class", "class", pending.name)
                         b.interface = pending.interface
+                        b.companion = pending.companion
                         b.model = self._model_reason(pending.header_start, pos)
                         pending.block = len(self.blocks)
                     else:
                         b = Block(pos, parent, "code", "fun", pending.name)
                     pending = None
+                elif not parens and self._enum_entry(p, parent):
+                    b = Block(pos, parent, "class", "class", self._enum_entry(p, parent))
                 elif parens:
                     b = Block(pos, parent, "code", "lambda")
                 elif pt in ("else", "try", "finally", "->", "when"):
@@ -330,14 +366,24 @@ class KotlinFile:
                 if pending is not None and pending.depth == len(parens):
                     pending = None
                 b.depth = len(frames)
+                if b.sub == "lambda":
+                    callee = last_owner if pt == ")" else pt
+                    b.receiver = receiver or callee not in PLAIN_LAMBDA_CALLEES
+                else:
+                    b.receiver = receiver
+                if b.sub == "ctrl":
+                    b.in_loop = self._in_loop(i)
+                    b.handler = pt == "finally" or (pt == ")" and last_owner == "catch")
                 self.blocks.append(b)
-                frames.append([len(self.blocks) - 1, []])
+                frames.append([len(self.blocks) - 1, [], i, pending])
+                pending = None
                 continue
             if t == "}":
-                if len(frames) > 1:
-                    bi = frames.pop()[0]
-                    self.blocks[bi].end = pos
                 pending = None
+                if len(frames) > 1:
+                    bi, _, oi, pending = frames.pop()
+                    self.blocks[bi].end = pos
+                    self.brace_match[i] = oi
                 continue
             if t == ";":
                 if pending is not None and pending.depth == len(parens):
@@ -356,6 +402,7 @@ class KotlinFile:
                     name = "object"
                 pending = Pending("class", len(parens), name, pos, interface=(t == "interface"))
                 pending.header_start = self._header_start(i)
+                pending.companion = t == "object" and pt == "companion"
                 continue
             if t == "fun" and pt not in ("::", "."):
                 if pending is not None and pending.kind == "class" and pending.depth == len(parens) and \
@@ -364,7 +411,7 @@ class KotlinFile:
                 j = self.sig_next(i)
                 if self.tok(j) == "<":
                     j = self._skip_angle(j)
-                name = None
+                name, extension = None, False
                 # 名前（拡張関数 Foo.bar なら bar）
                 k = j
                 while k < n:
@@ -372,13 +419,15 @@ class KotlinFile:
                     if ident(tk):
                         name = bare(tk)
                         k += 1
-                    elif tk in (".", "?"):
+                    elif tk in (".", "?", "?."):
+                        extension = True
                         k += 1
                     elif tk == "<":
                         k = self._skip_angle(k)
                     else:
                         break
                 pending = Pending("fun", len(parens), name, pos)
+                pending.extension = extension
                 continue
             if t == "=" and pending is not None and pending.kind == "fun" and pending.depth == len(parens):
                 pending.eq = True
@@ -394,16 +443,62 @@ class KotlinFile:
                     self.refs.append((bare(toks[j][0]), toks[j][1]))
                 continue
             if t in ("++", "--"):
-                self._incdec(i, frame)
+                self._incdec(i, frame, pending is not None and pending.kind == "fun" and pending.extension)
                 continue
             if ident(t):
-                # 代入演算子は同じ行にあるものだけ。括弧の中（名前付き引数・既定値）は代入ではない
-                nt = self.tok(i + 1)
+                # 括弧の中（名前付き引数・既定値）は代入ではない
+                nt = self.tok(self.sig_next(i))
                 if nt in ASSIGN_OPS and not parens:
                     self._assign(i, frame, nt)
         for b in self.blocks:
             if b.end is None:
                 b.end = len(self.text)
+
+    def _enum_entry(self, p, parent):
+        """クラスの本体の直下で、{ の前のトークン p が列挙子（A { / A(1) {）ならその名前。"""
+        if parent is None or self.blocks[parent].kind != "class":
+            return None
+        if self.tok(p) == ")":
+            p = self.sig_prev(self._open_of(p) or 0)
+        if p >= 0 and ident(self.tok(p)) and self.tok(self.sig_prev(p)) in ("{", ","):
+            return bare(self.tok(p))
+        return None
+
+    def _in_loop(self, i):
+        """トークン i から始まる文・ブロックが、中括弧のないループの本体の中にあるか。
+        for (a in b) if (c) { ここ } のように、if / when / try をさかのぼって調べる。"""
+        while i > 0:
+            p = self.sig_prev(i)
+            pt = self.tok(p)
+            if pt == "do":
+                return True
+            if pt in ("when", "try", "finally"):
+                i = p
+                if pt == "finally" and self.sig_prev(p) in self.brace_match:
+                    i = self.brace_match[self.sig_prev(p)]
+            elif pt == ")":
+                o = self.sig_prev(self._open_of(p) or 0)
+                owner = self.tok(o)
+                if owner in LOOP_OWNERS:
+                    return True
+                if owner not in CTRL_OWNERS:
+                    return False
+                i = o
+                if owner == "catch" and self.sig_prev(o) in self.brace_match:
+                    i = self.brace_match[self.sig_prev(o)]
+            elif pt == "else":
+                q = self.sig_prev(p)
+                if q in self.brace_match:
+                    i = self.brace_match[q]
+                else:
+                    while q >= 0 and self.tok(q) not in ("if", "{", "}"):
+                        q -= 1
+                    if self.tok(q) != "if":
+                        return False
+                    i = q
+            else:
+                return False
+        return False
 
     def _header_start(self, i):
         """class キーワードの宣言の始まり。その行と、すぐ上に続くアノテーションの行を含める。"""
@@ -441,24 +536,22 @@ class KotlinFile:
 
     # -- 代入 ------------------------------------------------------------------
     def _qual(self, i):
-        """トークン i の名前の前の修飾: none / this / other。"""
+        """トークン i の名前の前の修飾: none / this / other。
+        this@Outer.x と super.x は、いちばん内側のクラスのものとは限らないので other にする。"""
         p = self.sig_prev(i)
         pt = self.tok(p)
         if pt not in (".", "?."):
             return "none"
         q = self.sig_prev(p)
         qt = self.tok(q)
-        if qt in ("this", "super"):
-            return "this"
-        # this@Outer.x
-        if ident(qt) and self.tok(q - 1) == "@" and self.tok(q - 2) in ("this", "super"):
-            return "this"
-        return "other"
+        return "this" if qt == "this" else "other"
 
     def _assign(self, i, frame, op):
         p = self.sig_prev(i)
         pt = self.tok(p)
-        if pt in ("val", "var", ":", "typealias", "fun", "@", "class", "object", "interface", "import", "package"):
+        if pt == "@" and toks_adjacent(self.toks[p], self.toks[i]):
+            return   # アノテーション。label@ x = 1 は代入
+        if pt in ("val", "var", ":", "typealias", "fun", "class", "object", "interface", "import", "package"):
             return
         # 宣言の型の一部（val x: Foo.Bar = ...）を代入とみなさない
         if pt in (".", "?."):
@@ -469,6 +562,7 @@ class KotlinFile:
                 return
         site = Site(bare(self.toks[i][0]), self.toks[i][1], op, self._qual(i), frame[0])
         site.branch = pt in ("->", "else") or (pt == ")" and self.tok(self.sig_prev(self._open_of(p) or 0)) == "if")
+        site.in_loop = self._in_loop(i)
         self.sites.append(site)
 
     def _is_decl_type(self, k):
@@ -477,36 +571,64 @@ class KotlinFile:
         q = self.sig_prev(p)
         return ident(self.tok(p)) and self.tok(q) in ("val", "var")
 
-    def _incdec(self, i, frame):
+    def _incdec(self, i, frame, receiver):
         toks = self.toks
-        n = len(toks)
-        p = i - 1
-        # 後置: x++ / a.x++（同じ行の直前が値）。a[i]++ は添字の代入（set の呼び出し）なので数えない
+        p, j = i - 1, i + 1
+
+        def add(k, qual):
+            site = Site(bare(toks[k][0]), toks[k][1], toks[i][0], qual, frame[0])
+            site.receiver = receiver
+            self.sites.append(site)
+
+        # 後置: x++ / a.x++ / x!!++ / (x)++（同じ行の直前が値）。a[i]++ は添字の代入（set の呼び出し）なので数えない
         if p >= 0 and toks[p][0] != "\n":
             pt = toks[p][0]
-            operand = (ident(pt) and pt not in ("return", "in", "is", "as", "else", "throw", "if", "when")) or \
+            operand = (ident(pt) and pt not in ("return", "in", "is", "as", "else", "throw", "if", "when", "do")) or \
                 pt in (")", "]", "!") or pt[0].isdigit()
+            # if (c) ++x・a and ++x のように、前と離れて後ろに続いていれば前置
+            if operand and j < len(toks) and (ident(toks[j][0]) or toks[j][0] == "(") and \
+                    toks_adjacent(toks[i], toks[j]) and not toks_adjacent(toks[p], toks[i]):
+                operand = False
+            if operand and pt == ")" and self.tok(self.sig_prev(self._open_of(p) or 0)) in CTRL_OWNERS | LOOP_OWNERS:
+                operand = False   # if (c)++x
             if operand:
-                if ident(pt):
-                    self.sites.append(Site(bare(pt), toks[p][1], toks[i][0], self._qual(p), frame[0]))
+                while self.tok(p) in ("!", ")"):
+                    if self.tok(p) == ")":
+                        o = self._open_of(p)
+                        if o is None or (o > 0 and ident(toks[o - 1][0]) and toks_adjacent(toks[o - 1], toks[o])):
+                            return   # 関数の呼び出し
+                    p -= 1
+                if ident(self.tok(p)):
+                    add(p, self._qual(p))
                 return
-        # 前置: ++x / ++this.x / ++a.b.x
-        j = i + 1
-        chain = []
-        while j < n:
-            t = toks[j][0]
-            if ident(t):
-                chain.append(j)
-                if self.tok(j + 1) in (".", "?."):
-                    j += 2
-                    continue
-            break
-        if chain:
-            last = chain[-1]
-            qual = "none"
-            if len(chain) > 1:
-                qual = "this" if toks[chain[0]][0] in ("this", "super") and len(chain) == 2 else "other"
-            self.sites.append(Site(bare(toks[last][0]), toks[last][1], toks[i][0], qual, frame[0]))
+        # 前置: ++x / ++this.x / ++this@A.x / ++a.b.x / ++a[0].x / ++f().x / ++(x)
+        while self.tok(j) == "(":
+            j += 1
+        if not ident(self.tok(j)):
+            return
+        root, last, names = self.tok(j), j, 1
+        labeled = False
+        j += 1
+        if root in ("this", "super") and self.tok(j) == "@":
+            labeled = True
+            j += 2
+        while j < len(toks):
+            t = self.tok(j)
+            if t in ("(", "["):
+                last = None      # 呼び出し・添字の結果。続けて .x があれば x が対象
+                j = self._find_close(j) + 1
+            elif t == "!":
+                j += 1
+            elif self.tok(self.sig_next(j - 1)) in (".", "?."):
+                last = self.sig_next(self.sig_next(j - 1))
+                names += 1
+                if not ident(self.tok(last)):
+                    return
+                j = last + 1
+            else:
+                break
+        if last is not None:
+            add(last, "none" if names == 1 else "this" if root == "this" and names == 2 and not labeled else "other")
 
     # -- 宣言 ------------------------------------------------------------------
     def _decl(self, i, frame, pending):
@@ -566,6 +688,8 @@ class KotlinFile:
         # 型
         if self.tok(j) == ":":
             j = self._skip_type(j + 1)
+        if self.tok(j) == "\n" and self.tok(self.sig_next(j)) in ("=", "by"):
+            j = self.sig_next(j)   # 次の行に = 初期値
         t = self.tok(j)
         d.has_init = t == "="
         d.delegate = t == "by"
@@ -682,6 +806,8 @@ class KotlinFile:
         toks = self.toks
         n = len(toks)
         k = self._statement_end(j)
+        if self.tok(k) == ";":
+            k += 1   # var x = 0; private set
         custom, svis, anns, span = False, None, [], None
         for _ in range(2):
             m = self.sig_next(k - 1) if k < n and toks[k][0] == "\n" else k
@@ -910,7 +1036,8 @@ class Project:
         self.refs_by_name = defaultdict(list)     # 名前 → [ファイルの添字]
         self.java_setters = defaultdict(list)     # setter 名 → [マスク]
         self.xml_twoway = defaultdict(list)       # 識別子 → [マスク]
-        self.local_scopes = defaultdict(list)     # (ファイルの添字, 名前) → [(開始, 終了)]
+        self.xml_setters = defaultdict(list)      # app:x="@{...}" が呼ぶ setter 名 → [マスク]
+        self.local_scopes = defaultdict(list)     # (ファイルの添字, 名前) → [(開始, 終了, ブロック)]
         self.class_members = defaultdict(set)     # (ファイルの添字, クラスのブロック) → {名前}
 
     def add_kotlin(self, rel, kf, mask):
@@ -921,13 +1048,22 @@ class Project:
             self.sites_by_name[s.name].append(s)
         for name, _pos in kf.refs:
             self.refs_by_name[name].append(fi)
+        # import a.b.x as y の y への代入・参照は、x へのものとしても数える
+        for m in IMPORT_ALIAS_RE.finditer(kf.text):
+            name, alias = bare(m.group(1)), bare(m.group(2))
+            for s in [s for s in kf.sites if s.name == alias and s.qual == "none"]:
+                site = Site(name, s.pos, s.op, "other", s.block)
+                site.file = fi
+                self.sites_by_name[name].append(site)
+            if any(n == alias for n, _pos in kf.refs):
+                self.refs_by_name[name].append(fi)
         for d in kf.decls:
             d.file = fi
             blocks = kf.blocks
             if d.kind == "local":
                 d.scope_end = blocks[d.block].end
                 for name in d.names:
-                    self.local_scopes[(fi, name)].append((d.decl_end, d.scope_end))
+                    self.local_scopes[(fi, name)].append((d.decl_end, d.scope_end, d.block))
         return fi
 
     def finish_decls(self):
@@ -945,34 +1081,51 @@ class Project:
                         self.class_members[(fi, d.owner)].add(name)
 
     def bound_to_local(self, s):
-        for a, b in self.local_scopes.get((s.file, s.name), ()):
+        """修飾なしの代入が、同じ名前のローカル変数のものか。間に object などのクラスがあれば、
+        そのクラスのメンバー（継承したものを含む）かもしれないので、決めつけない。"""
+        kf = self.kfiles[s.file][1]
+        for a, b, block in self.local_scopes.get((s.file, s.name), ()):
             if a <= s.pos < b:
-                return True
+                for bi in kf.chain(s.block):
+                    if bi == block:
+                        return True
+                    if kf.blocks[bi].kind == "class":
+                        break
         return False
 
     def bound_to_inner_local(self, s, d):
         """ローカル変数 d の有効範囲の中で、同じ名前の内側の var に隠されているか。"""
-        for a, b in self.local_scopes.get((s.file, s.name), ()):
+        for a, b, _block in self.local_scopes.get((s.file, s.name), ()):
             if d.decl_end < a <= s.pos < b <= d.scope_end:
                 return True
         return False
 
     def bound_to_other_class(self, s, d):
-        """修飾なしの代入が、宣言とは別のクラスのメンバー（同じ名前）に結び付くか。"""
+        """修飾なし・this. の代入が、宣言とは別のクラスのメンバー（同じ名前）に結び付くか。
+        間に apply などのラムダ・拡張関数・別のクラス（継承したメンバーかもしれない）があれば、決めつけない。"""
         kf = self.kfiles[s.file][1]
+        if s.receiver:
+            return False
         for b in kf.chain(s.block):
             blk = kf.blocks[b]
+            if blk.receiver:
+                return False
             if blk.kind != "class":
                 continue
             if s.name in self.class_members.get((s.file, b), ()):
                 return not (s.file == d.file and b == d.owner)
+            if not blk.companion:
+                return False
         return False
 
     def in_class(self, s, d):
         kf = self.kfiles[s.file][1]
         if s.file != d.file or d.owner is None:
             return False
-        return d.owner in set(kf.chain(s.block))
+        chain = set(kf.chain(s.block))
+        owner = kf.blocks[d.owner]
+        # companion object のメンバーは、private でも外側のクラスから代入できる
+        return d.owner in chain or (owner.companion and owner.parent in chain)
 
     def candidate_sites(self, d, name, private):
         """宣言 d（の名前 name）に結び付きうる代入。"""
@@ -1016,6 +1169,8 @@ class Project:
         for sn in setter_names(name):
             if any(coexist(dmask, m) for m in self.java_setters.get(sn, ())):
                 reasons.append("Java から %s( を呼んでいる" % sn)
+            if any(coexist(dmask, m) for m in self.xml_setters.get(sn, ())):
+                reasons.append("レイアウトのデータバインディング（属性=\"@{…}\"）が %s を呼ぶ" % sn)
         if any(coexist(dmask, m) for m in self.xml_twoway.get(name, ())):
             reasons.append("レイアウトの双方向データバインディング（@={…}）")
         return reasons
@@ -1038,18 +1193,17 @@ def deferred_ok(kf, d, sites):
             if i != j and chains[i][0] in chains[j] and not sites[i].branch:
                 return False
     for s in sites:
-        if s.op != "=":
+        if s.op != "=" or s.in_loop:
             return False
         for b in kf.chain(s.block):
             if b == d.block:
                 break
-            if kf.blocks[b].sub != "ctrl":
+            if kf.blocks[b].sub != "ctrl" or kf.blocks[b].in_loop:
+                return False
+            # try と catch / finally の両方で代入していると、val では二重の代入になる
+            if kf.blocks[b].handler and len(sites) > 1:
                 return False
         else:
-            return False
-        line, col = kf.line_col(s.pos)
-        prefix = kf.text[kf.line_starts[line - 1]:s.pos]
-        if re.search(r"\b(for|while)\s*\(.*\)\s*$|\bdo\s*$", prefix):
             return False
     return True
 
@@ -1209,13 +1363,15 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None)
             kinfo.append((rel, locs, raw))
         elif kind == "java":
             text = clean_source(raw)
-            for mm in re.finditer(r"\b(set[A-Z]\w*)\s*\(", text):
-                project.java_setters[mm.group(1)].append(m)
+            for mm in JAVA_SETTER_RE.finditer(text):
+                project.java_setters[mm.group(1) or mm.group(2)].append(m)
         else:
             text = XML_COMMENT_RE.sub(" ", raw)
             for mm in TWO_WAY_RE.finditer(text):
                 for name in set(re.findall(r"[A-Za-z_]\w*", mm.group(1))):
                     project.xml_twoway[name].append(m)
+            for name in set(ONE_WAY_RE.findall(text)):
+                project.xml_setters["set" + name[:1].upper() + name[1:]].append(m)
         if verbose and n % 500 == 0:
             print("  %d / %d ファイル..." % (n, len(files)), file=sys.stderr)
     project.finish_decls()

@@ -183,6 +183,25 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(sorted((s.name, s.qual) for s in kf.sites),
                          [("a", "none"), ("b", "none"), ("c", "this"), ("e", "other"), ("x", "none"), ("y", "none")])
 
+    def test_increment_operands(self):
+        kf = vv.KotlinFile(vv.clean_source(
+            "fun f() {\n  if (c) ++a\n  while (c) --b\n  ++this@Outer.d\n  e!!++\n  ++l[0].g\n  ++h().i\n"
+            "  1 and ++j\n  (k)++\n  ++(m)\n  n++ + 1\n  ++o[0]\n  p()++\n}\n"))
+        self.assertEqual([(s.name, s.qual) for s in kf.sites],
+                         [("a", "none"), ("b", "none"), ("d", "other"), ("e", "none"), ("g", "other"),
+                          ("i", "other"), ("j", "none"), ("k", "none"), ("m", "none"), ("n", "none")])
+
+    def test_labels_and_line_breaks(self):
+        kf = vv.KotlinFile(vv.clean_source(
+            "fun f() {\n  loop@ a = 1\n  b\n    = 2\n  this@Outer.c = 3\n  super.d = 4\n  this.e = 5\n}\n"))
+        self.assertEqual([(s.name, s.qual) for s in kf.sites],
+                         [("a", "none"), ("b", "none"), ("c", "other"), ("d", "other"), ("e", "this")])
+
+    def test_class_body_after_default_lambda(self):
+        kf = vv.KotlinFile(vv.clean_source(
+            "class A(val cb: () -> Unit = {}, var x: Int = 0) : B({ 1 }) {\n  var y = 0\n}\n"))
+        self.assertEqual([(d.names, d.kind) for d in kf.decls], [(["x"], "ctor"), (["y"], "member")])
+
 
 class OutputTest(unittest.TestCase):
     def setUp(self):
