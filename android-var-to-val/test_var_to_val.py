@@ -98,6 +98,20 @@ class SampleTest(unittest.TestCase):
         act, exp = actual(self.data), expected()
         self.assertFalse(act ^ exp, diff_message(act, exp))
 
+    def test_column_and_setter_for_refactor(self):
+        # android-refactor が書き換える位置: column は var の位置、setter は本体のない setter の範囲
+        rows = list(vv.readable_findings(self.data))
+        setters = {}
+        for r in rows:
+            with open(os.path.join(SAMPLE, r["file"]), encoding="utf-8") as f:
+                lines = f.read().split("\n")
+            self.assertEqual(lines[r["line"] - 1][r["column"] - 1:r["column"] + 2], "var", r)
+            if r["setter"]:
+                l1, c1, l2, c2 = r["setter"]
+                self.assertEqual(l1, l2)
+                setters[r["name"]] = lines[l1 - 1][c1 - 1:c2 - 1]
+        self.assertEqual(setters, {"withPrivateSet": "private set"})
+
     def test_tests_are_excluded_by_default(self):
         data = scan(include_tests=False)
         act, exp = actual(data), expected(include_tests=False)

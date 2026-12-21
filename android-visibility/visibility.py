@@ -1721,7 +1721,7 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None,
                 "status": d.status, "suggest": d.suggest, "reasons": d.reasons,
                 "container": d.container, "code": code,
                 "nin": len(inside), "ntest": sum(1 for r in outside if r[2]),
-                "nout": sum(1 for r in outside if not r[2]), "where": samples,
+                "nout": sum(1 for r in outside if not r[2]), "where": samples, "column": d.col + 1,
             })
     if sel is not None:
         variants, nv, all_mask = [variants[sel]], 1, 1
@@ -1820,6 +1820,7 @@ def readable_findings(data):
             ("reasons", " / ".join(f["reasons"])), ("insideRefs", f["nin"]), ("testRefs", f["ntest"]),
             ("outsideRefs", f["nout"]), ("refSamples", " ".join(f["where"])), ("variants", fl["vl"]),
             ("in", None if fl["v"] is None else [names[i] for i in fl["v"]]),
+            ("column", f["column"]),
         ])
 
 
@@ -1845,6 +1846,7 @@ def write_csv(data, out_path):
         w.writerow(CSV_COLUMNS)
         for row in readable_findings(data):
             row.pop("in")
+            row.pop("column")   # android-refactor 向け（JSON だけに出す）
             row["status"] = STATUS_LABELS[row["status"]]
             row["kind"] = KIND_LABELS[row["kind"]]
             w.writerow(list(row.values()))
