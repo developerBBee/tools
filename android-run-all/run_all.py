@@ -10,7 +10,7 @@ android-run-all: このリポジトリの解析ツールを、1 つの Android �
 - android-codestyle は .idea/codeStyles がなければスキップする（--exclude は渡さない）
 - android-code-metrics を先に実行し、その JSON を android-hotspots に渡す
 - 同じプロジェクトの前回の結果があれば、android-code-metrics・android-deprecation-scan・
-  android-var-to-val・android-visibility の --compare に自動で渡す（--no-compare で無効）
+  android-var-to-val・android-visibility・android-data-class の --compare に自動で渡す（--no-compare で無効）
 - 最後に android-report で、印刷・PDF 向けのレポート（report.html）を作る（--no-report で作らない）
 - ビルドバリアント（--variant）を受け付けるツール（今は android-mermaid）に渡す。
   --variant を省略すると、対象プロジェクトの build.gradle から見つけたバリアントの一覧を表示して
@@ -77,6 +77,13 @@ TOOLS = [
         "outputs": [("-o", "visibility.html"), ("--json", "visibility.json"), ("--csv", "visibility.csv")],
         "exclude_tests": None, "compare": "visibility.json", "variant": "optional",
         "variant_all": "すべてのバリアント（参照はすべてのバリアントで探し、一部のバリアントだけの宣言に印を付け、ビルド外の宣言は件数に含めず分けて示す）",
+    },
+    {
+        "key": "data-class", "dir": "android-data-class", "script": "data_class.py",
+        "label": "data class にできるクラス", "main": "data-class.html",
+        "outputs": [("-o", "data-class.html"), ("--json", "data-class.json"), ("--csv", "data-class.csv")],
+        "exclude_tests": None, "compare": "data-class.json", "variant": "optional",
+        "variant_all": "すべてのバリアント（スーパークラスはすべてのバリアントでたどり、一部のバリアントだけのクラスに印を付け、ビルド外のクラスは件数に含めず分けて示す）",
     },
     {
         "key": "unused-resources", "dir": "android-unused-resources", "script": "unused_resources.py",
@@ -449,7 +456,7 @@ def main(argv=None):
     ap.add_argument("--no-report", action="store_true",
                     help="印刷・PDF 向けのレポート（android-report の report.html）を作らない")
     ap.add_argument("--no-compare", action="store_true",
-                    help="前回の結果との比較（code-metrics / deprecation-scan / var-to-val / visibility の --compare）をしない")
+                    help="前回の結果との比較（code-metrics / deprecation-scan / var-to-val / visibility / data-class の --compare）をしない")
     ap.add_argument("-n", "--dry-run", action="store_true", help="実行するコマンドを表示するだけで、実行しない")
     ap.add_argument("--list-tools", action="store_true", help="実行できるツールの一覧を表示して終了する")
     ap.add_argument("-q", "--quiet", action="store_true", help="進捗の表示を抑制する")

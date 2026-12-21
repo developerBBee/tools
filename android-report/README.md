@@ -81,6 +81,9 @@ python3 android-report/report.py output/MyApp/20261214-153012 --rules rules.json
 | `var-to-val.val` | val にできる var | 低 |
 | `var-to-val.public` | 公開されていて代入のない var | 低 |
 | `var-to-val.review` | val にできるか要確認の var | 低 |
+| `data-class.ready` | data class にできるクラス | 低 |
+| `data-class.move` | プロパティをコンストラクタに移せば data class にできるクラス | 低 |
+| `data-class.review` | data class にできるか要確認のクラス | 低 |
 
 非推奨 API は、`android-deprecation-scan` のルールの重要度で既定の優先度を決めます。
 
