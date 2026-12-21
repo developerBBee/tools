@@ -130,7 +130,7 @@ class AddTest(Base):
                 if c["file"].endswith("LegacyHelper.java") and c["name"] == "LegacyHelper.<init>"}
         rows = [r["text"].strip() for c in java.values() for r in c["lines"]]
         # Java のコンストラクタは super() / this() の後ろに足す
-        self.assertLess(rows.index("super();"), rows.index('Timber.v("LegacyHelper.<init>"); // android-add-log'))
+        self.assertLess(rows.index("super();"), rows.index('Timber.v("[add-log] LegacyHelper.<init>"); // android-add-log'))
 
     def test_tests_and_variant(self):
         files = {c["file"] for c in self.run_json("--include-tests")["changes"]}
@@ -167,7 +167,7 @@ class AddTest(Base):
         crlf = read(os.path.join(self.project, PKG + "Crlf.kt"))
         self.assertTrue(crlf.startswith(b"\xef\xbb\xbf"))
         self.assertNotIn(b"\n", crlf.replace(b"\r\n", b""))
-        self.assertIn(b'Timber.v("Crlf.hello") // android-add-log\r\n', crlf)
+        self.assertIn(b'Timber.v("[add-log] Crlf.hello") // android-add-log\r\n', crlf)
         self.assertFalse(read(os.path.join(self.project, PKG + "NoEol.kt")).endswith(b"\n"))
 
     def test_remove_restores(self):
@@ -187,6 +187,34 @@ class AddTest(Base):
             if rel.endswith(("Shapes.kt", "Utils.kt", "LegacyHelper.java")):
                 continue   # 式本体・1 行の本体は、ブロックの形のまま残る
             self.assertEqual(after[rel], raw, rel)
+
+    def test_prefix(self):
+        """メッセージの接頭辞: 既定は "[add-log] "。--prefix で変えられ、"" で付けない。"""
+        d = self.by_name(self.run_json())
+        self.assertEqual(d[("MainActivity.kt", "MainActivity.onCreate")]["message"], "[add-log] MainActivity.onCreate")
+        with open(os.path.join(self.out, "r.patch"), encoding="utf-8") as f:
+            self.assertIn('Timber.v("[add-log] MainActivity.onCreate") // android-add-log', f.read())
+        none = self.run_json("--prefix", "", name="none")
+        with open(os.path.join(self.out, "none.patch"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('Timber.v("MainActivity.onCreate") // android-add-log', text)
+        self.assertEqual(none["meta"]["prefix"], "")
+        # Kotlin の $ と、両方の " をエスケープする
+        self.run_json("--prefix", '$x "q" ', name="esc")
+        with open(os.path.join(self.out, "esc.patch"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('Timber.v("\\$x \\"q\\" MainActivity.onCreate") // android-add-log', text)
+        self.assertIn('Timber.v("$x \\"q\\" LegacyHelper.run"); // android-add-log', text)
+        code, err = run(self.args("--prefix", "a\nb"))
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith("エラー: "))
+
+    def test_remove_other_prefix(self):
+        """接頭辞を変えて足したログも、--remove で消せる（目印で見分ける）。"""
+        run(self.args("--prefix", "", "--apply", "-y", name="a"))
+        self.assertEqual(self.run_json(name="again")["meta"]["states"]["exists"], 38)   # 接頭辞が違っても二重に足さない
+        data = self.run_json("--remove", name="rm")
+        self.assertEqual(data["meta"]["states"]["remove"], 38)
 
     def test_select(self):
         data = self.run_json()

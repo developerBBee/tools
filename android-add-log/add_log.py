@@ -55,6 +55,7 @@ TEMPLATE_PATH = os.path.join(TOOL_DIR, "template.html")
 DATA_MARKER = "/*__ADD_LOG_DATA__*/null"
 
 MARKER = "// android-add-log"
+DEFAULT_PREFIX = "[add-log] "   # Logcat でこのツールのログだけを絞り込むための、メッセージの接頭辞
 TIMBER_IMPORT = "timber.log.Timber"
 OUTSIDE_LABEL = "ビルド外"
 ALWAYS_SKIP_DIRS = set(av.ALWAYS_SKIP_DIRS) | {"node_modules", ".svn", ".hg", "__pycache__"}
@@ -999,7 +1000,7 @@ def timber_dependency(root):
     return False
 
 
-def plan_file_add(sf, rel, lang, label, opts):
+def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
     c = clean_source(sf.text, kotlin=lang == "kotlin")
     base = os.path.splitext(os.path.basename(rel))[0]
     funcs = parse_kotlin(c, base) if lang == "kotlin" else parse_java(c, base)
@@ -1015,6 +1016,7 @@ def plan_file_add(sf, rel, lang, label, opts):
             ("id", change_id(rel, line, f.message)), ("state", "excluded"), ("lang", lang), ("file", rel),
             ("line", line), ("name", f.message), ("category", f.category), ("private", f.private),
             ("variants", label), ("reason", ""), ("lines", []), ("selected", False),
+            ("message", prefix + f.message),
         ])
         changes.append(ch)
         why = excluded_reason(f, opts)
@@ -1024,7 +1026,7 @@ def plan_file_add(sf, rel, lang, label, opts):
         if conflict:
             ch["state"], ch["reason"] = "review", conflict
             continue
-        stmt = log_stmt(lang, f.message)
+        stmt = log_stmt(lang, prefix + f.message)
         if f.kind == "expr":
             edits, state, why = plan_expr(sf, c, f, stmt, unit)
         else:
@@ -1071,7 +1073,7 @@ def plan_file_remove(sf, rel, lang, label):
         ch = OrderedDict([
             ("id", change_id(rel, k, msg)), ("state", "remove"), ("lang", lang), ("file", rel), ("line", k),
             ("name", msg), ("category", ""), ("private", False), ("variants", label), ("reason", ""),
-            ("lines", []), ("selected", False),
+            ("lines", []), ("selected", False), ("message", msg),
         ])
         ch["edits"] = [(s, e, "")]
         ch["lines"] = preview(sf, ch["edits"])
@@ -1080,7 +1082,7 @@ def plan_file_remove(sf, rel, lang, label):
 
 
 def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, include_tests=False,
-               opts=None, select=None, remove=False):
+               opts=None, select=None, remove=False, prefix=DEFAULT_PREFIX):
     """書き換えの計画を作る（ファイルには書き込まない）。"""
     t0 = time.time()
     opts = opts or {}
@@ -1100,7 +1102,7 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
                 continue
             chs, imp = plan_file_remove(sf, rel, lang, label)
         else:
-            chs, imp = plan_file_add(sf, rel, lang, label, opts)
+            chs, imp = plan_file_add(sf, rel, lang, label, opts, prefix)
         if chs or imp:
             sfs[rel] = sf
             imports[rel] = imp
@@ -1139,6 +1141,7 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
         ("langs", [x for x in LANGS if x in langs]),
         ("includes", list(includes)), ("excludes", list(excludes)), ("variant", variant or ""),
         ("options", OrderedDict((k, bool(v)) for k, v in sorted(opts.items()))),
+        ("prefix", "" if remove else prefix),
         ("includeTests", bool(include_tests)), ("select", select is not None),
         ("files", len(files)),
         ("skipped", OrderedDict((k, skipped[k]) for k in ("test", "outside", "variant", "lang") if skipped[k])),
@@ -1235,7 +1238,7 @@ def write_html(plan, out_path, patch):
 
 
 CSV_COLUMNS = ["id", "state", "selected", "lang", "file", "line", "name", "category", "private", "variants",
-               "before", "after", "reason"]
+               "before", "after", "reason", "message"]
 
 
 def write_csv(plan, out_path):
@@ -1247,7 +1250,8 @@ def write_csv(plan, out_path):
             after = "\n".join(r["text"] for r in ch["lines"] if r["t"] != "del")
             w.writerow([ch["id"], STATE_LABELS[ch["state"]], "1" if ch["selected"] else "", LANG_LABELS[ch["lang"]],
                         ch["file"], ch["line"], ch["name"], CATEGORY_LABELS.get(ch["category"], ""),
-                        "1" if ch["private"] else "", ch["variants"], before, after, ch["reason"]])
+                        "1" if ch["private"] else "", ch["variants"], before, after, ch["reason"],
+                        ch.get("message", "")])
 
 
 def write_json(plan, out_path):
@@ -1331,6 +1335,9 @@ def main(argv=None):
     ap.add_argument("--include-composable", action="store_true", help="@Composable の関数にも足す")
     ap.add_argument("--include-object-methods", action="store_true", help="toString / equals / hashCode にも足す")
     ap.add_argument("--exclude-private", action="store_true", help="private の関数には足さない")
+    ap.add_argument("--prefix", default=DEFAULT_PREFIX,
+                    help="メッセージの先頭に付ける文字列。Logcat でこのツールのログだけを絞り込むのに使う"
+                         "（既定: \"%s\"。\"\" で付けない）" % DEFAULT_PREFIX)
     ap.add_argument("--select", metavar="JSON", help="HTML の「選択を保存」で保存した JSON。選んだ変更だけを当てる")
     ap.add_argument("-o", "--output", default="add-log.html", help="出力 HTML（既定: add-log.html）")
     ap.add_argument("--patch", default="add-log.patch", help="出力する差分（既定: add-log.patch）")
@@ -1347,12 +1354,14 @@ def main(argv=None):
         lines = av.describe_variants(av.find_modules(args.project, args.exclude))
         print("\n".join(lines) if lines else "ビルドバリアントが見つかりません（Gradle の android { } を読み取れません）")
         return 0
+    if re.search(r"[\x00-\x1f\x7f\u2028\u2029]", args.prefix):
+        return fail("--prefix に改行・制御文字は使えません")
     opts = {"constructors": args.include_constructors, "composable": args.include_composable,
             "object_methods": args.include_object_methods, "exclude_private": args.exclude_private}
     try:
         select = load_select(args.select) if args.select else None
         plan = build_plan(args.project, args.lang or LANGS, args.include, args.exclude, args.variant,
-                          args.include_tests, opts, select, args.remove)
+                          args.include_tests, opts, select, args.remove, args.prefix)
     except InputError as e:
         return fail(str(e))
     except av.VariantError as e:

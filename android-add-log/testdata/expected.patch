@@ -4,7 +4,7 @@
  
  class Crlf {
      fun hello() {
-+        Timber.v("Crlf.hello") // android-add-log
++        Timber.v("[add-log] Crlf.hello") // android-add-log
          Timber.d("hello")
      }
  }
@@ -22,33 +22,33 @@
  
      @Override
      public void run() {
-+        Timber.v("LegacyHelper.run"); // android-add-log
++        Timber.v("[add-log] LegacyHelper.run"); // android-add-log
          System.out.println("run");
      }
  
      @SuppressWarnings("unchecked")
      private <T> List<T> cast(Object o) throws ClassCastException {
-+        Timber.v("LegacyHelper.cast"); // android-add-log
++        Timber.v("[add-log] LegacyHelper.cast"); // android-add-log
          return (List<T>) o;
      }
  
 -    public int[] numbers() { return new int[] {1, 2}; }
 +    public int[] numbers() {
-+        Timber.v("LegacyHelper.numbers"); // android-add-log
++        Timber.v("[add-log] LegacyHelper.numbers"); // android-add-log
 +        return new int[] {1, 2};
 +    }
  
 -    void empty() {}
 +    void empty() {
-+        Timber.v("LegacyHelper.empty"); // android-add-log
++        Timber.v("[add-log] LegacyHelper.empty"); // android-add-log
 +    }
  
      protected Callable<String> callable() {
-+        Timber.v("LegacyHelper.callable"); // android-add-log
++        Timber.v("[add-log] LegacyHelper.callable"); // android-add-log
          return new Callable<String>() {
              @Override
              public String call() {
-+                Timber.v("LegacyHelper.call"); // android-add-log
++                Timber.v("[add-log] LegacyHelper.call"); // android-add-log
                  return "c";
              }
          };
@@ -56,7 +56,7 @@
  
      static class Nested {
          void nested() {
-+            Timber.v("LegacyHelper.Nested.nested"); // android-add-log
++            Timber.v("[add-log] LegacyHelper.Nested.nested"); // android-add-log
              if (true) {
                  System.out.println("n");
              }
@@ -64,7 +64,7 @@
          void onEvent(String name);
  
          default void onOther() {
-+            Timber.v("LegacyHelper.Listener.onOther"); // android-add-log
++            Timber.v("[add-log] LegacyHelper.Listener.onOther"); // android-add-log
              System.out.println("other");
          }
      }
@@ -74,7 +74,7 @@
              @Override
 -            String label() { return "on"; }
 +            String label() {
-+                Timber.v("LegacyHelper.Mode.label"); // android-add-log
++                Timber.v("[add-log] LegacyHelper.Mode.label"); // android-add-log
 +                return "on";
 +            }
          },
@@ -84,7 +84,7 @@
          }
  
          String label() {
-+            Timber.v("LegacyHelper.Mode.label"); // android-add-log
++            Timber.v("[add-log] LegacyHelper.Mode.label"); // android-add-log
              return name();
          }
      }
@@ -94,11 +94,11 @@
      private var count = 0
  
      override fun onCreate(savedInstanceState: Bundle?) {
-+        Timber.v("MainActivity.onCreate") // android-add-log
++        Timber.v("[add-log] MainActivity.onCreate") // android-add-log
          super.onCreate(savedInstanceState)
          val listener = object : Runnable {
              override fun run() {
-+                Timber.v("MainActivity.run") // android-add-log
++                Timber.v("[add-log] MainActivity.run") // android-add-log
                  count++
              }
          }
@@ -108,28 +108,28 @@
  
 -    private fun reset() { count = 0 }
 +    private fun reset() {
-+        Timber.v("MainActivity.reset") // android-add-log
++        Timber.v("[add-log] MainActivity.reset") // android-add-log
 +        count = 0
 +    }
  
 -    fun empty() {}
 +    fun empty() {
-+        Timber.v("MainActivity.empty") // android-add-log
++        Timber.v("[add-log] MainActivity.empty") // android-add-log
 +    }
  
 -    fun emptySpaced() { }
 +    fun emptySpaced() {
-+        Timber.v("MainActivity.emptySpaced") // android-add-log
++        Timber.v("[add-log] MainActivity.emptySpaced") // android-add-log
 +    }
  
      fun withComment() { // コメント
-+        Timber.v("MainActivity.withComment") // android-add-log
++        Timber.v("[add-log] MainActivity.withComment") // android-add-log
          count = 2
      }
  
 -    fun typed(): Int = count + 1
 +    fun typed(): Int {
-+        Timber.v("MainActivity.typed") // android-add-log
++        Timber.v("[add-log] MainActivity.typed") // android-add-log
 +        return count + 1
 +    }
  
@@ -137,7 +137,7 @@
  
 -    fun chained(): List<Int> = listOf(1, 2, 3)
 +    fun chained(): List<Int> {
-+        Timber.v("MainActivity.chained") // android-add-log
++        Timber.v("[add-log] MainActivity.chained") // android-add-log
 +        return listOf(1, 2, 3)
          .map { it * 2 }
          .filter { it > 2 }
@@ -146,7 +146,7 @@
 -    fun branch(flag: Boolean): String =
 -        if (flag)
 +    fun branch(flag: Boolean): String {
-+        Timber.v("MainActivity.branch") // android-add-log
++        Timber.v("[add-log] MainActivity.branch") // android-add-log
 +        return if (flag)
              "yes"
          else
@@ -154,18 +154,18 @@
 +    }
  
      fun <T> List<T>.second(): T {
-+        Timber.v("MainActivity.second") // android-add-log
++        Timber.v("[add-log] MainActivity.second") // android-add-log
          return this[1]
      }
  
      fun `name with spaces`() {
-+        Timber.v("MainActivity.name with spaces") // android-add-log
++        Timber.v("[add-log] MainActivity.name with spaces") // android-add-log
          count = 3
      }
  
 -    fun price(): String = "\$1 { not a brace"
 +    fun price(): String {
-+        Timber.v("MainActivity.price") // android-add-log
++        Timber.v("[add-log] MainActivity.price") // android-add-log
 +        return "\$1 { not a brace"
 +    }
  
@@ -175,7 +175,7 @@
          b: String = "x",
      ): String
      {
-+        Timber.v("MainActivity.withDefault") // android-add-log
++        Timber.v("[add-log] MainActivity.withDefault") // android-add-log
          return b + a
      }
  
@@ -183,7 +183,7 @@
  
      companion object {
          fun create(): MainActivity {
-+            Timber.v("MainActivity.create") // android-add-log
++            Timber.v("[add-log] MainActivity.create") // android-add-log
              return MainActivity()
          }
  
@@ -191,7 +191,7 @@
  
      class Inner {
          fun work() {
-+            Timber.v("MainActivity.Inner.work") // android-add-log
++            Timber.v("[add-log] MainActivity.Inner.work") // android-add-log
              println("inner")
          }
      }
@@ -204,7 +204,7 @@
  
  class NoEol {
      fun last() {
-+        Timber.v("NoEol.last") // android-add-log
++        Timber.v("[add-log] NoEol.last") // android-add-log
          println("x")
      }
  }
@@ -220,7 +220,7 @@
      fun area(): Double
  
      fun describe(): String {
-+        Timber.v("Shape.describe") // android-add-log
++        Timber.v("[add-log] Shape.describe") // android-add-log
          return "shape"
      }
  }
@@ -228,7 +228,7 @@
      abstract fun run()
  
      open fun stop() {
-+        Timber.v("Base.stop") // android-add-log
++        Timber.v("[add-log] Base.stop") // android-add-log
      }
  }
  
@@ -236,7 +236,7 @@
      },
      GREEN(0x00ff00) {
          override fun label(): String {
-+            Timber.v("Color.label") // android-add-log
++            Timber.v("[add-log] Color.label") // android-add-log
              return "green"
          }
      };
@@ -244,7 +244,7 @@
      abstract fun label(): String
  
      fun hex(): String {
-+        Timber.v("Color.hex") // android-add-log
++        Timber.v("[add-log] Color.hex") // android-add-log
          return Integer.toHexString(rgb)
      }
  }
@@ -253,7 +253,7 @@
 -    fun plus(other: Point): Point =
 -        Point(x + other.x, y + other.y)
 +    fun plus(other: Point): Point {
-+        Timber.v("Point.plus") // android-add-log
++        Timber.v("[add-log] Point.plus") // android-add-log
 +        return Point(x + other.x, y + other.y)
 +    }
  }
@@ -263,7 +263,7 @@
      private val map = mutableMapOf<String, Int>()
  
      fun register(name: String) {
-+        Timber.v("Registry.register") // android-add-log
++        Timber.v("[add-log] Registry.register") // android-add-log
          map[name] = map.size
      }
  }
@@ -276,18 +276,18 @@
 +import timber.log.Timber // android-add-log
 +
  fun topLevel(a: Int): Int {
-+    Timber.v("Utils.topLevel") // android-add-log
++    Timber.v("[add-log] Utils.topLevel") // android-add-log
      return a * 2
  }
  
  suspend fun loadAsync() {
-+    Timber.v("Utils.loadAsync") // android-add-log
++    Timber.v("[add-log] Utils.loadAsync") // android-add-log
      println("load")
  }
  
 -inline fun <reified T> typeName(): String = T::class.java.simpleName
 +inline fun <reified T> typeName(): String {
-+    Timber.v("Utils.typeName") // android-add-log
++    Timber.v("[add-log] Utils.typeName") // android-add-log
 +    return T::class.java.simpleName
 +}
 --- a/app/src/paid/java/com/example/log/PaidFeature.kt
@@ -299,7 +299,7 @@
  
  class PaidFeature {
      fun unlock() {
-+        Timber.v("PaidFeature.unlock") // android-add-log
++        Timber.v("[add-log] PaidFeature.unlock") // android-add-log
          println("paid")
      }
  }
