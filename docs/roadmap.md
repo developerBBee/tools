@@ -46,6 +46,16 @@
 - 修飾子の位置は Kotlin のコーディング規約の順序（アノテーションのあと、ほかの修飾子の前に可視性）に合わせる。[Modifiers order](https://kotlinlang.org/docs/coding-conventions.html#modifiers-order)
 - run-all には組み込まない（解析ではなく書き換えのツールのため）。run-all の結果を入力にして、開発者が自分で実行する
 
+## 関数の呼び出しログを足すツール（`android-add-log`）
+
+利用者の「関数の先頭に、関数が呼ばれたことを示すログを追加するツール（Kotlin と Java、Timber の verbose）」という相談を受けて作った。決めたこと（2026-12 に利用者と相談）:
+
+- **メッセージ**: `Timber.v("クラス名.関数名")`。引数の値は出さない（個人情報・大きなオブジェクトがログに出ないように）
+- **対象**: 本体のある関数・メソッド。`private` の関数も既定で含める（`--exclude-private` で外せる）。コンストラクタ・`init`、`@Composable` の関数、`toString` / `equals` / `hashCode` は既定で対象外にし、`--include-constructors` / `--include-composable` / `--include-object-methods` で含める
+- **式本体の関数**（`fun f(): T = x`）: 戻り値の型が書いてあるものだけ、ブロックに直して足す（`{ Timber.v(...); return x }`）。型が書いていないものは書き換えず「要確認」にする
+- **消す機能**: 足した行の行末に目印（`// android-add-log`）を付け、`--remove` で目印の付いた行だけを消せる。もう一度実行しても二重に足さない
+- そのほか（相談の答えをもとに決めた既定）: 既定では書き込まず、差分と HTML のプレビューを出す（`android-refactor` と同じ。`--apply` で書き込む）。`import timber.log.Timber` がなければ目印付きで足す。テストのファイルは既定で対象外（`--include-tests`）、ビルド外のファイルは書き換えない。ツール名は `android-add-log`。run-all には組み込まない
+
 ## 既存ツールの改善で決めたこと
 
 - **stale-tests の引数の判定**（2026-12 に利用者と相談）: 「壊れているテストが少ない。関数・コンストラクタの引数の変更に追従していないテストを見逃している」という指摘を受けて追加した。判定するのは引数の数と名前付き引数の名前（リテラルの型の食い違いは誤検出が多いので見ない）。対象はコンストラクタ・`Foo.bar(...)`・変数経由・トップレベル関数の呼び出し。重要度は「存在しないメンバー」に合わせ、変数経由は警告（`argument-mismatch-instance`）、それ以外はエラー（`argument-mismatch`）

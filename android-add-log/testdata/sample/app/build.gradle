@@ -1,0 +1,18 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.example.log'
+    compileSdk 34
+    flavorDimensions "tier"
+    productFlavors {
+        free { dimension "tier" }
+        paid { dimension "tier" }
+    }
+}
+
+dependencies {
+    implementation 'com.jakewharton.timber:timber:5.0.1'
+}

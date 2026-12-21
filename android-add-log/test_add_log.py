@@ -1,0 +1,324 @@
+"""android-add-log のテスト（python3 -m unittest discover -p 'test_*.py'）。
+
+testdata/sample をスクラッチの場所にコピーして実行する（元のサンプルは書き換えない）。
+"""
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stderr
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import add_log as al   # noqa: E402
+
+SAMPLE = os.path.join(HERE, "testdata", "sample")
+EXPECTED_PATCH = os.path.join(HERE, "testdata", "expected.patch")
+PKG = "app/src/main/java/com/example/log/"
+
+
+def run(argv):
+    err = io.StringIO()
+    with redirect_stderr(err):
+        code = al.main(argv)
+    return code, err.getvalue()
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def tree(root):
+    out = {}
+    for d, _, files in os.walk(root):
+        if ".git" in d.split(os.sep):
+            continue
+        for n in files:
+            p = os.path.join(d, n)
+            out[os.path.relpath(p, root)] = read(p)
+    return out
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.project = os.path.join(self.tmp, "sample")
+        shutil.copytree(SAMPLE, self.project)
+        self.out = os.path.join(self.tmp, "out")
+        os.makedirs(self.out)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def args(self, *extra, name="r"):
+        o = self.out
+        return [self.project, "-q", "-o", os.path.join(o, name + ".html"), "--patch", os.path.join(o, name + ".patch"),
+                "--json", os.path.join(o, name + ".json")] + list(extra)
+
+    def run_json(self, *extra, name="r"):
+        code, err = run(self.args(*extra, name=name))
+        self.assertEqual(code, 0, err)
+        with open(os.path.join(self.out, name + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def by_name(self, data):
+        return {(c["file"].split("/")[-1], c["name"]): c for c in data["changes"]}
+
+
+class AddTest(Base):
+    def test_expected_patch(self):
+        """サンプルの差分が期待結果と同じ（パスはプロジェクトのルートからの相対）。"""
+        self.run_json()
+        with open(os.path.join(self.out, "r.patch"), encoding="utf-8", newline="") as f:
+            got = f.read()
+        with open(EXPECTED_PATCH, encoding="utf-8", newline="") as f:
+            self.assertEqual(got, f.read())
+
+    def test_states(self):
+        data = self.run_json()
+        d = self.by_name(data)
+        st = {k: v["state"] for k, v in d.items()}
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.onCreate")], "add")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.reset")], "add")             # private も既定で対象
+        self.assertTrue(d[("MainActivity.kt", "MainActivity.reset")]["private"])
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.run")], "add")               # 無名オブジェクトのメソッド
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.typed")], "convert")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.chained")], "convert")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.branch")], "convert")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.price")], "convert")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.untyped")], "review")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.isReady")], "review")       # contract
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.already")], "exists")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.Greeting")], "excluded")    # @Composable
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.toString")], "excluded")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.equals")], "excluded")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.hashCode")], "excluded")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.create")], "add")            # companion object は名前に入れない
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.Inner.work")], "add")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.name with spaces")], "add")
+        self.assertEqual(st[("Shapes.kt", "Session.<init>")], "excluded")
+        self.assertEqual(st[("Shapes.kt", "Shape.describe")], "add")
+        labels = sorted(c["state"] for c in data["changes"] if c["name"] == "Color.label")
+        self.assertEqual(labels, ["add", "review"])                                         # 型のない式本体は要確認
+        self.assertEqual(st[("Utils.kt", "Utils.topLevel")], "add")                        # トップレベルはファイル名
+        self.assertEqual(st[("OtherTimber.kt", "OtherTimber.go")], "review")               # 別の Timber
+        self.assertEqual(st[("LegacyHelper.java", "LegacyHelper.call")], "add")            # 無名クラス
+        self.assertEqual(st[("LegacyHelper.java", "LegacyHelper.Listener.onOther")], "add")
+        self.assertEqual(st[("LegacyHelper.java", "LegacyHelper.toString")], "excluded")
+        names = {k[1] for k in d}
+        for absent in ("MainActivity.local", "Shape.area", "Base.run", "Callback.call", "LegacyHelper.Listener.onEvent",
+                       "MainActivityTest.testSomething", "OldThing.old"):
+            self.assertNotIn(absent, names)   # ローカル関数・本体なし・テスト・ビルド外
+
+    def test_options(self):
+        d = self.by_name(self.run_json("--include-constructors", "--include-composable", "--include-object-methods",
+                                       "--exclude-private"))
+        st = {k: v["state"] for k, v in d.items()}
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.Greeting")], "add")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.toString")], "convert")
+        self.assertEqual(st[("Shapes.kt", "Session.<init>")], "add")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.reset")], "excluded")
+        java = {c["line"]: c for c in self.run_json("--include-constructors", name="j")["changes"]
+                if c["file"].endswith("LegacyHelper.java") and c["name"] == "LegacyHelper.<init>"}
+        rows = [r["text"].strip() for c in java.values() for r in c["lines"]]
+        # Java のコンストラクタは super() / this() の後ろに足す
+        self.assertLess(rows.index("super();"), rows.index('Timber.v("LegacyHelper.<init>"); // android-add-log'))
+
+    def test_tests_and_variant(self):
+        files = {c["file"] for c in self.run_json("--include-tests")["changes"]}
+        self.assertIn("app/src/test/java/com/example/log/MainActivityTest.kt", files)
+        data = self.run_json("--variant", "freeDebug", name="v")
+        self.assertNotIn("app/src/paid/java/com/example/log/PaidFeature.kt", {c["file"] for c in data["changes"]})
+        self.assertEqual(data["meta"]["skipped"]["variant"], 1)
+        paid = self.by_name(self.run_json(name="all"))[("PaidFeature.kt", "PaidFeature.unlock")]
+        self.assertIn("paid", paid["variants"])
+
+    def test_lang_matches_html_filter(self):
+        """HTML の言語の絞り込み（カードの切り替え）と、CLI の --lang の結果が同じ。"""
+        full = self.run_json(name="full")
+        for lang in al.LANGS:
+            cli = self.run_json("--lang", lang, name=lang)
+            ids = [c["id"] for c in cli["changes"]]
+            self.assertEqual(ids, [c["id"] for c in full["changes"] if c["lang"] == lang])
+            self.assertTrue(ids)
+
+    def test_apply_matches_patch_and_is_idempotent(self):
+        """--apply の結果と、差分を git apply した結果が同じ。もう一度実行しても足さない。"""
+        other = os.path.join(self.tmp, "other")
+        shutil.copytree(SAMPLE, other)
+        self.run_json()
+        subprocess.run(["git", "init", "-q"], cwd=other, check=True)
+        subprocess.run(["git", "apply", os.path.join(self.out, "r.patch")], cwd=other, check=True)
+        code, err = run(self.args("--apply", "-y", name="a"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(tree(self.project), tree(other))
+        again = self.run_json(name="again")
+        self.assertEqual(again["meta"]["selectedChanges"], 0)
+        self.assertEqual(again["meta"]["states"]["exists"], 38)
+        # CRLF・BOM・最後の改行なしのファイルの形を保つ
+        crlf = read(os.path.join(self.project, PKG + "Crlf.kt"))
+        self.assertTrue(crlf.startswith(b"\xef\xbb\xbf"))
+        self.assertNotIn(b"\n", crlf.replace(b"\r\n", b""))
+        self.assertIn(b'Timber.v("Crlf.hello") // android-add-log\r\n', crlf)
+        self.assertFalse(read(os.path.join(self.project, PKG + "NoEol.kt")).endswith(b"\n"))
+
+    def test_remove_restores(self):
+        """--remove で、足したログと import を消す（目印のない Timber の import は残す）。"""
+        before = tree(self.project)
+        code, err = run(self.args("--apply", "-y", name="a"))
+        self.assertEqual(code, 0, err)
+        code, err = run(self.args("--remove", "--apply", "-y", name="rm"))
+        self.assertEqual(code, 0, err)
+        after = tree(self.project)
+        for rel, raw in before.items():
+            text = after[rel].decode("utf-8")
+            self.assertNotIn(al.MARKER, text.replace('Timber.v("MainActivity.already") // android-add-log', ""), rel)
+            if rel.endswith("MainActivity.kt"):
+                self.assertIn("import timber.log.Timber\n", text)   # 目印のない import は残す
+                continue
+            if rel.endswith(("Shapes.kt", "Utils.kt", "LegacyHelper.java")):
+                continue   # 式本体・1 行の本体は、ブロックの形のまま残る
+            self.assertEqual(after[rel], raw, rel)
+
+    def test_select(self):
+        data = self.run_json()
+        ids = [c["id"] for c in data["changes"] if c["file"].endswith("Utils.kt") and c["selected"]][:1]
+        sel = os.path.join(self.out, "sel.json")
+        with open(sel, "w", encoding="utf-8") as f:
+            json.dump({"tool": al.TOOL_NAME, "ids": ids + ["nope"]}, f)
+        got = self.run_json("--select", sel, name="s")
+        self.assertEqual([c["id"] for c in got["changes"] if c["selected"]], ids)
+        self.assertTrue(any("--select" in w for w in got["meta"]["warnings"]))
+
+    def test_errors(self):
+        code, err = run(self.args("--variant", "nope"))
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith("エラー: "))
+        code, err = run([os.path.join(self.tmp, "missing"), "-q"])
+        self.assertEqual(code, 2)
+        bad = os.path.join(self.out, "bad.json")
+        with open(bad, "w", encoding="utf-8") as f:
+            json.dump({"tool": "other", "ids": []}, f)
+        code, err = run(self.args("--select", bad))
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith("エラー: "))
+
+    def test_missing_dependency_warning(self):
+        gradle = os.path.join(self.project, "app", "build.gradle")
+        with open(gradle, encoding="utf-8") as f:
+            text = f.read()
+        with open(gradle, "w", encoding="utf-8") as f:
+            f.write(text.replace("implementation 'com.jakewharton.timber:timber:5.0.1'", ""))
+        data = self.run_json()
+        self.assertTrue(any("Timber" in w and "依存" in w for w in data["meta"]["warnings"]))
+
+    def test_html_and_csv(self):
+        csv_path = os.path.join(self.out, "r.csv")
+        code, err = run(self.args("--csv", csv_path))
+        self.assertEqual(code, 0, err)
+        with open(os.path.join(self.out, "r.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertNotIn(al.DATA_MARKER, html)
+        self.assertNotIn("http://", html.replace("http://www.w3.org", ""))
+        self.assertNotIn("https://", html)
+        with open(csv_path, encoding="utf-8-sig") as f:
+            header = f.readline().strip().split(",")
+        self.assertEqual(header, al.CSV_COLUMNS)
+
+
+class ParseTest(unittest.TestCase):
+    def kotlin(self, src):
+        c = al.clean_source(src)
+        return {f.name_pos and src[f.name_pos:f.name_pos + f.name_len] or f.name: f for f in al.parse_kotlin(c, "F")}
+
+    def test_kotlin_headers(self):
+        src = (
+            "class A<T>(val x: Int = if (1 < 2) 1 else 2) : B(), C {\n"
+            "    fun a(): Map<String, (Int) -> Unit> {\n        return emptyMap()\n    }\n"
+            "    fun b(f: (Int) -> Unit = {}): Int\n        where T : Any = 1\n"
+            "    abstract fun c(): Int\n"
+            "    fun d() {\n        val s = \"}\"\n    }\n"
+            "    val e: Int\n        get() {\n            fun local() {}\n            return 1\n        }\n"
+            "}\n"
+            "class NoBody(val y: Int)\n"
+            "fun top() = Unit\n"
+        )
+        fs = self.kotlin(src)
+        self.assertEqual(sorted(fs), ["a", "b", "d", "top"])
+        self.assertEqual(fs["a"].kind, "block")
+        self.assertEqual(fs["b"].kind, "expr")
+        self.assertTrue(fs["b"].ret_type)
+        self.assertFalse(fs["top"].ret_type)
+        self.assertEqual(fs["top"].owner, ["F"])
+
+    def test_expr_end(self):
+        cases = [
+            ("x + 1\nfun next()", "x + 1"),
+            ("a\n    .b()\n    ?.c()\nval z = 1", "a\n    .b()\n    ?.c()"),
+            ("a ?: \n b\n}", "a ?: \n b"),
+            ("x!!\nfun f()", "x!!"),
+            ("try { a() } catch (e: Exception) { b() }\n", "try { a() } catch (e: Exception) { b() }"),
+            ("\"a\" + \"}\"\n", "\"a\" + \"}\""),
+            ("when (x) {\n  1 -> 2\n  else -> 3\n}\nfun g()", "when (x) {\n  1 -> 2\n  else -> 3\n}"),
+        ]
+        for src, want in cases:
+            c = al.clean_source(src)
+            self.assertEqual(src[:al.expr_end(c, 0)], want, src)
+
+    def test_import_position(self):
+        class SF(al.SourceFile):
+            def __init__(self, text):   # noqa: N802 （ファイルを読まずに作る）
+                self.path, self.raw, self.bom, self.text = "", text.encode(), False, text
+                self.starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
+                if self.starts[-1] == len(text) and len(self.starts) > 1:
+                    self.starts.pop()
+                self.crlf, self.nl = False, "\n"
+        src = "package p\n\nimport a.B\nimport zed.Q\n\nclass X\n"
+        sf = SF(src)
+        edits, why = al.import_edit(sf, al.clean_source(src), "kotlin")
+        out = al.apply_edits(src, edits)
+        self.assertIn("import a.B\nimport timber.log.Timber // android-add-log\nimport zed.Q\n", out)
+        src = "import timber.log.*\nclass X\n"
+        self.assertEqual(al.import_edit(SF(src), al.clean_source(src), "kotlin"), ([], ""))
+        src = "@file:JvmName(\"U\")\n\nfun f() {}\n"
+        out = al.apply_edits(src, al.import_edit(SF(src), al.clean_source(src), "kotlin")[0])
+        self.assertTrue(out.startswith("@file:JvmName(\"U\")\n\nimport timber.log.Timber"))
+
+
+class PerformanceTest(unittest.TestCase):
+    def test_many_files(self):
+        """600 ファイル（Kotlin と Java）で数秒以内に終わる。"""
+        tmp = tempfile.mkdtemp()
+        try:
+            src = os.path.join(tmp, "p", "app", "src", "main", "java", "p")
+            os.makedirs(src)
+            with open(os.path.join(tmp, "p", "app", "build.gradle"), "w") as f:
+                f.write("plugins { id 'com.android.application' }\nandroid { }\n"
+                        "dependencies { implementation 'com.jakewharton.timber:timber:5.0.1' }\n")
+            body = "".join("    fun f%d(x: Int): Int {\n        val s = \"{}\"\n        return x + %d\n    }\n\n"
+                           % (i, i) for i in range(40))
+            jbody = "".join("    int g%d(int x) {\n        return x + %d;\n    }\n\n" % (i, i) for i in range(40))
+            for i in range(300):
+                with open(os.path.join(src, "K%d.kt" % i), "w") as f:
+                    f.write("package p\n\nimport a.B\n\nclass K%d {\n%s}\n" % (i, body))
+                with open(os.path.join(src, "J%d.java" % i), "w") as f:
+                    f.write("package p;\n\nclass J%d {\n%s}\n" % (i, jbody))
+            t0 = time.time()
+            plan = al.build_plan(os.path.join(tmp, "p"))
+            al.make_patch(plan)
+            self.assertEqual(plan["meta"]["selectedChanges"], 600 * 40)
+            self.assertLess(time.time() - t0, 20)
+        finally:
+            shutil.rmtree(tmp)
+
+
+if __name__ == "__main__":
+    unittest.main()

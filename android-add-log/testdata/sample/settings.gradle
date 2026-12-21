@@ -1,0 +1,2 @@
+rootProject.name = "AddLogSample"
+include ':app'
