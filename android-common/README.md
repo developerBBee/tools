@@ -28,6 +28,12 @@ Android プロジェクトのビルドバリアントとソースセットを扱
 | `SourceSetIndex(root, modules).classify_all(rel)` | `classify` と同じだが、同じディレクトリが複数のソースセットに登録されている（`src/sharedTest` を `test` と `androidTest` の両方に足しているなど）ときに、そのすべての `SourceLocation` を返す |
 | `test_kind(name)` / `is_test_source_set(name)` | テスト用のソースセットか（`test`・`androidTest`・`testFixtures` で始まり、続きが大文字のもの。`latest` はテストではない） |
 | `describe_variants(modules)` | `--list-variants` 用の行 |
+| `find_catalogs(root)` | バージョンカタログ `{アクセサー名: Catalog}`。`*.versions.toml` はファイル名（`gradle/libs.versions.toml` → `libs`）、settings の `versionCatalogs { create("deps") { from(files("…")) } }` はその名前 |
+| `parse_catalog(text)` / `Catalog` | `*.versions.toml` の `[libraries]`（`module = ` / `group` と `name` / `"g:a:v"`）と `[bundles]` |
+| `declared_library(text, catalogs, group, artifact)` | build.gradle(.kts) の本文で、ライブラリを宣言している `{(ソースセット名, 設定の種類)}`（`implementation` → `("main", "implementation")`、`debugImplementation` → `("debug", "implementation")`）。直接の座標・Groovy の `group: …, name: …`・カタログの参照（`libs.x`・`libs.bundles.x`）を読み、コメントの中は数えない |
+| `project_dependencies(text)` | 依存している別のモジュール `[(":core", 設定の種類)]`（`project(":core")`。`projects.featureLogin` は `"~featureLogin"`） |
+| `dep_source_set(cfg)` / `dep_config_kind(cfg)` | 依存の設定名のソースセット（`testFreeImplementation` → `testFree`）と種類（`implementation` / `api` / `compileOnly` / `runtimeOnly` / `compile`） |
+| `build_file(root, rel)` | モジュールの `build.gradle(.kts)` のパス |
 
 ### 使い方（ツール側）
 
@@ -43,6 +49,7 @@ import android_variants as av
 
 - Gradle のスクリプトは実行せず、文字列として読みます。変数や関数で組み立てた値、`buildSrc`・`build-logic` のプラグインの中で定義したフレーバーやソースセットは読めません（`sourceSets` で読めなかったものは警告に出ます）
 - `variantFilter` / `beforeVariants` で無効にしたバリアントも一覧に含まれます
+- 依存関係の読み取り（`declared_library`）は、`dependencies { }` の中の宣言を文字列として読みます。`ext` の変数（`deps.timber`）・`buildSrc` の定数・規約プラグインで足した依存・`allprojects { }` で足した依存は読めません
 - ライブラリが `implementation project(...)` で依存されているかは見ません。アプリのバリアントでは、すべてのモジュールを対応するバリアントで含めます
 
 ## testdata/variant-sample
