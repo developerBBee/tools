@@ -141,6 +141,30 @@ class AddTest(Base):
         paid = self.by_name(self.run_json(name="all"))[("PaidFeature.kt", "PaidFeature.unlock")]
         self.assertIn("paid", paid["variants"])
 
+    def test_timber_modules(self):
+        """Timber を implementation / api で宣言しているモジュールのファイルだけに足す。"""
+        data = self.run_json()
+        meta = data["meta"]
+        self.assertEqual(meta["timberModules"], [":app", ":core", ":legacy", ":ui"])
+        self.assertEqual(meta["skipped"]["noTimber"], 1)
+        files = {c["file"] for c in data["changes"]}
+        self.assertIn("core/src/main/java/com/example/core/CoreLog.kt", files)          # KTS・カタログの別名・複数行の api
+        self.assertIn("ui/src/main/java/com/example/ui/UiHelper.java", files)           # カタログのバンドル
+        self.assertNotIn("feature/src/main/java/com/example/feature/FeatureScreen.kt", files)   # 宣言なし（コメントのみ）
+        self.assertTrue(any(":feature" in w and ":core" in w and "api" in w for w in meta["warnings"]))
+        d = self.by_name(data)
+        # debugImplementation だけ: main のファイルにも足すが、release でコンパイルできないことを示す
+        boot = d[("LegacyMain.java", "LegacyMain.boot")]
+        self.assertEqual(boot["state"], "add")
+        self.assertIn("release", boot["reason"])
+        self.assertEqual(d[("DebugTools.java", "DebugTools.dump")]["reason"], "")
+        self.assertEqual(d[("CoreLog.kt", "CoreLog.start")]["reason"], "")
+        # --variant で release を選ぶと、debug だけに Timber のあるファイルは対象外
+        rel = self.run_json("--variant", "freeRelease", name="rel")
+        rel_files = {c["file"] for c in rel["changes"]}
+        self.assertNotIn("legacy/src/main/java/com/example/legacy/LegacyMain.java", rel_files)
+        self.assertIn("core/src/main/java/com/example/core/CoreLog.kt", rel_files)
+
     def test_lang_matches_html_filter(self):
         """HTML の言語の絞り込み（カードの切り替え）と、CLI の --lang の結果が同じ。"""
         full = self.run_json(name="full")
@@ -162,7 +186,7 @@ class AddTest(Base):
         self.assertEqual(tree(self.project), tree(other))
         again = self.run_json(name="again")
         self.assertEqual(again["meta"]["selectedChanges"], 0)
-        self.assertEqual(again["meta"]["states"]["exists"], 38)
+        self.assertEqual(again["meta"]["states"]["exists"], 42)
         # CRLF・BOM・最後の改行なしのファイルの形を保つ
         crlf = read(os.path.join(self.project, PKG + "Crlf.kt"))
         self.assertTrue(crlf.startswith(b"\xef\xbb\xbf"))
@@ -212,9 +236,9 @@ class AddTest(Base):
     def test_remove_other_prefix(self):
         """接頭辞を変えて足したログも、--remove で消せる（目印で見分ける）。"""
         run(self.args("--prefix", "", "--apply", "-y", name="a"))
-        self.assertEqual(self.run_json(name="again")["meta"]["states"]["exists"], 38)   # 接頭辞が違っても二重に足さない
+        self.assertEqual(self.run_json(name="again")["meta"]["states"]["exists"], 42)   # 接頭辞が違っても二重に足さない
         data = self.run_json("--remove", name="rm")
-        self.assertEqual(data["meta"]["states"]["remove"], 38)
+        self.assertEqual(data["meta"]["states"]["remove"], 42)
 
     def test_select(self):
         data = self.run_json()

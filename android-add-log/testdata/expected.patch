@@ -303,3 +303,55 @@
          println("paid")
      }
  }
+--- a/core/src/main/java/com/example/core/CoreLog.kt
++++ b/core/src/main/java/com/example/core/CoreLog.kt
+@@ -1,7 +1,10 @@
+ package com.example.core
++
++import timber.log.Timber // android-add-log
+ 
+ class CoreLog {
+     fun start() {
++        Timber.v("[add-log] CoreLog.start") // android-add-log
+         println("core")
+     }
+ }
+--- a/legacy/src/debug/java/com/example/legacy/DebugTools.java
++++ b/legacy/src/debug/java/com/example/legacy/DebugTools.java
+@@ -1,7 +1,10 @@
+ package com.example.legacy;
++
++import timber.log.Timber; // android-add-log
+ 
+ public class DebugTools {
+     public void dump() {
++        Timber.v("[add-log] DebugTools.dump"); // android-add-log
+         System.out.println("debug");
+     }
+ }
+--- a/legacy/src/main/java/com/example/legacy/LegacyMain.java
++++ b/legacy/src/main/java/com/example/legacy/LegacyMain.java
+@@ -1,7 +1,10 @@
+ package com.example.legacy;
++
++import timber.log.Timber; // android-add-log
+ 
+ public class LegacyMain {
+     public void boot() {
++        Timber.v("[add-log] LegacyMain.boot"); // android-add-log
+         System.out.println("legacy");
+     }
+ }
+--- a/ui/src/main/java/com/example/ui/UiHelper.java
++++ b/ui/src/main/java/com/example/ui/UiHelper.java
+@@ -1,7 +1,10 @@
+ package com.example.ui;
++
++import timber.log.Timber; // android-add-log
+ 
+ public class UiHelper {
+     public void render() {
++        Timber.v("[add-log] UiHelper.render"); // android-add-log
+         System.out.println("ui");
+     }
+ }

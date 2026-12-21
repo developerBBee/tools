@@ -137,6 +137,7 @@ function header() {
   if (sk.test) notes.push("テスト " + sk.test);
   if (sk.outside) notes.push("ビルド外 " + sk.outside);
   if (sk.variant) notes.push("ほかのバリアント " + sk.variant);
+  if (sk.noTimber) notes.push("Timber のないモジュール " + sk.noTimber);
   if (notes.length) w.appendChild(el("div", "warn", "書き換えないファイル: " + notes.join("、")));
 }
 

@@ -1,0 +1,13 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.example.legacy'
+    compileSdk 34
+}
+
+dependencies {
+    // debug のビルドタイプだけに Timber がある（Groovy のマップの書き方）
+    debugImplementation group: 'com.jakewharton.timber', name: 'timber', version: '5.0.1'
+}

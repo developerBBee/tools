@@ -1,0 +1,16 @@
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.example.feature'
+    compileSdk 34
+}
+
+dependencies {
+    // Timber は :core の api から届くが、このモジュールには宣言がない（コメントアウトした行は数えない）
+    // implementation 'com.jakewharton.timber:timber:5.0.1'
+    /* implementation libs.jakewharton.timber */
+    implementation project(':core')
+}

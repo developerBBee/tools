@@ -185,7 +185,7 @@ def ctx_of(loc):
 
 
 def plan_masks(modules, ctxs, warnings):
-    """(バリアントの並び, コンテキスト → 含まれるバリアントのビットマスク)。var-to-val と同じ。"""
+    """(バリアントの並び, コンテキスト → 含まれるバリアントのビットマスク, variant_plans の結果)。var-to-val と同じ。"""
     plans, notes = av.variant_plans(modules)
     for n in notes:
         warnings.append("バリアントの対応を決められません: " + n)
@@ -205,7 +205,7 @@ def plan_masks(modules, ctxs, warnings):
             if not name.startswith("?") and mrel in sets and any(name in sets[mrel][k] for k in SET_KINDS):
                 m |= 1 << v
         mask[ctx] = m
-    return variants, mask
+    return variants, mask, plans
 
 
 def mask_label(m, all_mask, variants):
@@ -957,9 +957,11 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
     files = find_files(root, includes, excludes, index)
     warnings = []
     ctxs = sorted({ctx_of(loc) for _, _, _, locs in files for loc in locs}, key=lambda x: (x[0] or "", x[1]))
-    variants, ctx_mask = plan_masks(modules, ctxs, warnings)
+    variants, ctx_mask, plans = plan_masks(modules, ctxs, warnings)
     all_mask = (1 << len(variants)) - 1
     sel = [v[0] for v in variants].index(variant) if variant else None
+    timber = None if remove else TimberDeps(root, modules, excludes)
+    no_timber = Counter()   # Timber のないモジュール → ファイルの数
     out = []
     skipped = Counter()
     for path, rel, lang, locs in files:
@@ -980,27 +982,101 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
             if sel is not None and not (m >> sel & 1):
                 skipped["variant"] += 1
                 continue
+            tm = 0
+            for loc in locs:
+                tm |= timber.mask(loc, plans)
+            tm &= m
+            if not tm or (sel is not None and not (tm >> sel & 1)):
+                skipped["noTimber"] += 1
+                no_timber[locs[0].module] += 1
+                continue
+            note = ""
+            if tm != m:
+                have = [i for i in range(len(variants)) if tm >> i & 1]
+                lack = [i for i in range(len(variants)) if (m & ~tm) >> i & 1]
+                note = ("Timber の依存は %s のバリアントだけにあります（%s ではコンパイルできません）"
+                        % (av.describe_variant_set(have, variants) or ", ".join(variants[i][0] for i in have),
+                           av.describe_variant_set(lack, variants) or ", ".join(variants[i][0] for i in lack)))
+            label = (label, note)
         out.append((path, rel, lang, label))
-    return out, skipped, warnings
+    if timber is not None:
+        if no_timber:
+            warnings.append("Timber の依存（implementation / api）がないモジュールのファイルは書き換えません: %s（%d ファイル）"
+                            % (timber.names(no_timber), sum(no_timber.values())))
+        for rel in sorted(no_timber, key=lambda r: r or ""):
+            src = timber.via_api(rel)
+            if src:
+                warnings.append("%s は %s の api から Timber を使えますが、%s の build.gradle に Timber の宣言がないため"
+                                "対象にしていません" % (timber.names([rel]), timber.names(src), timber.names([rel])))
+        if not any(timber.sets.values()):
+            warnings.append("Timber（com.jakewharton.timber:timber）を implementation / api で宣言しているモジュールが"
+                            "見つかりません。依存に追加し、Application で Timber.plant(Timber.DebugTree()) を呼んでください")
+    return out, skipped, warnings, sorted(timber.names([r]) for r, v in timber.sets.items() if v) if timber else []
 
 
-def timber_dependency(root):
-    """Gradle の設定（build.gradle(.kts)・libs.versions.toml）に Timber があるか。"""
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in ALWAYS_SKIP_DIRS and d not in OUTSIDE_SRC_SKIP_DIRS
-                       and d != "src"]
-        for f in filenames:
-            if f in ("build.gradle", "build.gradle.kts") or f.endswith(".versions.toml"):
-                try:
-                    with open(os.path.join(dirpath, f), "r", encoding="utf-8", errors="replace") as fh:
-                        if "com.jakewharton.timber" in fh.read():
-                            return True
-                except OSError:
-                    continue
-    return False
+TIMBER_GROUP, TIMBER_ARTIFACT = "com.jakewharton.timber", "timber"
+# Timber を使えるとみなす設定（コンパイルのクラスパスに入るもの）。compileOnly は実行時に無いおそれ、runtimeOnly はコンパイルに入らない
+TIMBER_KINDS = ("implementation", "api", "compile")
+
+
+class TimberDeps(object):
+    """モジュールごとに、Timber を宣言しているソースセット（implementation → main、debugImplementation → debug）。
+
+    そのモジュールの build.gradle(.kts) に書いたものだけを数える（依存先のモジュールの api から届くものは数えない）。"""
+
+    def __init__(self, root, modules, excludes=()):
+        self.modules = modules
+        catalogs = av.find_catalogs(root, excludes)
+        self.sets = {}       # モジュールの相対ディレクトリ → {ソースセット名}
+        self.api = set()     # Timber を api（compile）で公開しているモジュール
+        self.texts = {}
+        for rel in modules:
+            path = av.build_file(root, rel)
+            text = av.read_text(path)[0] if path else ""
+            self.texts[rel] = text
+            decl = av.declared_library(text, catalogs, TIMBER_GROUP, TIMBER_ARTIFACT)
+            self.sets[rel] = {ss for ss, kind in decl if kind in TIMBER_KINDS}
+            if any(kind in ("api", "compile") for _, kind in decl):
+                self.api.add(rel)
+
+    def names(self, rels):
+        return ", ".join(sorted(av.module_label(self.modules, r) for r in rels))
+
+    def mask(self, loc, plans):
+        """ファイルの場所 loc で Timber が使えるバリアントのビットマスク。"""
+        decl = self.sets.get(loc.module) or set()
+        if not decl:
+            return 0
+        kind = loc.test_kind
+        m = 0
+        for v, (_, _, _, sets) in enumerate(plans):
+            if sets is None:
+                m |= 1 << v   # バリアントを読み取れない: 宣言があれば使えるとみなす
+                continue
+            ms = sets.get(loc.module) or {}
+            names = set(ms.get("main", []))
+            if kind:
+                names |= set(ms.get(kind, []))
+            if decl & names:
+                m |= 1 << v
+        return m
+
+    def via_api(self, rel):
+        """自分では宣言せず、依存先のモジュールの api から Timber が届くモジュールなら、その依存先 [相対ディレクトリ]。"""
+        def key(name):   # :feature-login と projects.featureLogin を同じにする
+            return re.sub(r"[-_]", "", name.lstrip(":~").lower())
+        by_name = {mod.name: r for r, mod in self.modules.items()}
+        by_key = {key(mod.name): r for r, mod in self.modules.items()}
+        out = []
+        for target, kind in av.project_dependencies(self.texts.get(rel, "")):
+            r = by_key.get(key(target)) if target.startswith("~") else by_name.get(target)
+            if r is not None and r in self.api and kind in TIMBER_KINDS and r not in out:
+                out.append(r)
+        return out
 
 
 def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
+    label, note = label if isinstance(label, tuple) else (label, "")
     c = clean_source(sf.text, kotlin=lang == "kotlin")
     base = os.path.splitext(os.path.basename(rel))[0]
     funcs = parse_kotlin(c, base) if lang == "kotlin" else parse_java(c, base)
@@ -1031,7 +1107,7 @@ def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
             edits, state, why = plan_expr(sf, c, f, stmt, unit)
         else:
             edits, state, why = plan_block(sf, c, f, stmt, unit)
-        ch["state"], ch["reason"] = state, why
+        ch["state"], ch["reason"] = state, why or (note if state in APPLICABLE else "")
         if edits:
             ch["edits"] = edits
             ch["lines"] = preview(sf, edits)
@@ -1086,7 +1162,8 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
     """書き換えの計画を作る（ファイルには書き込まない）。"""
     t0 = time.time()
     opts = opts or {}
-    files, skipped, warnings = scan_files(project, includes, excludes, variant, include_tests, langs, remove)
+    files, skipped, warnings, timber_modules = scan_files(project, includes, excludes, variant, include_tests, langs,
+                                                          remove)
     changes = []
     sfs = {}
     imports = {}
@@ -1121,9 +1198,6 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
         prev += spans
     if unreadable:
         warnings.append("UTF-8 として読めない %d 個のファイルは対象外にしました" % unreadable)
-    if not remove and changes and not timber_dependency(project):
-        warnings.append("Gradle の設定に Timber（com.jakewharton.timber:timber）の依存が見つかりません。"
-                        "依存に追加し、Application で Timber.plant(Timber.DebugTree()) を呼んでください")
     select_ids = None
     if select is not None:
         select_ids = set(select)
@@ -1144,7 +1218,9 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
         ("prefix", "" if remove else prefix),
         ("includeTests", bool(include_tests)), ("select", select is not None),
         ("files", len(files)),
-        ("skipped", OrderedDict((k, skipped[k]) for k in ("test", "outside", "variant", "lang") if skipped[k])),
+        ("skipped", OrderedDict((k, skipped[k]) for k in ("test", "outside", "variant", "lang", "noTimber")
+                                if skipped[k])),
+        ("timberModules", timber_modules),
         ("states", OrderedDict((s, sum(1 for x in changes if x["state"] == s)) for s in STATES)),
         ("selectedChanges", sum(1 for x in changes if x["selected"])),
         ("selectedFiles", len({x["file"] for x in changes if x["selected"]})),
@@ -1288,6 +1364,8 @@ def print_summary(plan, out=None):
         notes.append("ビルド外 %d" % sk["outside"])
     if sk.get("variant"):
         notes.append("ほかのバリアント %d" % sk["variant"])
+    if sk.get("noTimber"):
+        notes.append("Timber のないモジュール %d" % sk["noTimber"])
     if notes:
         print("  書き換えないファイル: %s" % "、".join(notes), file=out)
     print("選んだ変更: %d 件（%d ファイル。import を変えるファイル %d）"
