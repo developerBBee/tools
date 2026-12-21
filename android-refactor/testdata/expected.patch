@@ -1,0 +1,87 @@
+--- a/app/src/main/java/com/example/rf/Counter.kt
++++ b/app/src/main/java/com/example/rf/Counter.kt
+@@ -1,16 +1,15 @@
+ package com.example.rf
+ 
+-class Counter(var start: Int, private var step: Int) {
+-    var total = 0
+-        private set
+-    internal val limit = 10
+-    protected val label = "counter"
++class Counter(var start: Int, private val step: Int) {
++    private val total = 0
++    private val limit = 10
++    private val label = "counter"
+     @Volatile var flag = false
+-    @Suppress("MemberVisibilityCanBePrivate") val tag = "t"
++    @Suppress("MemberVisibilityCanBePrivate") private val tag = "t"
+ 
+     fun next(): Int {
+-        var result = start + step
+-        var (a, b) = Pair(result, limit)
++        val result = start + step
++        val (a, b) = Pair(result, limit)
+         val text = "$label $a $b $flag $total $tag $INNER"
+         return if (text.isEmpty()) 0 else result
+     }
+@@ -21,7 +20,7 @@
+ 
+     companion object {
+         const val MAX = 100
+-        const val INNER = 1
++        private const val INNER = 1
+         fun create() = Counter(0, 1)
+     }
+ }
+--- a/app/src/main/java/com/example/rf/Crlf.kt
++++ b/app/src/main/java/com/example/rf/Crlf.kt
+@@ -1,6 +1,6 @@
+ package com.example.rf
+ 
+ fun crlf(): Int {
+-    var n = 1
++    val n = 1
+     return n
+ }
+--- a/app/src/main/java/com/example/rf/Legacy.kt
++++ b/app/src/main/java/com/example/rf/Legacy.kt
+@@ -1,6 +1,6 @@
+ ﻿package com.example.rf
+ 
+ fun legacy(): String {
+-    var veryLongNameForALocalVariableInsideTheLegacyFunction = listOf("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa").joinToString(", ")
++    val veryLongNameForALocalVariableInsideTheLegacyFunction = listOf("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa").joinToString(", ")
+     return veryLongNameForALocalVariableInsideTheLegacyFunction
+ }
+\ No newline at end of file
+--- a/app/src/main/java/com/example/rf/MainActivity.kt
++++ b/app/src/main/java/com/example/rf/MainActivity.kt
+@@ -2,7 +2,7 @@
+ 
+ class MainActivity {
+     fun onCreate() {
+-        var title = "main"
++        val title = "main"
+         println(title + shapes() + useCounter() + legacy() + crlf())
+     }
+ }
+--- a/app/src/main/java/com/example/rf/Shapes.kt
++++ b/app/src/main/java/com/example/rf/Shapes.kt
+@@ -4,13 +4,13 @@
+ 
+ data class Size(val w: Int, val h: Int)
+ 
+-internal fun area(s: Size): Area = (s.w * s.h).toDouble()
++private fun area(s: Size): Area = (s.w * s.h).toDouble()
+ 
+-class Shapes {
+-    class Box(val size: Size)
++private class Shapes {
++    private class Box(val size: Size)
+ 
+     fun boxArea(): Area {
+-        var box = Box(Size(2, 3))
++        val box = Box(Size(2, 3))
+         return area(box.size)
+     }
+ }

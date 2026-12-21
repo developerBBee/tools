@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>リファクタリングのプレビュー</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3;
+    --text: #191919; --text2: #666666; --accent: #2370cd;
+    --val: #008a17; --private: #6f42c1; --stale: #c62828; --skip: #d96c00;
+    --del-bg: #fdecec; --del-mark: #c62828; --add-bg: #e8f6ea; --add-mark: #008a17;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+         color: var(--text); background: var(--page); }
+  header { background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 20px 0;
+           position: sticky; top: 0; z-index: 2; }
+  h1 { font-size: 16px; margin: 0 0 2px; word-break: break-all; }
+  .meta { color: var(--text2); font-size: 12px; word-break: break-all; }
+  .warn { color: #8a5a00; font-size: 12px; margin: 4px 0 0; }
+  button { font: inherit; padding: 4px 10px; border: 1px solid #ccc; border-radius: 4px; background: #fff;
+           cursor: pointer; color: var(--text); }
+  button:hover { background: #f1f1f1; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #1b5aa6; }
+  #cards { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; min-width: 140px; background: #fff;
+          border-top: 3px solid var(--text2); user-select: none; }
+  .card.kind { cursor: pointer; }
+  .card.off { opacity: .4; }
+  .card .num { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card .lbl { font-size: 12px; color: var(--text2); }
+  .card.val { border-top-color: var(--val); } .card.private { border-top-color: var(--private); }
+  .card.sel { border-top-color: var(--accent); }
+  #tabs { display: flex; gap: 2px; margin-top: 10px; }
+  #tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+                 padding: 6px 12px; color: var(--text2); }
+  #tabs button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  #tabs .n { font-size: 11px; color: var(--text2); margin-left: 3px; font-weight: 400; }
+  #bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 20px;
+         background: var(--surface); border-bottom: 1px solid var(--line); }
+  #bar .count { font-weight: 600; }
+  #cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text2);
+         word-break: break-all; }
+  main { padding: 12px 20px 60px; }
+  .file { background: #fff; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 12px; }
+  .file > .fh { padding: 6px 10px; border-bottom: 1px solid var(--line); background: #fafafa; display: flex;
+                gap: 8px; align-items: center; border-radius: 6px 6px 0 0; }
+  .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; font-weight: 600; }
+  .ch { display: grid; grid-template-columns: 24px 1fr; gap: 0 6px; padding: 8px 10px; border-top: 1px solid #f1f1f1; }
+  .ch:first-of-type { border-top: 0; }
+  .ch .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; color: #fff; border-radius: 3px; padding: 0 6px;
+           white-space: nowrap; }
+  .badge.val { background: var(--val); } .badge.private { background: var(--private); }
+  .badge.stale { background: var(--stale); } .badge.skip { background: var(--skip); }
+  .badge.moved { background: var(--accent); }
+  .name { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .dim { color: var(--text2); font-size: 12px; }
+  .why { color: #8a5a00; font-size: 12px; }
+  .diff { margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+          border: 1px solid #eee; border-radius: 4px; overflow-x: auto; }
+  .diff div { white-space: pre; padding: 0 8px; }
+  .diff .del { background: var(--del-bg); } .diff .add { background: var(--add-bg); }
+  .diff .del::before { content: "- "; color: var(--del-mark); }
+  .diff .add::before { content: "+ "; color: var(--add-mark); }
+  .diff .ctx::before { content: "  "; }
+  .diff .ln { color: var(--text2); display: inline-block; min-width: 4em; }
+  .empty { color: var(--text2); padding: 20px; text-align: center; background: #fff; border: 1px solid var(--line);
+           border-radius: 6px; }
+  input[type=checkbox] { width: 15px; height: 15px; margin: 2px 0 0; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+  <div id="warnings"></div>
+  <div id="cards"></div>
+  <div id="tabs"></div>
+</header>
+<div id="bar">
+  <span>選んだ変更: <span class="count" id="selCount">0</span> 件</span>
+  <button id="selAll">表示中をすべて選ぶ</button>
+  <button id="selNone">表示中の選択を外す</button>
+  <button id="save" class="primary">選択を保存</button>
+  <span id="cmd"></span>
+</div>
+<main id="list"></main>
+<script>
+const DATA = /*__REFACTOR_DATA__*/null;
+const KINDS = ["val", "private"];
+const APPLICABLE = ["ok", "moved"];
+const L = DATA.labels;
+const state = {
+  kinds: new Set(DATA.meta.kinds),   // 表示する種類（= CLI の --kind）
+  tab: "ok",                         // ok: 適用できるもの / ng: 適用できないもの
+  selected: new Set(DATA.changes.filter(c => c.selected).map(c => c.id)),
+};
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+
+// 表示する変更。種類の絞り込みは CLI の --kind と同じ（テストで確かめている）
+function kindVisible(c) { return state.kinds.has(c.kind); }
+function tabVisible(c) { return (state.tab === "ok") === APPLICABLE.includes(c.state); }
+function visible() { return DATA.changes.filter(c => kindVisible(c) && tabVisible(c)); }
+
+function header() {
+  const m = DATA.meta;
+  document.getElementById("title").textContent = "リファクタリングのプレビュー: " + m.title;
+  const src = Object.keys(m.sources).map(k => L.kinds[k] + "（解析 " + (m.sources[k].generated || "不明") + "）");
+  const filt = [];
+  if (m.includes.length) filt.push("--include " + m.includes.join(" "));
+  if (m.excludes.length) filt.push("--exclude " + m.excludes.join(" "));
+  if (m.select) filt.push("--select");
+  document.getElementById("meta").textContent = m.project + " ／ 作成 " + m.generated + " ／ " + src.join("、")
+    + (filt.length ? " ／ " + filt.join(" ") : "");
+  const w = document.getElementById("warnings");
+  m.warnings.forEach(t => w.appendChild(el("div", "warn", "注意: " + t)));
+  const outside = Object.values(m.counts).reduce((a, c) => a + c.outside, 0);
+  if (outside) w.appendChild(el("div", "warn", "どのバリアントにも入らない場所（ビルド外）の " + outside + " 件は書き換えません"));
+}
+
+function cards() {
+  const box = document.getElementById("cards");
+  box.textContent = "";
+  KINDS.filter(k => k in DATA.meta.counts).forEach(k => {
+    const n = DATA.changes.filter(c => c.kind === k && APPLICABLE.includes(c.state)).length;
+    const card = el("div", "card kind " + k + (state.kinds.has(k) ? "" : " off"));
+    card.appendChild(el("div", "num", String(n)));
+    card.appendChild(el("div", "lbl", L.kinds[k] + "（適用できる）"));
+    card.title = "クリックで表示を切り替え（CLI の --kind に当たります）";
+    card.onclick = () => { state.kinds.has(k) ? state.kinds.delete(k) : state.kinds.add(k); render(); };
+    box.appendChild(card);
+  });
+  const sel = el("div", "card sel");
+  sel.appendChild(el("div", "num", "0"));
+  sel.appendChild(el("div", "lbl", "選んだ変更"));
+  box.appendChild(sel);
+}
+
+function tabs() {
+  const box = document.getElementById("tabs");
+  box.textContent = "";
+  [["ok", "適用できるもの"], ["ng", "適用できないもの（古い結果など）"]].forEach(([id, label]) => {
+    const b = el("button", state.tab === id ? "on" : "", label);
+    const n = DATA.changes.filter(c => kindVisible(c) && ((id === "ok") === APPLICABLE.includes(c.state))).length;
+    b.appendChild(el("span", "n", String(n)));
+    b.onclick = () => { state.tab = id; render(); };
+    box.appendChild(b);
+  });
+}
+
+function diffBox(c) {
+  const box = el("div", "diff");
+  c.lines.forEach(r => {
+    if (r.after === r.before) {
+      const d = el("div", "ctx"); d.appendChild(el("span", "ln", String(r.line))); d.appendChild(document.createTextNode(r.before));
+      box.appendChild(d); return;
+    }
+    const d = el("div", "del"); d.appendChild(el("span", "ln", String(r.line))); d.appendChild(document.createTextNode(r.before));
+    box.appendChild(d);
+    if (r.after !== null) {
+      const a = el("div", "add"); a.appendChild(el("span", "ln", "")); a.appendChild(document.createTextNode(r.after));
+      box.appendChild(a);
+    }
+  });
+  return box;
+}
+
+function list() {
+  const box = document.getElementById("list");
+  box.textContent = "";
+  const items = visible();
+  if (!items.length) { box.appendChild(el("div", "empty", "表示する変更はありません")); return; }
+  const byFile = new Map();
+  items.forEach(c => { if (!byFile.has(c.file)) byFile.set(c.file, []); byFile.get(c.file).push(c); });
+  byFile.forEach((chs, file) => {
+    const f = el("section", "file");
+    const fh = el("div", "fh");
+    fh.appendChild(el("span", "path", file));
+    fh.appendChild(el("span", "dim", chs.length + " 件"));
+    f.appendChild(fh);
+    chs.forEach(c => {
+      const row = el("div", "ch");
+      const cell = el("div");
+      if (APPLICABLE.includes(c.state)) {
+        const cb = el("input"); cb.type = "checkbox"; cb.checked = state.selected.has(c.id); cb.dataset.id = c.id;
+        cb.onchange = () => { cb.checked ? state.selected.add(c.id) : state.selected.delete(c.id); updateCount(); };
+        cell.appendChild(cb);
+      }
+      row.appendChild(cell);
+      const body = el("div");
+      const head = el("div", "head");
+      head.appendChild(el("span", "badge " + c.kind, L.kinds[c.kind]));
+      if (c.state !== "ok") head.appendChild(el("span", "badge " + c.state, L.states[c.state]));
+      head.appendChild(el("span", "name", c.name));
+      head.appendChild(el("span", "dim", (c.newLine || c.line) + " 行目" + (c.container ? " ／ " + c.container : "")
+        + (c.variants ? " ／ " + c.variants : "")));
+      body.appendChild(head);
+      if (c.reason) body.appendChild(el("div", "why", c.reason));
+      if (c.lines.length) body.appendChild(diffBox(c));
+      row.appendChild(body);
+      f.appendChild(row);
+    });
+    box.appendChild(f);
+  });
+}
+
+// 保存する選択: 適用できるもののうち、表示している種類で選んだもの
+function selectedIds() {
+  return DATA.changes.filter(c => APPLICABLE.includes(c.state) && kindVisible(c) && state.selected.has(c.id)).map(c => c.id);
+}
+
+function updateCount() {
+  const n = String(selectedIds().length);
+  document.getElementById("selCount").textContent = n;
+  const sel = document.querySelector(".card.sel .num");
+  if (sel) sel.textContent = n;
+}
+
+function selectionJson() {
+  const ids = selectedIds();
+  return JSON.stringify({ tool: "android-refactor", project: DATA.meta.project, generated: DATA.meta.generated, ids: ids }, null, 1);
+}
+
+function save() {
+  const blob = new Blob([selectionJson()], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "refactor-selection.json";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+}
+
+function render() { cards(); tabs(); list(); updateCount(); }
+
+document.getElementById("selAll").onclick = () => {
+  visible().filter(c => APPLICABLE.includes(c.state)).forEach(c => state.selected.add(c.id)); render();
+};
+document.getElementById("selNone").onclick = () => { visible().forEach(c => state.selected.delete(c.id)); render(); };
+document.getElementById("save").onclick = save;
+document.getElementById("cmd").textContent =
+  "保存した JSON を当てる: python3 refactor.py <run-all の結果> --select refactor-selection.json --apply";
+header();
+render();
+</script>
+</body>
+</html>

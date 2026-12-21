@@ -49,6 +49,7 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 [`docs/roadmap.md`](docs/roadmap.md) にある。主に次の 2 つ。
 
 - 新しいツールの追加（権限・Manifest の点検、文字列・多言語の点検、マジックナンバーなど。`val` にできる `var` は `android-var-to-val`、可視性を狭められる宣言は `android-visibility`、data class にできるクラスは `android-data-class` で完了）
+- 解析の結果を使った書き換え（第 1 版は `android-refactor` で完了。`var` → `val` と `private` にするだけ。`data` を付ける・未使用リソースを消すなどは扱っていない）
 - 静的解析の結果を、開発チームとマネージャー向けのレポート・改善計画（印刷・PDF 向け）に役立てる（第 1 版は `android-report` で完了。工数の目安・推移の追跡は未定）。**静的解析の結果を AI に読ませない**（結果には対象のパス・クラス名・コード片が入る）。レポートは、ツールがローカルで決まった規則で作る
 
 ## ビルドバリアントの扱い
@@ -81,5 +82,6 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 | `android-data-class/` | 通常の Kotlin の `class` のうち、`data class` に移行したほうがよいものを検出し、「data class にできる」「コンストラクタへの移動が必要」「要確認」の区分と、「equals などを手書き」「ライブラリの注意」の印を付けて単一 HTML / CSV / JSON に一覧化する。`var` のプロパティを持つクラス・Realm のモデル・Android のクラスを継承するクラスは候補にしない。スーパークラスはすべてのバリアントでたどり、各クラスにどのバリアントに入るかを付け、ビルド外は件数に含めず別に示す。`--variant` で 1 つに絞れる |
 | `android-run-all/` | 上の解析ツールを 1 つのプロジェクトに対してまとめて実行し、`output/<プロジェクト名>/<実行日時>/<ツール名>/` に結果と一覧の `index.html` を出力する。前回の結果があれば自動で比較する。最後に `android-report` で `report.html` を作る |
 | `android-report/` | run-all の結果から、全体の要約・改善項目の一覧（決まった規則で優先度を付け、ホットスポットの上位のファイルを含む項目は 1 段上げる。`--rules` の JSON で変えられる）・ホットスポットの上位をまとめた、印刷・PDF 向けの単一 HTML を作る。直前の実行と比べて増減を載せる。AI は使わない |
+| `android-refactor/` | run-all の結果（`android-var-to-val` の「val にできる」と `android-visibility` の「private にできる」）から、確実に直せるものだけを書き換える（`var` → `val`、`private` にする）。既定では書き込まず、差分（`.patch`）と単一 HTML のプレビューを出す。`--apply` で書き込む。解析のあとにソースが変わった検出は「古い結果」として書き換えない。HTML で選んだものだけを `--select` で当てられる |
 | `android-scaffold/` | マルチモジュール構成の Android プロジェクトの雛形を生成する |
 | `placeholder-asset/` | 仮素材（枠線画像）の PNG / SVG を生成する |
