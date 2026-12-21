@@ -245,7 +245,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(metrics["files"], cm["files"])
         for r in run["data"]["deprecation-scan"]["rules"]:
             self.assertEqual(items.get("deprecation." + r["id"], 0), r["count"], r["id"])
-        for tool in ("visibility", "var-to-val"):
+        for tool in ("visibility", "var-to-val", "data-class"):
             for status, n in run["data"][tool]["meta"]["counts"].items():
                 self.assertEqual(items.get("%s.%s" % (tool, status), 0), n, (tool, status))
         st = {s["id"]: s["count"] for s in run["data"]["stale-tests"]["meta"]["statuses"]}

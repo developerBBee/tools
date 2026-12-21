@@ -51,6 +51,7 @@ SOURCES = OrderedDict([
     ("deprecation-scan", ("deprecation-scan/deprecation.json", "非推奨 API・古い書き方")),
     ("var-to-val", ("var-to-val/var-to-val.json", "val にできる var")),
     ("visibility", ("visibility/visibility.json", "可視性を狭められる宣言")),
+    ("data-class", ("data-class/data-class.json", "data class にできるクラス")),
     ("unused-resources", ("unused-resources/unused-resources.json", "未使用リソース")),
     ("depgraph", ("depgraph/depgraph.json", "クラスの依存関係")),
     ("stale-tests", ("stale-tests/stale-tests.json", "メンテされていないテスト")),
@@ -101,6 +102,12 @@ ITEM_DEFS = OrderedDict([
                            "外からの代入が不要なら val に変える")),
     ("var-to-val.review", ("var-to-val", "val にできるか要確認の var", "low", "件",
                            "アノテーション・フレームワークの要件を確かめてから判断する")),
+    ("data-class.ready", ("data-class", "data class にできるクラス", "low", "クラス",
+                          "class に data を付ける（インスタンスで比べている箇所がないか確かめる）")),
+    ("data-class.move", ("data-class", "プロパティをコンストラクタに移せば data class にできるクラス", "low", "クラス",
+                         "プロパティをプライマリコンストラクタに移してから data を付ける")),
+    ("data-class.review", ("data-class", "data class にできるか要確認のクラス", "low", "クラス",
+                           "関数・継承・private constructor などを確かめてから判断する")),
 ])
 DEPRECATION_DEFAULTS = {"high": "high", "medium": "medium", "low": "low", "info": "low"}
 DEPRECATION_SEVERITY_LABELS = {"high": "高", "medium": "中", "low": "低", "info": "情報"}
@@ -349,6 +356,8 @@ def collect_items(run):
         items += items_findings(data["visibility"], "visibility", ("unused", "private", "test", "internal", "review"))
     if "var-to-val" in data:
         items += items_findings(data["var-to-val"], "var-to-val", ("val", "public", "review"))
+    if "data-class" in data:
+        items += items_findings(data["data-class"], "data-class", ("ready", "move", "review"))
     return items
 
 
@@ -441,6 +450,10 @@ def collect_metrics(run):
         m.append(metric("visibility", "可視性を狭められる宣言",
                         sum(c.get(k, 0) for k in ("private", "test", "internal")), "件", group="書き方"))
         m.append(metric("unusedDeclarations", "参照が見つからない宣言", c.get("unused", 0), "件", group="書き方"))
+    dcl = data.get("data-class")
+    if dcl:
+        m.append(metric("dataClass", "data class にできるクラス", (dcl.get("meta", {}).get("counts") or {}).get("ready", 0),
+                        "クラス", group="書き方"))
     return m
 
 
