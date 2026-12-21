@@ -57,6 +57,7 @@
   .badge.kotlin { background: var(--kotlin); } .badge.java { background: var(--java); }
   .badge.review { background: var(--review); } .badge.excluded { background: var(--excluded); }
   .badge.exists { background: var(--exists); }
+  .badge.update { background: #8a5a00; }
   .tag { font-size: 11px; border: 1px solid #ccc; border-radius: 3px; padding: 0 5px; color: var(--text2); }
   .name { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .dim { color: var(--text2); font-size: 12px; }
@@ -93,7 +94,7 @@
 <script>
 const DATA = /*__ADD_LOG_DATA__*/null;
 const LANGS = ["kotlin", "java"];
-const APPLICABLE = ["add", "convert", "remove"];
+const APPLICABLE = ["add", "convert", "update", "remove"];
 const L = DATA.labels;
 const REMOVE = DATA.meta.mode === "remove";
 const IMPORT_FILES = new Set(DATA.importFiles);
@@ -148,7 +149,7 @@ function cards() {
     const n = DATA.changes.filter(c => c.lang === k && APPLICABLE.includes(c.state)).length;
     const card = el("div", "card lang " + k + (state.langs.has(k) ? "" : " off"));
     card.appendChild(el("div", "num", String(n)));
-    card.appendChild(el("div", "lbl", L.langs[k] + (REMOVE ? "（消す）" : "（追加する）")));
+    card.appendChild(el("div", "lbl", L.langs[k] + (REMOVE ? "（消す）" : "（追加・修正する）")));
     card.title = "クリックで表示を切り替え（CLI の --lang に当たります）";
     card.onclick = () => { state.langs.has(k) ? state.langs.delete(k) : state.langs.add(k); render(); };
     box.appendChild(card);
@@ -163,7 +164,7 @@ function tabs() {
   const box = document.getElementById("tabs");
   box.textContent = "";
   const items = REMOVE ? [["ok", "消すもの"]]
-    : [["ok", "追加するもの"], ["ng", "追加しないもの（すでにある・要確認・対象外）"]];
+    : [["ok", "追加・修正するもの"], ["ng", "追加しないもの（すでにある・要確認・対象外）"]];
   items.forEach(([id, label]) => {
     const b = el("button", state.tab === id ? "on" : "", label);
     const n = DATA.changes.filter(c => langVisible(c) && ((id === "ok") === APPLICABLE.includes(c.state))).length;
@@ -215,6 +216,7 @@ function list() {
       head.appendChild(el("span", "badge " + c.lang, L.langs[c.lang]));
       if (c.state !== "add" && c.state !== "remove") head.appendChild(el("span", "badge " + c.state, L.states[c.state]));
       head.appendChild(el("span", "name", c.name));
+      if (c.message && !REMOVE) head.appendChild(el("span", "dim", "\u201c" + c.message + "\u201d"));
       if (c.category && c.category !== "function") head.appendChild(el("span", "tag", L.categories[c.category]));
       if (c.private) head.appendChild(el("span", "tag", "private"));
       head.appendChild(el("span", "dim", c.line + " 行目" + (c.variants ? " ／ " + c.variants : "")));

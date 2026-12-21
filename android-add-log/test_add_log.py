@@ -5,6 +5,7 @@ testdata/sample をスクラッチの場所にコピーして実行する（元�
 
 import io
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -96,7 +97,7 @@ class AddTest(Base):
         self.assertEqual(st[("MainActivity.kt", "MainActivity.price")], "convert")
         self.assertEqual(st[("MainActivity.kt", "MainActivity.untyped")], "review")
         self.assertEqual(st[("MainActivity.kt", "MainActivity.isReady")], "review")       # contract
-        self.assertEqual(st[("MainActivity.kt", "MainActivity.already")], "exists")
+        self.assertEqual(st[("MainActivity.kt", "MainActivity.already")], "update")   # 以前の形（行番号なし）を直す
         self.assertEqual(st[("MainActivity.kt", "MainActivity.Greeting")], "excluded")    # @Composable
         self.assertEqual(st[("MainActivity.kt", "MainActivity.toString")], "excluded")
         self.assertEqual(st[("MainActivity.kt", "MainActivity.equals")], "excluded")
@@ -130,7 +131,7 @@ class AddTest(Base):
                 if c["file"].endswith("LegacyHelper.java") and c["name"] == "LegacyHelper.<init>"}
         rows = [r["text"].strip() for c in java.values() for r in c["lines"]]
         # Java のコンストラクタは super() / this() の後ろに足す
-        self.assertLess(rows.index("super();"), rows.index('Timber.v("[add-log] LegacyHelper.<init>"); // android-add-log'))
+        self.assertLess(rows.index("super();"), [i for i, r in enumerate(rows) if r.startswith('Timber.v("[add-log] LegacyHelper.<init> (')][0])
 
     def test_tests_and_variant(self):
         files = {c["file"] for c in self.run_json("--include-tests")["changes"]}
@@ -191,7 +192,7 @@ class AddTest(Base):
         crlf = read(os.path.join(self.project, PKG + "Crlf.kt"))
         self.assertTrue(crlf.startswith(b"\xef\xbb\xbf"))
         self.assertNotIn(b"\n", crlf.replace(b"\r\n", b""))
-        self.assertIn(b'Timber.v("[add-log] Crlf.hello") // android-add-log\r\n', crlf)
+        self.assertIn(b'Timber.v("[add-log] Crlf.hello (Crlf.kt:7)") // android-add-log\r\n', crlf)
         self.assertFalse(read(os.path.join(self.project, PKG + "NoEol.kt")).endswith(b"\n"))
 
     def test_remove_restores(self):
@@ -215,20 +216,21 @@ class AddTest(Base):
     def test_prefix(self):
         """メッセージの接頭辞: 既定は "[add-log] "。--prefix で変えられ、"" で付けない。"""
         d = self.by_name(self.run_json())
-        self.assertEqual(d[("MainActivity.kt", "MainActivity.onCreate")]["message"], "[add-log] MainActivity.onCreate")
+        self.assertEqual(d[("MainActivity.kt", "MainActivity.onCreate")]["message"],
+                         "[add-log] MainActivity.onCreate (MainActivity.kt:14)")
         with open(os.path.join(self.out, "r.patch"), encoding="utf-8") as f:
-            self.assertIn('Timber.v("[add-log] MainActivity.onCreate") // android-add-log', f.read())
+            self.assertIn('Timber.v("[add-log] MainActivity.onCreate (MainActivity.kt:14)") // android-add-log', f.read())
         none = self.run_json("--prefix", "", name="none")
         with open(os.path.join(self.out, "none.patch"), encoding="utf-8") as f:
             text = f.read()
-        self.assertIn('Timber.v("MainActivity.onCreate") // android-add-log', text)
+        self.assertIn('Timber.v("MainActivity.onCreate (MainActivity.kt:14)") // android-add-log', text)
         self.assertEqual(none["meta"]["prefix"], "")
         # Kotlin の $ と、両方の " をエスケープする
         self.run_json("--prefix", '$x "q" ', name="esc")
         with open(os.path.join(self.out, "esc.patch"), encoding="utf-8") as f:
             text = f.read()
-        self.assertIn('Timber.v("\\$x \\"q\\" MainActivity.onCreate") // android-add-log', text)
-        self.assertIn('Timber.v("$x \\"q\\" LegacyHelper.run"); // android-add-log', text)
+        self.assertIn('Timber.v("\\$x \\"q\\" MainActivity.onCreate (MainActivity.kt:14)") // android-add-log', text)
+        self.assertIn('Timber.v("$x \\"q\\" LegacyHelper.run (LegacyHelper.java:34)"); // android-add-log', text)
         code, err = run(self.args("--prefix", "a\nb"))
         self.assertEqual(code, 2)
         self.assertTrue(err.startswith("エラー: "))
@@ -236,9 +238,56 @@ class AddTest(Base):
     def test_remove_other_prefix(self):
         """接頭辞を変えて足したログも、--remove で消せる（目印で見分ける）。"""
         run(self.args("--prefix", "", "--apply", "-y", name="a"))
-        self.assertEqual(self.run_json(name="again")["meta"]["states"]["exists"], 42)   # 接頭辞が違っても二重に足さない
+        again = self.run_json(name="again")["meta"]["states"]
+        # 接頭辞が違っても二重に足さない。今の接頭辞に直す
+        self.assertEqual((again["add"], again["convert"], again["update"], again["exists"]), (0, 0, 42, 0))
         data = self.run_json("--remove", name="rm")
         self.assertEqual(data["meta"]["states"]["remove"], 42)
+
+    def check_links(self):
+        """書き換えた後のファイルで、目印の付いたログの (ファイル名:行番号) がその行と同じか。数を返す。"""
+        n = 0
+        for d, _, files in os.walk(self.project):
+            for name in files:
+                if not name.endswith((".kt", ".java")):
+                    continue
+                with open(os.path.join(d, name), encoding="utf-8-sig") as f:
+                    for i, line in enumerate(f.read().split("\n"), 1):
+                        m = re.search(r'Timber\.v\(".* \((\S+):(\d+)\)"\)', line)
+                        if m and al.MARKER in line:
+                            self.assertEqual((m.group(1), int(m.group(2))), (name, i), line)
+                            n += 1
+        return n
+
+    def test_line_links(self):
+        """メッセージの末尾の (ファイル名:行番号) は、書き換えた後のファイルでのログの行。ずれたら再実行で直す。"""
+        check = self.check_links
+        code, err = run(self.args("--apply", "-y", name="a"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(check(), 42)
+        path = os.path.join(self.project, PKG + "MainActivity.kt")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace("    private var count = 0\n", "    private var count = 0\n\n    // 追加\n", 1))
+        data = self.run_json(name="moved")
+        self.assertEqual(data["meta"]["states"]["update"], 16)
+        self.assertEqual(data["meta"]["states"]["add"], 0)
+        code, err = run(self.args("--apply", "-y", name="b"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(check(), 42)
+        self.assertEqual(self.run_json(name="c")["meta"]["selectedChanges"], 0)
+
+    def test_line_links_with_select(self):
+        """一部だけを選んだときも、選んだ変更だけを当てた後の行になる。"""
+        data = self.run_json()
+        ids = [c["id"] for c in data["changes"] if c["selected"]][::3]
+        sel = os.path.join(self.out, "sel.json")
+        with open(sel, "w", encoding="utf-8") as f:
+            json.dump({"tool": al.TOOL_NAME, "ids": ids}, f)
+        code, err = run(self.args("--select", sel, "--apply", "-y", name="s"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.check_links(), len(ids))
 
     def test_select(self):
         data = self.run_json()

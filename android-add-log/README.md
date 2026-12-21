@@ -4,13 +4,13 @@ Kotlin / Java の関数（メソッド）の先頭に、**関数が呼ばれた�
 
 ```kotlin
 override fun onCreate(savedInstanceState: Bundle?) {
-    Timber.v("[add-log] MainActivity.onCreate") // android-add-log
+    Timber.v("[add-log] MainActivity.onCreate (MainActivity.kt:14)") // android-add-log
     super.onCreate(savedInstanceState)
 ```
 
 ```java
 public void run() {
-    Timber.v("[add-log] LegacyHelper.run"); // android-add-log
+    Timber.v("[add-log] LegacyHelper.run (LegacyHelper.java:34)"); // android-add-log
     System.out.println("run");
 ```
 
@@ -83,13 +83,16 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 
 ### メッセージ
 
-`"[add-log] クラス名.関数名"`（接頭辞 + クラス名.関数名）です。引数の値は出しません（個人情報などがログに出ないように）。
+`"[add-log] クラス名.関数名 (ファイル名.kt:行番号)"`（接頭辞 + クラス名.関数名 + 末尾のリンク）です。引数の値は出しません（個人情報などがログに出ないように）。
 
 - **接頭辞**: このツールで足したログだけを Logcat で絞り込むための文字列です。Android Studio の Logcat の検索欄に `message:[add-log]` と入れると絞り込めます（`message:` はメッセージに含まれるかで絞り込むキー）（[Logcat のクエリ](https://developer.android.com/studio/debug/logcat#key-value-search)）。`adb logcat` なら `| grep "\[add-log\]"` です
 - **タグ**: 付けません。Timber の DebugTree が、呼び出したクラス名を自動でタグにします（[Timber](https://github.com/JakeWharton/timber)）。クラス名のタグでの絞り込みはそのまま使えます
 - 接頭辞の `"`・`\`（と Kotlin の `$`）はエスケープします
 
-下の表の例は、接頭辞を除いた部分です。
+- **末尾のリンク** `(MainActivity.kt:14)`: 拡張子付きのファイル名と、足したログ（`Timber.v(...)`）の行番号です。行番号は、同じファイルに選んだ変更（ほかの関数へのログ・式本体の書き換え・import）をすべて当てた後の行です。Android Studio の Logcat は、メッセージの中の `ファイル名.kt:行番号` / `ファイル名.java:行番号` をリンクにし、クリックするとその行を開きます。プロジェクトに同じ名前のファイルが複数あるとき（フレーバーごとの同名ファイルなど）は、どれを開くかを選ぶリンクになります（Android Studio の [`SimpleFileLinkFilter`](https://github.com/JetBrains/android/blob/master/logcat/src/com/android/tools/idea/logcat/hyperlinks/SimpleFileLinkFilter.kt)。公式ドキュメントには書かれていない動きです）
+- ファイル名が英字・`_` 以外で始まるもの、英数字・`.`・`_`・`-` 以外の文字を含むものは、リンクになりません
+
+下の表の例は、接頭辞と末尾のリンクを除いた部分です。
 
 | 場所 | メッセージの例 |
 |---|---|
@@ -164,9 +167,14 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 - 位置は import の並び（名前の順）の中です。import がなければ `package` の後ろ（空行を挟む）、`package` もなければ `@file:` のアノテーションの後ろかファイルの先頭です
 - ログを 1 つも足さないファイルには足しません
 
-### 二重に足さない
+### 二重に足さない・行番号を直す
 
-本体の最初の文（`{` の後ろのコメントは飛ばす）が、目印の付いた `Timber.v(...)` の行なら「すでにある」にして足しません。接頭辞が違っても（以前の版で接頭辞なしで足したもの、`--prefix` を変えたもの）同じです。関数の名前・接頭辞を変えた後でも、メッセージは書き換えません（`--remove` で消してから足し直してください）。
+本体の最初の文（`{` の後ろのコメントは飛ばす）が、目印の付いた `Timber.v(...)` の行なら、新しくは足しません。
+
+- そのログのメッセージが、今のもの（接頭辞・クラス名.関数名・ファイル名・行番号）と同じなら「すでにある」にします
+- 違えば「行番号などを直す」にして、メッセージの文字列だけを書き換えます。ログを足した後にコードを編集して行がずれたとき、関数・ファイルの名前や `--prefix` を変えたとき、以前の版で足したもの（末尾のリンクがない）は、もう一度実行すると直ります
+- 行番号は、その回に足す・直す変更をすべて当てた後の行で決めます。そのため、ログのない関数が残っているファイルでは、それらに足す分だけ既存のログの行番号も直ります。HTML で一部だけを選んで `--select` で当てたときも、選んだ変更だけを当てた後の行になります（HTML のプレビューの行番号は、すべてを選んだときのものです）
+- 文字列を手で書き換えた行（文字列リテラル 1 つでない形）は直しません
 
 ## 消す（`--remove`）
 
@@ -178,7 +186,7 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 ## HTML の操作
 
 - 上のカード: 言語ごとの「追加する」（`--remove` では「消す」）件数と、選んだ変更の件数。言語のカードをクリックすると表示を切り替えます（`--lang` の結果と同じになります）
-- タブ: 「追加するもの」と「追加しないもの（すでにある・要確認・対象外）」。追加しないものには理由を出します
+- タブ: 「追加・修正するもの」（追加する・式をブロックにして追加する・行番号などを直す）と「追加しないもの（すでにある・要確認・対象外）」。追加しないものには理由を出します
 - ファイルごとに、変更の前後の行（`-` / `+`）を表示します。import を足すファイルには印を付けます。チェックボックスで当てる変更を選びます
 - 「選択を保存」で、選んだ変更（表示している言語のもの）を `add-log-selection.json` に保存します（ブラウザのダウンロード。ネットワークは使いません）。`--select` に渡すと、その変更だけを当てます
 

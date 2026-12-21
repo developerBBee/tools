@@ -64,10 +64,11 @@ SET_KINDS = ("main", "test", "androidTest", "testFixtures")
 
 LANGS = ["kotlin", "java"]
 LANG_LABELS = {"kotlin": "Kotlin", "java": "Java"}
-STATES = ["add", "convert", "remove", "exists", "review", "excluded"]
-STATE_LABELS = {"add": "追加する", "convert": "式をブロックにして追加する", "remove": "消す",
+STATES = ["add", "convert", "update", "remove", "exists", "review", "excluded"]
+STATE_LABELS = {"add": "追加する", "convert": "式をブロックにして追加する", "update": "行番号などを直す", "remove": "消す",
                 "exists": "すでにある", "review": "要確認（書き換えない）", "excluded": "対象外"}
-APPLICABLE = ("add", "convert", "remove")
+APPLICABLE = ("add", "convert", "update", "remove")
+TOKEN_RE = re.compile("\x00(\\d+)\x00")   # 行番号の仮の印（書き換えた後の行が決まってから置き換える）
 CATEGORIES = ["function", "constructor", "composable", "objectMethod"]
 CATEGORY_LABELS = {"function": "関数", "constructor": "コンストラクタ・init", "composable": "@Composable",
                    "objectMethod": "toString / equals / hashCode"}
@@ -703,6 +704,14 @@ def java_member(c, s, b, cls, stack):
 # ---------------------------------------------------------------------------
 # 書き換えの位置
 # ---------------------------------------------------------------------------
+def log_literal(lang, message):
+    """メッセージの文字列リテラル（"..."）。"""
+    msg = message.replace("\\", "\\\\").replace('"', '\\"')
+    if lang == "kotlin":
+        msg = msg.replace("$", "\\$")
+    return '"%s"' % msg
+
+
 def log_stmt(lang, message):
     if lang == "kotlin":
         msg = message.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
@@ -733,11 +742,16 @@ def body_indent(sf, c, open_pos, decl_indent, unit):
 
 
 def already_logged(sf, c, pos):
-    """位置 pos（本体の "{" の直後など）の後ろの最初の文が、このツールのログか（コメントは飛ばす）。"""
+    """位置 pos（本体の "{" の直後など）の後ろの最初の文が、このツールのログか（コメントは飛ばす）。
+
+    ログなら、その文字列リテラルの (開始, 終わり)（直せない形なら None）。ログでなければ False。"""
     j = skip_ws(c, pos)
     e = sf.text.find("\n", j)
     line = sf.text[j:len(sf.text) if e < 0 else e]
-    return line.startswith("Timber.v(") and MARKER in line
+    if not (line.startswith("Timber.v(") and MARKER in line):
+        return False
+    m = re.match(r'Timber\.v\(("(?:[^"\\\n]|\\.)*")\)', line)
+    return (j + m.start(1), j + m.end(1)) if m else None
 
 
 def plan_block(sf, c, f, stmt, unit):
@@ -755,8 +769,9 @@ def plan_block(sf, c, f, stmt, unit):
         j = skip_ws(c, b + 1)
         if re.match(r"contract\s*[({]", c[j:]):
             return None, "review", "最初の文が contract のため、前に文を置けません"
-    if already_logged(sf, c, insert_after):
-        return None, "exists", ""
+    lit = already_logged(sf, c, insert_after)
+    if lit is not False:
+        return lit, "exists", ""
     decl_indent = sf.indent_of(f.pos)
     ind = body_indent(sf, c, insert_after - 1, decl_indent, unit)
     nl = sf.nl
@@ -1102,15 +1117,25 @@ def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
         if conflict:
             ch["state"], ch["reason"] = "review", conflict
             continue
-        stmt = log_stmt(lang, prefix + f.message)
+        token = "\x00%d\x00" % len(changes)
+        text = "%s%s (%s:%s)" % (prefix, f.message, os.path.basename(rel), token)
+        stmt = log_stmt(lang, text)
         if f.kind == "expr":
             edits, state, why = plan_expr(sf, c, f, stmt, unit)
         else:
             edits, state, why = plan_block(sf, c, f, stmt, unit)
-        ch["state"], ch["reason"] = state, why or (note if state in APPLICABLE else "")
+        if state == "exists":
+            if edits:
+                # すでにあるログ: 行番号・関数名・接頭辞が今のものと違えば直す（同じなら、行が決まってから「すでにある」に戻す）
+                a, b = edits
+                ch["_old"] = sf.text[a:b]
+                edits = [(a, b, log_literal(lang, text))]
+                state = "update"
+            ch["reason"] = ""
+        ch["state"], ch["reason"] = state, why or (note if state in ("add", "convert") else "")
+        ch["message"] = text
         if edits:
-            ch["edits"] = edits
-            ch["lines"] = preview(sf, edits)
+            ch["_tmpl"] = edits
     return changes, (imp or [])
 
 
@@ -1157,6 +1182,66 @@ def plan_file_remove(sf, rel, lang, label):
     return changes, import_edits
 
 
+def final_lines(sf, edits):
+    """編集 edits を当てた後の行番号を求める関数 f(位置, 置き換えの中の位置) を返す。"""
+    edits = sorted(edits, key=lambda x: (x[0], x[1]))
+    starts = [e[0] for e in edits]
+    acc = [0]
+    for s, e, r in edits:
+        acc.append(acc[-1] + r.count("\n") - sf.text.count("\n", s, e))
+
+    def line_of(pos, rep_text=None, k=0):
+        i = bisect.bisect_left(starts, pos) if rep_text is not None else bisect.bisect_right(starts, pos)
+        # pos より前で終わる編集の改行の増減（同じ位置の編集は、置き換えの中の位置なら含めない）
+        delta = acc[i]
+        return sf.line_no(pos) + delta + (rep_text[:k].count("\n") if rep_text is not None else 0)
+    return line_of
+
+
+def resolve_lines(changes, sfs, imports):
+    """ログのメッセージの行番号（仮の印）を、書き換えた後のファイルの行番号にする。
+
+    選んだ変更は、同じファイルの選んだ変更（と import）をすべて当てた後の行。選んでいない変更は、
+    適用できる変更をすべて当てた後の行（プレビュー用）。すでにあるログ（update）は、直した後のリテラルが今と
+    同じなら「すでにある」に戻す。"""
+    by_file = OrderedDict()
+    for ch in changes:
+        if "_tmpl" in ch:
+            by_file.setdefault(ch["file"], []).append(ch)
+    for rel, chs in by_file.items():
+        sf = sfs[rel]
+        imp = imports.get(rel) or []
+        for group in ([c for c in chs if c["selected"]], [c for c in chs if not c["selected"]]):
+            if not group:
+                continue
+            base = [c for c in chs if c["selected"]] if group[0]["selected"] else \
+                [c for c in chs if c["state"] in APPLICABLE]
+            edits = [e for c in base for e in c["_tmpl"]] + (imp if base else [])
+            line_of = final_lines(sf, edits)
+            for ch in group:
+                out = []
+                for s, e, r in ch["_tmpl"]:
+                    def sub(m, s=s, r=r):
+                        return str(line_of(s, r, m.start()))
+                    out.append((s, e, TOKEN_RE.sub(sub, r)))
+                line = None
+                for s, e, r in ch["_tmpl"]:
+                    m = TOKEN_RE.search(r)
+                    if m:
+                        line = line_of(s, r, m.start())
+                ch["message"] = TOKEN_RE.sub(str(line), ch["message"]) if line else ch["message"]
+                if ch["state"] == "update" and out[0][2] == ch["_old"]:
+                    ch["state"], ch["selected"] = "exists", False
+                    continue
+                ch["edits"] = out
+                ch["lines"] = preview(sf, out)
+    for ch in changes:
+        ch.pop("_tmpl", None)
+        ch.pop("_old", None)
+        if ch["state"] not in APPLICABLE:
+            ch.pop("edits", None)
+
+
 def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, include_tests=False,
                opts=None, select=None, remove=False, prefix=DEFAULT_PREFIX):
     """書き換えの計画を作る（ファイルには書き込まない）。"""
@@ -1189,11 +1274,12 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
     for ch in changes:
         if ch["state"] not in APPLICABLE:
             continue
-        spans = [(a, b) for a, b, _ in ch["edits"]]
+        key = "_tmpl" if "_tmpl" in ch else "edits"
+        spans = [(a, b) for a, b, _ in ch[key]]
         prev = taken.setdefault(ch["file"], [])
         if any(a < te and ts < b or (a == b == ts == te) for a, b in spans for ts, te in prev):
             ch["state"], ch["reason"], ch["lines"] = "review", "ほかの変更と同じ位置を書き換えます", []
-            del ch["edits"]
+            del ch[key]
             continue
         prev += spans
     if unreadable:
@@ -1206,6 +1292,8 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             warnings.append("--select の %d 件は、今回の対象に見つかりませんでした（例: %s）" % (len(missing), missing[0]))
     for ch in changes:
         ch["selected"] = ch["state"] in APPLICABLE and (select_ids is None or ch["id"] in select_ids)
+    if not remove:
+        resolve_lines(changes, sfs, imports)
     changes.sort(key=lambda x: (x["file"], x["line"], x["name"]))
     meta = OrderedDict([
         ("tool", TOOL_NAME), ("mode", "remove" if remove else "add"),
@@ -1354,8 +1442,9 @@ def print_summary(plan, out=None):
     if meta["mode"] == "remove":
         print("  消すログ: %d 件" % st["remove"], file=out)
     else:
-        print("  追加する: %d 件（うち式をブロックにする %d 件）／ すでにある %d ／ 要確認 %d ／ 対象外 %d"
-              % (st["add"] + st["convert"], st["convert"], st["exists"], st["review"], st["excluded"]), file=out)
+        print("  追加する: %d 件（うち式をブロックにする %d 件）／ 行番号などを直す %d ／ すでにある %d ／ 要確認 %d ／ 対象外 %d"
+              % (st["add"] + st["convert"], st["convert"], st["update"], st["exists"], st["review"], st["excluded"]),
+              file=out)
     sk = meta["skipped"]
     notes = []
     if sk.get("test"):
