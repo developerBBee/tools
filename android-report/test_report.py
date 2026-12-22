@@ -253,6 +253,9 @@ class ReportTest(unittest.TestCase):
         for status in ("ui", "magic"):
             self.assertEqual(items["hardcoded." + status], counts[status])
         self.assertEqual({i for i in items if i.startswith("hardcoded.")}, {"hardcoded.ui", "hardcoded.magic"})
+        # nonnull は、「NonNull にできる」だけを改善項目にする
+        self.assertEqual(items["nonnull.nonnull"], run["data"]["nonnull"]["meta"]["counts"]["nonnull"])
+        self.assertNotIn("nonnull.review", items)
         st = {s["id"]: s["count"] for s in run["data"]["stale-tests"]["meta"]["statuses"]}
         for status in ("broken", "suspect", "disabled"):
             self.assertEqual(items["stale-tests." + status], st[status])

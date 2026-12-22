@@ -64,6 +64,7 @@ python3 android-run-all/run_all.py <サンプル> -y --output-root <scratchpad>/
 - **`android-common/testdata/variant-sample` は、このリポジトリの git の中にある**。「git リポジトリでない場合」を確かめるつもりで使うと、実際には git の中として動く。git の有無を確かめるときは、スクラッチパッドにコピーしてから使う
 - **CLI の動作確認で、出力ファイルを使い回さない**。複数の指定で同じ JSON に書くと、最後の実行の結果を読んで判断を誤る（`--variant` 付きの結果を「すべてのバリアント」の結果と取り違えた）
 - **代入の「形」だけでなく、置かれる場所との組み合わせを確かめる**（var-to-val）: `this.x = …`・`x++`・`private set` は単独では正しく判定できていたが、companion の `private` への外側のクラスからの代入、`if (c) ++x`、`= {}` の既定値を持つコンストラクタの後のクラス本体、同じ名前のプロパティを持つクラスの中の `apply { x = … }` で、再代入を見落としていた（`val にできる` の誤検知になり、`android-refactor` が書き換えるとコンパイルできなくなる）。`testdata/sample` の `Reassigned.kt` に「検出してはいけない」ケースと「検出し続ける」ケースを並べている
+- **型を変える提案は、本物のコンパイラで確かめる**（nonnull）: 検出どおりに `?` を外したサンプルを `kotlinc` でコンパイルし、「NonNull にできる」だけを当てたときにエラーが出ないことを確かめた（コンパイラは [GitHub のリリース](https://github.com/JetBrains/kotlin/releases)から取れる。Gson などはスクラッチパッドに空のスタブを置く）。`when` の枝の `if (x == null) return` に続く `else ->` を `if` の `else` と取り違えた誤りは、これで分かった
 - **`val` にしたフィールドへのリフレクションの書き込みは、すぐには壊れない**（Kotlin 2.0.21・Gson 2.11.0 を JVM で確かめた）: 通常のクラスの final フィールドには `setAccessible(true)` のあと書き込め、Gson の読み書きも変わらない。壊れるのは、static final（`object`・companion）への書き込みと、`getMethod` で getter / setter・関数を呼ぶもの（`private` にするとなくなる・public でなくなる）
 - **正規表現の `search` を `\Z` で終える形で長い文字列に使わない**（android_reflection）: 宣言ごとに前の 2,000 文字を先頭から試すため、全体の時間の大半を占めた。後ろから 1 文字ずつたどる
 - **ツールごとに終了コードやメッセージの形がずれやすい**。新しいツールを足したら、全ツールで同じ指定（存在しないバリアント名など）を試して比べる
