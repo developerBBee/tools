@@ -38,6 +38,7 @@ python3 android-var-to-val/var_to_val.py /path/to/AndroidProject --variant freeD
 | `--compare JSON` | 前回の `--json` の出力と比べて、判定ごとの増減と、解消・新規の件数を表示します |
 | `--include-tests` | テスト用のソースセット（`test`・`androidTest`・`testFixtures` で始まるもの）の `var` も検出します。既定は検出しません。**テストからの代入は、指定しなくても再代入として数えます** |
 | `--exclude GLOB` | 除外するパス（ルートからの相対パスの glob）。複数指定できます。除外したファイルの中の代入は探しません |
+| `--ignore-reflection KIND` | リフレクションの可能性の手がかりのうち、使わないもの。`string`・`class`・`model`・`keep`・`all`（下の「リフレクションの可能性」）。複数指定できます。run-all からは `--args 'var-to-val=--ignore-reflection string'` で渡せます |
 | `--variant NAME` | このビルドバリアントに入るファイルの検出だけを表示します。再代入の判定は、指定しても常にすべてのバリアントで行います |
 | `--list-variants` | ビルドバリアントの一覧を表示して終了します |
 | `--title TITLE` | HTML に表示するタイトル（既定: ルートディレクトリ名） |
@@ -69,12 +70,28 @@ python3 android-var-to-val/var_to_val.py /path/to/AndroidProject --variant freeD
 | 理由 | 確かめること |
 |---|---|
 | アノテーション（`@Inject`・`@JvmField`・`@SerializedName`・`@Volatile`・`@Bindable` など） | DI・シリアライズ・データバインディングなどのライブラリが setter やフィールドで値を設定しないか。`@Suppress`・`@SuppressLint`・`@Deprecated`・`@VisibleForTesting` は対象外 |
+| クラスのアノテーション（`@Keep`・`@Serializable`・`@JsonClass` など） | ライブラリがフィールドに値を設定しないか |
+| リフレクションの可能性 | 下の「リフレクションの可能性」 |
 | `open` | サブクラスで上書き・代入していないか |
 | Realm のモデル（`RealmObject`・`RealmModel`・`@RealmClass`） | Realm は `var` のプロパティに値を設定します |
 | Room の `@Entity` | コンストラクタにないプロパティは setter で設定されます |
 | プロパティ参照（`::x`） | 参照先で値を設定していないか（`KMutableProperty` として渡しているなど） |
 | 分岐ごとに代入している | `if` / `when` の分岐ごとに 1 回だけ代入しているなら `val` にできます。続けて 2 回代入しているもの、`try` と `catch` の両方で代入しているものは対象外です |
 | `init` の中で 1 回だけ代入している | 初期化子のないプロパティ。`val` にして同じ場所で代入できます |
+
+### リフレクションの可能性
+
+リフレクションで使われるかもしれないものは、次の手がかりで見分けて `要確認` にします（[`android-refactor`](../android-refactor/) は `要確認` を書き換えません）。手がかりはすべてのバリアントから探し、クラスは単純名で結び付けます。判定は `android-common/android_reflection.py` にあります。
+
+| 種類 | 手がかり |
+|---|---|
+| `string` | 宣言の名前と同じ文字列が Kotlin / Java のどこかにある（`getDeclaredField("x")`・`ObjectAnimator` の `"x"` → `setX`・`Class.forName("a.b.X")`）。`res/animator`・`res/xml` の `propertyName` / `attributeName` も。テストの中の文字列も数えます。コメント・アノテーションの引数・式の入った文字列・1 文字の文字列は除きます |
+| `class` | `X::class`・`X.class` を渡しているクラスと、そのメンバー。`X::class.java.simpleName` のように名前を得るだけのもの、テストの中のもの、`Activity`・`Fragment`・`ViewModel` など（継承をたどる）は除きます |
+| `model` | JSON などのモデル: `fromJson` などに渡すクラス、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。companion object の変数は、モデルの値に使われないので除きます |
+| `keep` | ProGuard / R8 の `-keep` ルール（`*.pro` など）に名前かパッケージが書かれたクラス。`class * extends …` のように名前のないものは除きます |
+
+- 同じ名前の文字列（JSON のキー・Intent の extra など）があるだけでも `要確認` になります。多すぎるときは `--ignore-reflection string` を指定してください
+- 見つけられないもの: 実行時に組み立てる文字列、`toJson(obj)` にだけ渡すモデル、独自の関数（`parse<X>()` など）を通して渡すモデル、ライブラリの AAR に入っている keep ルール
 
 ### 再代入とみなすもの
 
@@ -137,8 +154,7 @@ var cache = HashMap<String, Int>()
 ## 制限事項
 
 - 正規表現と括弧の対応による軽量な解析です。型・オーバーロード・import を解決しないため、名前で結び付けます（上の「名前の結び付け」）。同じ名前のプロパティが多いと、ほかのクラスへの代入で `val` にできるものを見落とすことがあります（見落としの側に倒しています）
-- ほかのプロジェクト・モジュール外のコード・リフレクション・コード生成（kapt / KSP が作るコード）からの代入は分かりません。`公開・代入なし` と `要確認` は、確かめてから直してください
-- ライブラリがリフレクションで値を設定するクラス（Firestore の `toObject`、一部の JSON / XML のパーサーなど）は、アノテーションがないと見分けられません
+- ほかのプロジェクト・モジュール外のコード・コード生成（kapt / KSP が作るコード）からの代入は分かりません。リフレクションは手がかりで見分けるので、見落とすことがあります。`公開・代入なし` と `要確認` は、確かめてから直してください
 - 分岐ごとの代入は、`if` / `when` の分岐かどうかだけを見ます。どの経路でも 1 回だけ代入されるかは確かめないので `要確認` にします
 - Java のファイルは setter の呼び出しを探すだけで、Java の変数・フィールドは検出しません。`build.gradle.kts` などのスクリプトも対象にしません
 - ビルドバリアントの解析は `android-common` によります。`buildSrc`・`build-logic` の規約プラグインや `variantFilter`・`androidComponents { beforeVariants }` などで決めるバリアントは読めません

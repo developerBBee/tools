@@ -67,7 +67,7 @@ AI の利用が禁止されたレガシー Android プロジェクトを改善�
 
 | ツール | 内容 |
 |---|---|
-| `android-common/` | 各ツールが共通で使うモジュール。`android_variants.py` は Gradle のフレーバー・ビルドタイプ・ソースセットを読み、バリアントとファイルの所属を求める。依存関係（バージョンカタログを含む）の読み取りもここにある。`testdata/variant-sample/` はバリアントの検証用サンプル |
+| `android-common/` | 各ツールが共通で使うモジュール。`android_variants.py` は Gradle のフレーバー・ビルドタイプ・ソースセットを読み、バリアントとファイルの所属を求める。依存関係（バージョンカタログを含む）の読み取りもここにある。`android_reflection.py` は、リフレクションで使われる可能性があるクラス・名前を集める（`android-var-to-val`・`android-visibility` が「要確認」にする）。`testdata/variant-sample/` はバリアントの検証用サンプル |
 | `android-depgraph/` | Kotlin / Java のクラス依存関係を静的解析し、単一 HTML で図示する。同じクラスをソースセットごとのノードに分け、一部のバリアントだけのもの・ビルド外のものに印を付け、循環依存をバリアントごとに判定する。`--variant` で 1 つに絞れる |
 | `android-deprecation-scan/` | 非推奨 API・古い書き方を検出し、重要度・置き換え方とともに単一 HTML / CSV / JSON で一覧化する。各検出にどのバリアントに入るファイルかを付け、ビルド外の検出は件数に含めず別に示す。`--variant` で 1 つに絞れる |
 | `android-unused-resources/` | 未使用リソースを、参照のたどり方で分類（未使用・使われない定義からのみ参照・ビルド外からのみ参照・テストのみ・動的参照の可能性）して単一 HTML / CSV / JSON で一覧化する。ビルドバリアントごとに判定して合わせ、`--variant` で 1 つを基準にできる |

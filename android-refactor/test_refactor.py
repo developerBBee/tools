@@ -95,6 +95,16 @@ class RefactorTest(unittest.TestCase):
         project, sources, _, _ = rf.load_inputs(self.run_dir)
         return rf.build_plan(project, sources, kinds, includes, excludes, select)
 
+    def test_old_results_are_warned(self):
+        self.assertFalse(rf.load_inputs(self.run_dir)[3])
+        path = os.path.join(self.run_dir, "var-to-val", "var-to-val.json")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        del data["meta"]["ignoreReflection"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        self.assertIn("以前の版", rf.load_inputs(self.run_dir)[3][0])
+
     # -- 変更の内容 ------------------------------------------------------------
     def test_patch_matches_expected(self):
         before = tree(self.project)

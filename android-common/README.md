@@ -54,6 +54,21 @@ import android_variants as av
 - 依存関係の読み取り（`declared_library`）は、`dependencies { }` の中の宣言を文字列として読みます。`ext` の変数（`deps.timber`）・`buildSrc` の定数・規約プラグインで足した依存・`allprojects { }` で足した依存は読めません
 - ライブラリが `implementation project(...)` で依存されているかは見ません。アプリのバリアントでは、すべてのモジュールを対応するバリアントで含めます
 
+## android_reflection.py
+
+リフレクションで使われる可能性があるクラス・名前を集めます。`android-var-to-val` と `android-visibility` が、当たるものを「要確認」にするために使います。
+手がかりの種類（`string`・`class`・`model`・`keep`）と見つけられないものは、[`android-visibility` の README](../android-visibility/README.md) の「リフレクションの可能性」にあります。
+
+| 関数・メソッド | 内容 |
+|---|---|
+| `ReflectionIndex(ignore)` | `ignore` は使わない手がかり（`KINDS` か `all`） |
+| `add_source(rel, raw, java, test)` / `add_files(root, excludes)` | Kotlin / Java のファイル / ProGuard の設定と `propertyName` の XML を集める |
+| `finish()` | モデルのプロパティの型・継承元をたどり、keep ルールをクラスに当てはめる。`warnings` に注意が入る |
+| `class_reasons(name, function)` / `annotation_reasons(name)` / `name_reasons(name, kind)` | クラス・クラスのアノテーション・宣言の名前について、理由の文字列のリスト |
+| `is_framework(name)` | `Activity` など、フレームワークが作るクラスを継承しているか（プロジェクトの中の基底クラスをたどる） |
+
+検証用のサンプルは `testdata/reflection-sample/`。行末の `val:` / `vis:` が、各ツールの期待する判定です。
+
 ## testdata/variant-sample
 
 バリアントの扱いを確かめるためのダミーのプロジェクトです。誤検知・見落としが起きやすいケースと、その正しい扱いを
@@ -65,6 +80,9 @@ import android_variants as av
 android-common/
 ├── android_variants.py        # バリアントとソースセットの共通モジュール
 ├── test_android_variants.py   # テスト（python3 -m unittest -v test_android_variants.py）
+├── android_reflection.py      # リフレクションの可能性を調べる共通モジュール
+├── test_android_reflection.py
 ├── README.md
+├── testdata/reflection-sample/ # リフレクションの検証用サンプル
 └── testdata/variant-sample/   # バリアントの検証用サンプル（CASES.md にケースの一覧）
 ```

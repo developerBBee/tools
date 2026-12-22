@@ -42,6 +42,7 @@ python3 android-visibility/visibility.py /path/to/AndroidProject --variant freeD
 | `--include-tests` | テスト用のソースセット（`test`・`androidTest`・`testFixtures` で始まるもの）の宣言も検出します。既定は検出しません。**テストからの参照は、指定しなくても数えます** |
 | `--suggest-internal` | モジュールの中だけで参照されている `public` の宣言に「internal にできる」を出します。モジュールが 1 つのときは出しません（注意を表示します） |
 | `--exclude GLOB` | 除外するパス（ルートからの相対パスの glob）。複数指定できます。除外したファイルの中の参照は探しません |
+| `--ignore-reflection KIND` | リフレクションの可能性の手がかりのうち、使わないもの。`string`・`class`・`model`・`keep`・`all`（下の「リフレクションの可能性」）。複数指定できます。run-all からは `--args 'visibility=--ignore-reflection string'` で渡せます |
 | `--variant NAME` | このビルドバリアントに入るファイルの検出だけを表示します。参照は、指定しても常にすべてのバリアントで探します |
 | `--list-variants` | ビルドバリアントの一覧を表示して終了します |
 | `--title TITLE` | HTML に表示するタイトル（既定: ルートディレクトリ名） |
@@ -93,9 +94,25 @@ python3 android-visibility/visibility.py /path/to/AndroidProject --variant freeD
 | `open` | サブクラス（ほかのプロジェクトを含む）が上書き・利用していないか。`override` の宣言は、同じ名前のものを参照として数えます |
 | data class のコンストラクタのプロパティ | 分解宣言 `val (a, b) = …` は名前を使わずに参照するので、ツールでは見つけられません |
 | クラスのアノテーション（`@Serializable`・`@Parcelize`・`@Entity`・`@JsonClass`・`@Keep` など）、Realm のモデル | ライブラリがプロパティをリフレクションで使わないか |
-| Android のフレームワークがインスタンスを作るクラス（`Activity`・`Fragment`・`Service`・`BroadcastReceiver`・`ContentProvider`・`Application`・`Worker`・`ViewModel`・`View` などを継承） | フレームワークがクラス名からインスタンスを作るので、`private` にはしません（`internal` は可） |
+| リフレクションの可能性 | 下の「リフレクションの可能性」 |
+| Android のフレームワークがインスタンスを作るクラス（`Activity`・`Fragment`・`Service`・`BroadcastReceiver`・`ContentProvider`・`Application`・`Worker`・`ViewModel`・`View` などを継承。プロジェクトの中の基底クラスもたどります） | フレームワークがクラス名からインスタンスを作るので、`private` にはしません（`internal` は可） |
 | 広い宣言のシグネチャで使われている | `private` にするクラス・typealias が、それより広い宣言の型・引数・戻り値・継承に出てくると、コンパイルエラーになります。その宣言も一緒に狭めるか、そのままにします |
 | 公開の inline 関数の本体で使われている | public / protected の inline 関数の本体は、`private`・`internal` の宣言を使えません（[Restrictions for public API inline functions](https://kotlinlang.org/docs/inline-functions.html#restrictions-for-public-api-inline-functions)） |
+
+### リフレクションの可能性
+
+リフレクションで使われるかもしれないものは、次の手がかりで見分けて `要確認` にします（[`android-refactor`](../android-refactor/) は `要確認` を書き換えません）。手がかりはすべてのバリアントから探し、クラスは単純名で結び付けます。判定は `android-common/android_reflection.py` にあります。
+
+| 種類 | 手がかり |
+|---|---|
+| `string` | 宣言の名前と同じ文字列が Kotlin / Java のどこかにある（`getDeclaredField("x")`・`ObjectAnimator` の `"x"` → `setX`・`Class.forName("a.b.X")`）。`res/animator`・`res/xml` の `propertyName` / `attributeName` も。テストの中の文字列も数えます。コメント・アノテーションの引数・式の入った文字列・1 文字の文字列は除きます |
+| `class` | `X::class`・`X.class` を渡しているクラスと、そのメンバー。`X::class.java.simpleName` のように名前を得るだけのもの、テストの中のもの、`Activity`・`Fragment`・`ViewModel` など（継承をたどる）は除きます |
+| `model` | JSON などのモデル: `fromJson` などに渡すクラス、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。モデルの関数は対象にしません |
+| `keep` | ProGuard / R8 の `-keep` ルール（`*.pro` など）に名前かパッケージが書かれたクラス。`class * extends …` のように名前のないものは除きます |
+
+- `参照が見つからない`・`テストからのみ参照` のものは、区分を変えずに理由だけを付けます（どちらも `android-refactor` は書き換えません）
+- 同じ名前の文字列（JSON のキー・Intent の extra など）があるだけでも `要確認` になります。多すぎるときは `--ignore-reflection string` を指定してください
+- 見つけられないもの: 実行時に組み立てる文字列、`toJson(obj)` にだけ渡すモデル、独自の関数（`parse<X>()` など）を通して渡すモデル、ライブラリの AAR に入っている keep ルール
 
 ### 参照とみなすもの
 
@@ -161,7 +178,7 @@ fun publicForPlugins() = Unit
 
 - 正規表現と括弧の対応による軽量な解析です。型・オーバーロード・継承を解決しないため、名前で結び付けます（上の「名前の結び付け」）。同じ名前の宣言が多いと、ほかのクラスへの参照を数えてしまい、狭められるものを見落とすことがあります（見落としの側に倒しています）
 - スコープ関数（`with(obj) { name }`・`obj.apply { name }`）の中の修飾のない参照は、それを囲むクラスが同じ名前のメンバーを持つと、そのクラスのものとみなします。Kotlin では受け取り手（`obj`）のメンバーが優先されるので、まれに `private にできる` と誤ることがあります
-- ほかのプロジェクト（このモジュールを使うアプリ・ライブラリ）・リフレクション・コード生成（kapt / KSP・データバインディング・Hilt が作るコード）・文字列で名前を指定する仕組みからの参照は分かりません。ライブラリとして配布しているモジュールの宣言は、確かめてから直してください
+- ほかのプロジェクト（このモジュールを使うアプリ・ライブラリ）・コード生成（kapt / KSP・データバインディング・Hilt が作るコード）からの参照は分かりません。リフレクションは手がかりで見分けるので、見落とすことがあります。ライブラリとして配布しているモジュールの宣言は、確かめてから直してください
 - 分解宣言（`component1()` など）・演算子・`by` の委譲（`getValue`）のように、名前を書かずに呼ばれるものは参照として見つけられません。`operator` の関数は対象外、data class のコンストラクタのプロパティは `要確認` にしています
 - 「広い宣言のシグネチャで使われている」は、同じファイル（`internal` の提案では参照のあるファイル）の宣言だけを見ます。ほかのファイルの宣言のシグネチャで使われているときは、外からの参照になるので出しません
 - Java のファイルは名前の出現を探すだけで、Java の宣言は検出しません。`@JvmName` で Java の名前を変えたものは `要確認` にしています
