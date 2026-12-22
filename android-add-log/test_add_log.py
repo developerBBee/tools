@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from contextlib import redirect_stderr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -320,6 +321,47 @@ class AddTest(Base):
             f.write(text.replace("implementation 'com.jakewharton.timber:timber:5.0.1'", ""))
         data = self.run_json()
         self.assertTrue(any("Timber" in w and "依存" in w for w in data["meta"]["warnings"]))
+
+    def test_skipped_files(self):
+        """書き換えないファイルを、理由とともに JSON（HTML の「書き換えないファイル・注意」）に出す。"""
+        data = self.run_json()
+        got = {f["file"]: (f["kind"], f["detail"]) for f in data["skippedFiles"]}
+        self.assertEqual(got, {
+            "app/src/old/java/com/example/log/OldThing.kt": ("outside", ""),
+            "app/src/test/java/com/example/log/MainActivityTest.kt": ("test", ""),
+            "feature/src/main/java/com/example/feature/FeatureScreen.kt": ("noTimber", ":feature"),
+        })
+        sk = data["meta"]["skipped"]
+        self.assertEqual(len(data["skippedFiles"]), sk["test"] + sk["outside"] + sk["noTimber"])
+        self.assertTrue(all(f["reason"] == al.SKIP_REASONS[f["kind"]] for f in data["skippedFiles"]))
+        # --lang・--variant で外したファイルも、理由つきで出す
+        data = self.run_json("--lang", "java", "--variant", "freeDebug", name="j")
+        kinds = Counter(f["kind"] for f in data["skippedFiles"])
+        self.assertEqual(kinds["lang"], data["meta"]["skipped"]["lang"])
+        self.assertGreater(kinds["lang"], 0)
+        self.assertEqual(kinds["variant"], data["meta"]["skipped"].get("variant", 0))
+        # 関数が見つからないファイル・{ } の数が合わないファイル
+        tmp = tempfile.mkdtemp()
+        try:
+            proj = os.path.join(tmp, "p")
+            shutil.copytree(SAMPLE, proj)
+            d = os.path.join(proj, "app", "src", "main", "java", "com", "example", "log")
+            with open(os.path.join(d, "Consts.kt"), "w", encoding="utf-8") as f:
+                f.write("package com.example.log\n\nconst val A = 1\n")
+            with open(os.path.join(d, "Broken.kt"), "w", encoding="utf-8") as f:
+                f.write("package com.example.log\n\nclass Broken {\n    fun f() {\n        if (a) {\n    }\n}\n")
+            out = os.path.join(tmp, "o.json")
+            code, err = run([proj, "-q", "-o", os.path.join(tmp, "o.html"), "--patch", os.path.join(tmp, "o.patch"),
+                             "--json", out])
+            self.assertEqual(code, 0, err)
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f)
+            got = {f["file"].split("/")[-1]: f["kind"] for f in data["skippedFiles"]}
+            self.assertEqual(got["Consts.kt"], "noFunctions")
+            self.assertEqual(got["Broken.kt"], "unbalanced")
+            self.assertTrue(any("Broken.kt" in w for w in data["meta"]["warnings"]))
+        finally:
+            shutil.rmtree(tmp)
 
     def test_html_and_csv(self):
         csv_path = os.path.join(self.out, "r.csv")

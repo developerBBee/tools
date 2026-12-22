@@ -186,7 +186,9 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 ## HTML の操作
 
 - 上のカード: 言語ごとの「追加する」（`--remove` では「消す」）件数と、選んだ変更の件数。言語のカードをクリックすると表示を切り替えます（`--lang` の結果と同じになります）
-- タブ: 「追加・修正するもの」（追加する・式をブロックにして追加する・行番号などを直す）と「追加しないもの（すでにある・要確認・対象外）」。追加しないものには理由を出します
+- タブ: 「追加・修正するもの」（追加する・式をブロックにして追加する・行番号などを直す）、「追加しないもの（すでにある・要確認・対象外）」、「書き換えないファイル・注意」。追加しないものには理由を出します
+- 「書き換えないファイル・注意」: ファイルごとに理由を出します。理由は、テストのファイル・ビルド外・`--variant` のバリアントに入らない・Timber のないモジュール（モジュール名つき）・`--lang` で外した・UTF-8 で読めない・ログを足す候補の関数が見つからない・`{` と `}` の数が合わない（関数を見落としている可能性）です。「ログが付かないファイルがある」ときは、まずここを見てください。言語のカードの切り替えも効きます
+- 検索欄: ファイルのパス・「クラス名.関数名」・メッセージ・理由を、大文字と小文字を区別せずに部分一致で探します。入力している間は、3 つのタブをまとめて探し、各行に「追加・修正する」「追加しない」の印を付けます。表示を絞るだけなので、選択と「選択を保存」には影響しません（CLI に当たる指定はありません）。入力中の「表示中をすべて選ぶ」「表示中の選択を外す」は、検索結果のうち表示している言語の変更に効きます
 - ファイルごとに、変更の前後の行（`-` / `+`）を表示します。import を足すファイルには印を付けます。チェックボックスで当てる変更を選びます
 - 「選択を保存」で、選んだ変更（表示している言語のもの）を `add-log-selection.json` に保存します（ブラウザのダウンロード。ネットワークは使いません）。`--select` に渡すと、その変更だけを当てます
 
@@ -194,7 +196,7 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 
 - 差分（`add-log.patch`）: unified diff。パスは `a/<ルートからの相対パス>` / `b/…` なので、対象のルートで `git apply` / `patch -p1` で当てられます
 - CSV の列: `id, state, selected, lang, file, line, name, category, private, variants, before, after, reason, message`（`name` は「クラス名.関数名」、`message` は接頭辞を付けた実際のメッセージ）（列を足すときは末尾に足します）
-- JSON: `meta`（`tool`・`mode`（`add` / `remove`）・対象・指定・接頭辞 `prefix`・Timber を宣言しているモジュール `timberModules`・状態ごとの件数 `states`・書き換えないファイルの数 `skipped`・選んだ件数・注意 `warnings` など）、`changes`（変更ごとの `id`・状態・言語・場所・「クラス名.関数名」`name`・実際のメッセージ `message`・種類 `category`・前後の行 `lines`・理由・選んだか）、`importFiles`（import を変えるファイル）
+- JSON: `meta`（`tool`・`mode`（`add` / `remove`）・対象・指定・接頭辞 `prefix`・Timber を宣言しているモジュール `timberModules`・状態ごとの件数 `states`・書き換えないファイルの数 `skipped`・選んだ件数・注意 `warnings` など）、`changes`（変更ごとの `id`・状態・言語・場所・「クラス名.関数名」`name`・実際のメッセージ `message`・種類 `category`・前後の行 `lines`・理由・選んだか）、`importFiles`（import を変えるファイル）、`skippedFiles`（書き換えないファイルごとの `file`・`lang`・理由の種類 `kind`（`test` / `outside` / `variant` / `noTimber` / `lang` / `unreadable` / `noFunctions` / `unbalanced`）・理由 `reason`・補足 `detail`。`--remove` では空です）
 - `--select` の JSON: `{"tool": "android-add-log", "ids": ["<パス>:<行>:<クラス名.関数名>", ...]}`（接頭辞を変えても同じ id です）
 
 ## 制限事項

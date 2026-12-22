@@ -1001,7 +1001,8 @@ def excluded_reason(f, opts):
 
 
 def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
-    """対象のファイル [(絶対パス, 相対パス, 言語, バリアントの説明)] と、対象外にした数・警告。"""
+    """対象のファイル [(絶対パス, 相対パス, 言語, バリアントの説明)] と、対象外にした数・警告・Timber のあるモジュール・
+    対象外にしたファイル [(相対パス, 言語, 理由の種類, 補足)]。"""
     excludes = list(excludes)
     modules = av.find_modules(root, excludes)
     index = av.SourceSetIndex(root, modules)
@@ -1017,9 +1018,16 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
     no_timber = Counter()   # Timber のないモジュール → ファイルの数
     out = []
     skipped = Counter()
+    skipped_files = []
+
+    def skip(kind, detail=""):
+        skipped[kind] += 1
+        if not remove:
+            skipped_files.append((rel, lang, kind, detail))
+
     for path, rel, lang, locs in files:
         if lang not in langs:
-            skipped["lang"] += 1
+            skip("lang")
             continue
         m = 0
         for loc in locs:
@@ -1027,21 +1035,21 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
         label = mask_label(m, all_mask, variants)
         if not remove:
             if not include_tests and any(loc.is_test for loc in locs):
-                skipped["test"] += 1
+                skip("test")
                 continue
             if not m:
-                skipped["outside"] += 1
+                skip("outside")
                 continue
             if sel is not None and not (m >> sel & 1):
-                skipped["variant"] += 1
+                skip("variant", label)
                 continue
             tm = 0
             for loc in locs:
                 tm |= timber.mask(loc, plans)
             tm &= m
             if not tm or (sel is not None and not (tm >> sel & 1)):
-                skipped["noTimber"] += 1
                 no_timber[locs[0].module] += 1
+                skip("noTimber", timber.names([locs[0].module]))
                 continue
             note = ""
             if tm != m:
@@ -1064,7 +1072,8 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
         if not any(timber.sets.values()):
             warnings.append("Timber（com.jakewharton.timber:timber）を implementation / api で宣言しているモジュールが"
                             "見つかりません。依存に追加し、Application で Timber.plant(Timber.DebugTree()) を呼んでください")
-    return out, skipped, warnings, sorted(timber.names([r]) for r, v in timber.sets.items() if v) if timber else []
+    return (out, skipped, warnings, sorted(timber.names([r]) for r, v in timber.sets.items() if v) if timber else [],
+            skipped_files)
 
 
 TIMBER_GROUP, TIMBER_ARTIFACT = "com.jakewharton.timber", "timber"
@@ -1178,6 +1187,19 @@ def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
     return changes, (imp or [])
 
 
+# 書き換えないファイルの理由（HTML の「書き換えないファイル・注意」のタブと JSON の skippedFiles）
+SKIP_REASONS = OrderedDict([
+    ("test", "テストのソースセットのファイルです（--include-tests で含めます）"),
+    ("outside", "どのビルドバリアントにも入らない場所のファイルです"),
+    ("variant", "--variant で指定したバリアントに入らないファイルです"),
+    ("noTimber", "Timber（implementation / api）を宣言していないモジュールのファイルです"),
+    ("lang", "--lang で対象外にした言語のファイルです"),
+    ("unreadable", "UTF-8 として読めないファイルです"),
+    ("noFunctions", "ログを足す候補の関数が見つかりませんでした（関数がない・本体のない宣言だけ・ローカル関数だけなど）"),
+    ("unbalanced", "{ と } の数が合わないため、関数を見落としている可能性があります（ログが足りなければ手で確認してください）"),
+])
+
+
 REMOVE_LINE_RE = re.compile(r"^[ \t]*Timber\.v\((\"(?:[^\"\\]|\\.)*\")\);?[ \t]*" + re.escape(MARKER) + r"[ \t]*\r?$")
 REMOVE_IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+timber\.log\.Timber;?[ \t]*" + re.escape(MARKER) + r"[ \t]*\r?$")
 
@@ -1286,8 +1308,8 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
     """書き換えの計画を作る（ファイルには書き込まない）。"""
     t0 = time.time()
     opts = opts or {}
-    files, skipped, warnings, timber_modules = scan_files(project, includes, excludes, variant, include_tests, langs,
-                                                          remove)
+    files, skipped, warnings, timber_modules, skipped_files = scan_files(project, includes, excludes, variant,
+                                                                         include_tests, langs, remove)
     changes = []
     sfs = {}
     imports = {}
@@ -1298,6 +1320,8 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             sf = SourceFile(path)
         except (OSError, UnicodeDecodeError):
             unreadable += 1
+            if not remove:
+                skipped_files.append((rel, lang, "unreadable", ""))
             continue
         if remove:
             if MARKER not in sf.text:
@@ -1307,6 +1331,9 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             chs, imp = plan_file_add(sf, rel, lang, label, opts, prefix)
             if sf.unbalanced:
                 unbalanced.append(rel)
+                skipped_files.append((rel, lang, "unbalanced", "%d 件の関数を見つけました" % len(chs) if chs else ""))
+            elif not chs:
+                skipped_files.append((rel, lang, "noFunctions", ""))
         if chs or imp:
             sfs[rel] = sf
             imports[rel] = imp
@@ -1363,7 +1390,10 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
         ("warnings", warnings),
         ("elapsed", 0),
     ])
-    plan = {"meta": meta, "changes": changes, "_files": sfs, "_imports": imports}
+    plan = {"meta": meta, "changes": changes, "_files": sfs, "_imports": imports,
+            "skippedFiles": [OrderedDict([("file", rel), ("lang", lang), ("kind", kind), ("reason", SKIP_REASONS[kind]),
+                                          ("detail", detail)])
+                             for rel, lang, kind, detail in sorted(skipped_files)]}
     meta["importFiles"] = sum(1 for rel in new_texts(plan, imports_only=True))
     meta["elapsed"] = round(time.time() - t0, 2)
     return plan
@@ -1430,7 +1460,8 @@ def make_patch(plan):
 def public_plan(plan):
     changes = [OrderedDict((k, v) for k, v in ch.items() if k != "edits") for ch in plan["changes"]]
     imports = sorted(rel for rel, imp in plan["_imports"].items() if imp)
-    return OrderedDict([("meta", plan["meta"]), ("changes", changes), ("importFiles", imports)])
+    return OrderedDict([("meta", plan["meta"]), ("changes", changes), ("importFiles", imports),
+                        ("skippedFiles", plan["skippedFiles"])])
 
 
 def write_html(plan, out_path, patch):
