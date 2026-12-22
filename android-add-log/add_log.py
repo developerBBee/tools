@@ -381,6 +381,7 @@ class Func:
         self.private = False
         self.ret_type = False     # 戻り値の型が書いてあるか（Kotlin の式本体）
         self.java_ctor = False
+        self.inline = False       # Kotlin の inline 関数
         self.message = ""
 
 
@@ -498,6 +499,7 @@ def parse_kotlin(c, file_base):
             f.ret_type = c[skip_ws(c, after):skip_ws(c, after) + 1] == ":"
             mods, anns, _ = leading_mods(c, i, KOTLIN_MODIFIERS)
             f.private = "private" in mods
+            f.inline = "inline" in mods
             if "Composable" in anns:
                 f.category = "composable"
             elif "override" in mods and object_method(c[name_pos:name_pos + len(nm.group(1))], params):
@@ -672,7 +674,9 @@ def java_member(c, s, b, cls, stack):
 # 書き換えの位置
 # ---------------------------------------------------------------------------
 CALLER_SEP = " <- "        # メッセージと呼び出し元の間
-JAVA_STACK_VAR = "addLogStack"   # Java で呼び出し元を取るときのローカル変数
+INLINE_NOTE = " (inline)"  # inline 関数の呼び出し元の後ろに付ける（行番号を出さないことを示す）
+JAVA_STACK_VAR = "addLogStack"   # Java で呼び出し元を取るときのローカル変数（スタックトレース）
+JAVA_FRAME_VAR = "addLogFrame"   # 呼び出し元のフレーム（Java のローカル変数・Kotlin のラムダの引数）
 
 
 def log_literal(lang, message):
@@ -683,22 +687,38 @@ def log_literal(lang, message):
     return '"%s"' % msg
 
 
-def log_stmt(lang, message, caller=None):
+def log_stmt(lang, message, caller=None, inline=False):
     """足すログの文（行末の目印を含む）。
 
     caller: None（呼び出し元を出さない）/ "prop"（Kotlin で Timber.treeCount、Timber 5）/ "fun"（Timber.treeCount()、
-    Timber 4 の Kotlin と Java）。呼び出し元は、その関数のスタックトレースの 1 つ上のフレーム。Tree を植えていない
-    ときは取らない。書式（%s）を使うので、メッセージの % は %% にする。"""
+    Timber 4 の Kotlin と Java）。呼び出し元は、その関数のスタックトレースの 1 つ上のフレームを、メッセージと同じ形の
+    「クラス名.関数名 (ファイル名:行番号)」で出す（クラス名はパッケージを除いた名前）。Tree を植えていないときは
+    取らない。書式（%s）を使うので、メッセージの % は %% にする。
+
+    inline: Kotlin の inline 関数。呼び出し元に展開されて自分のフレームが積まれないので、0 番目のフレーム
+    （展開された先 = 本当の呼び出し元）の「クラス名.関数名」を出す。その行番号は展開用の番号（ファイルの範囲外）に
+    なるため出さない。"""
     if caller is None:
         lit = log_literal(lang, message)
         return ("Timber.v(%s) %s" if lang == "kotlin" else "Timber.v(%s); %s") % (lit, MARKER)
-    lit = log_literal(lang, message.replace("%", "%%") + CALLER_SEP + "%s")
+    lit = log_literal(lang, message.replace("%", "%%") + CALLER_SEP + "%s" + (INLINE_NOTE if inline else ""))
+    f = JAVA_FRAME_VAR
     if lang == "kotlin":
         count = "Timber.treeCount()" if caller == "fun" else "Timber.treeCount"
-        return "if (%s > 0) Timber.v(%s, Throwable().stackTrace.getOrNull(1)) %s" % (count, lit, MARKER)
+        name = "%s.className.substringAfterLast('.') + \".\" + %s.methodName" % (f, f)
+        if inline:
+            frame = "Throwable().stackTrace.getOrNull(0)?.let { %s -> %s }" % (f, name)
+        else:
+            frame = ("Throwable().stackTrace.getOrNull(1)?.let { %s -> %s + \" (\" + %s.fileName + \":\" + "
+                     "%s.lineNumber + \")\" }" % (f, name, f, f))
+        return "if (%s > 0) Timber.v(%s, %s) %s" % (count, lit, frame, MARKER)
     v = JAVA_STACK_VAR
-    return ("if (Timber.treeCount() > 0) { StackTraceElement[] %s = new Throwable().getStackTrace(); "
-            "Timber.v(%s, %s.length > 1 ? %s[1] : null); } %s" % (v, lit, v, v, MARKER))
+    return ("if (Timber.treeCount() > 0) { StackTraceElement[] %(v)s = new Throwable().getStackTrace(); "
+            "StackTraceElement %(f)s = %(v)s.length > 1 ? %(v)s[1] : null; "
+            "Timber.v(%(lit)s, %(f)s == null ? null : "
+            "%(f)s.getClassName().substring(%(f)s.getClassName().lastIndexOf('.') + 1) + \".\" + %(f)s.getMethodName()"
+            " + \" (\" + %(f)s.getFileName() + \":\" + %(f)s.getLineNumber() + \")\"); } %(m)s"
+            % {"v": v, "f": f, "lit": lit, "m": MARKER})
 
 
 def indent_unit(sf):
@@ -1151,7 +1171,7 @@ def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
             continue
         token = "\x00%d\x00" % len(changes)
         text = "%s%s (%s:%s)" % (prefix, f.message, os.path.basename(rel), token)
-        stmt = log_stmt(lang, text, caller)
+        stmt = log_stmt(lang, text, caller, f.inline)
         if f.kind == "expr":
             edits, state, why = plan_expr(sf, c, f, stmt, unit)
         else:
@@ -1165,7 +1185,7 @@ def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
                 state = "update"
             ch["reason"] = ""
         ch["state"], ch["reason"] = state, why or (note if state in ("add", "convert") else "")
-        ch["message"] = text + (CALLER_SEP + "<呼び出し元>" if caller else "")
+        ch["message"] = text + (CALLER_SEP + "<呼び出し元>" + (INLINE_NOTE if f.inline else "") if caller else "")
         if edits:
             ch["_tmpl"] = edits
     return changes, (imp or [])
@@ -1218,8 +1238,11 @@ def plan_file_remove(sf, rel, lang, label):
             msg = json.loads(m.group(1).replace("\\$", "$"))
         except ValueError:
             msg = m.group(1)
-        if "treeCount" in text and msg.endswith(CALLER_SEP + "%s"):
-            msg = msg[:-len(CALLER_SEP + "%s")].replace("%%", "%")
+        if "treeCount" in text:
+            for tail in (CALLER_SEP + "%s", CALLER_SEP + "%s" + INLINE_NOTE):
+                if msg.endswith(tail):
+                    msg = msg[:-len(tail)].replace("%%", "%")
+                    break
         ch = OrderedDict([
             ("id", change_id(rel, k, msg)), ("state", "remove"), ("lang", lang), ("file", rel), ("line", k),
             ("name", msg), ("category", ""), ("private", False), ("variants", label), ("reason", ""),
