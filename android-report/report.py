@@ -54,6 +54,7 @@ SOURCES = OrderedDict([
     ("data-class", ("data-class/data-class.json", "data class にできるクラス")),
     ("hardcoded", ("hardcoded/hardcoded.json", "ハードコードされた文字列・数値")),
     ("nonnull", ("nonnull/nonnull.json", "NonNull にできる Nullable")),
+    ("gson-models", ("gson-models/gson-models.json", "Gson の対象クラス")),
     ("unused-resources", ("unused-resources/unused-resources.json", "未使用リソース")),
     ("depgraph", ("depgraph/depgraph.json", "クラスの依存関係")),
     ("stale-tests", ("stale-tests/stale-tests.json", "メンテされていないテスト")),
@@ -104,6 +105,14 @@ ITEM_DEFS = OrderedDict([
     ("hardcoded.magic", ("hardcoded", "マジックナンバー", "low", "件", "意味の分かる名前の定数にする")),
     ("nonnull.nonnull", ("nonnull", "NonNull にできる Nullable な型", "low", "件",
                          "型の ? を外し、不要になった null の確認を消す")),
+    ("gson-models.null", ("gson-models", "NonNull なのに null が入りうる Gson のクラス", "medium", "クラス",
+                          "型を Nullable にするか、すべての引数に既定値を付ける")),
+    ("gson-models.shape", ("gson-models", "Gson で作れない・注意が要る型", "medium", "クラス",
+                           "アダプターの登録・@Transient などで直す")),
+    ("gson-models.noname", ("gson-models", "難読化で JSON の名前が変わる Gson のクラス", "medium", "クラス",
+                            "フィールドに @SerializedName を付ける")),
+    ("gson-models.default", ("gson-models", "既定値が使われない Gson のクラス", "low", "クラス",
+                             "すべての引数に既定値を付ける")),
     ("var-to-val.val", ("var-to-val", "val にできる var", "low", "件", "var を val に変える")),
     ("var-to-val.public", ("var-to-val", "公開されていて代入のない var", "low", "件",
                            "外からの代入が不要なら val に変える")),
@@ -346,6 +355,19 @@ def items_findings(d, tool, statuses):
     return list(items.values())
 
 
+def items_gson(d):
+    """注意の種類ごとの、クラスの数。要確認・アノテーションのみのクラスと、JSON の値が null のときだけの注意は載せない。"""
+    items = OrderedDict((k, new_item("gson-models." + k)) for k in ("null", "shape", "noname", "default"))
+    for f in d.get("findings", []):
+        if f.get("status") != "confirmed" or is_outside(f.get("variants", "")):
+            continue
+        for flag in f.get("flags", []):
+            if flag in items:
+                items[flag]["count"] += 1
+                add_file(items[flag], f["file"])
+    return list(items.values())
+
+
 def collect_items(run):
     data = run["data"]
     items = []
@@ -369,6 +391,8 @@ def collect_items(run):
         items += items_findings(data["hardcoded"], "hardcoded", ("ui", "magic"))
     if "nonnull" in data:       # 要確認は、改善項目に入れない
         items += items_findings(data["nonnull"], "nonnull", ("nonnull",))
+    if "gson-models" in data:
+        items += items_gson(data["gson-models"])
     return items
 
 
@@ -474,6 +498,12 @@ def collect_metrics(run):
     if nu:
         m.append(metric("nonnull", "NonNull にできる Nullable な型",
                         (nu.get("meta", {}).get("counts") or {}).get("nonnull", 0), "件", group="書き方"))
+    gm = data.get("gson-models")
+    if gm:
+        m.append(metric("gsonNull", "NonNull なのに null が入りうる Gson のクラス",
+                        sum(1 for f in gm.get("findings", []) if f.get("status") == "confirmed" and
+                            "null" in f.get("flags", []) and not is_outside(f.get("variants", ""))), "クラス",
+                        group="書き方"))
     return m
 
 

@@ -17,6 +17,7 @@ visibility.html
 data-class.html
 hardcoded.html
 nonnull.html
+gson-models.html
 refactor.html
 refactor.patch
 refactor-selection.json

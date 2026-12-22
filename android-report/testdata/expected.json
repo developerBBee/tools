@@ -175,7 +175,8 @@
     "dataClass": 0,
     "hardcodedText": 0,
     "magicNumbers": 17,
-    "nonnull": 1
+    "nonnull": 1,
+    "gsonNull": 0
   },
   "hotspots": [
     "app/src/main/java/com/example/report/MainActivity.kt",
