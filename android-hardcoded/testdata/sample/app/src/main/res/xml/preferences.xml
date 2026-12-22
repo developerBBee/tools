@@ -1,0 +1,3 @@
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+    <SwitchPreference app:key="dark" app:title="ダーク" app:summaryOn="オン" />
+</PreferenceScreen>

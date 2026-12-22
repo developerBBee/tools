@@ -65,6 +65,15 @@
       ]
     },
     {
+      "id": "hardcoded.magic",
+      "priority": "medium",
+      "basePriority": "low",
+      "count": 17,
+      "files": [
+        "app/src/main/java/com/example/report/MainActivity.kt"
+      ]
+    },
+    {
       "id": "visibility.unused",
       "priority": "medium",
       "basePriority": "medium",
@@ -154,7 +163,9 @@
     "varToVal": 1,
     "visibility": 1,
     "unusedDeclarations": 2,
-    "dataClass": 0
+    "dataClass": 0,
+    "hardcodedText": 0,
+    "magicNumbers": 17
   },
   "hotspots": [
     "app/src/main/java/com/example/report/MainActivity.kt",

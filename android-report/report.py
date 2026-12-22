@@ -52,6 +52,7 @@ SOURCES = OrderedDict([
     ("var-to-val", ("var-to-val/var-to-val.json", "val にできる var")),
     ("visibility", ("visibility/visibility.json", "可視性を狭められる宣言")),
     ("data-class", ("data-class/data-class.json", "data class にできるクラス")),
+    ("hardcoded", ("hardcoded/hardcoded.json", "ハードコードされた文字列・数値")),
     ("unused-resources", ("unused-resources/unused-resources.json", "未使用リソース")),
     ("depgraph", ("depgraph/depgraph.json", "クラスの依存関係")),
     ("stale-tests", ("stale-tests/stale-tests.json", "メンテされていないテスト")),
@@ -97,6 +98,9 @@ ITEM_DEFS = OrderedDict([
     ("visibility.internal", ("visibility", "internal にできる宣言", "low", "件", "internal に変える")),
     ("visibility.review", ("visibility", "可視性を狭められるか要確認の宣言", "low", "件",
                            "リフレクション・DI・XML からの参照を確かめてから判断する")),
+    ("hardcoded.ui", ("hardcoded", "画面に出る文字列の直書き", "medium", "件",
+                      "文字列リソース（strings.xml）に移す")),
+    ("hardcoded.magic", ("hardcoded", "マジックナンバー", "low", "件", "意味の分かる名前の定数にする")),
     ("var-to-val.val", ("var-to-val", "val にできる var", "low", "件", "var を val に変える")),
     ("var-to-val.public", ("var-to-val", "公開されていて代入のない var", "low", "件",
                            "外からの代入が不要なら val に変える")),
@@ -358,6 +362,8 @@ def collect_items(run):
         items += items_findings(data["var-to-val"], "var-to-val", ("val", "public", "review"))
     if "data-class" in data:
         items += items_findings(data["data-class"], "data-class", ("ready", "move", "review"))
+    if "hardcoded" in data:     # 要確認・その他の文字列・参考の数値は、改善項目に入れない
+        items += items_findings(data["hardcoded"], "hardcoded", ("ui", "magic"))
     return items
 
 
@@ -454,6 +460,11 @@ def collect_metrics(run):
     if dcl:
         m.append(metric("dataClass", "data class にできるクラス", (dcl.get("meta", {}).get("counts") or {}).get("ready", 0),
                         "クラス", group="書き方"))
+    hc = data.get("hardcoded")
+    if hc:
+        c = hc.get("meta", {}).get("counts") or {}
+        m.append(metric("hardcodedText", "画面に出る文字列の直書き", c.get("ui", 0), "件", group="書き方"))
+        m.append(metric("magicNumbers", "マジックナンバー", c.get("magic", 0), "件", group="書き方"))
     return m
 
 

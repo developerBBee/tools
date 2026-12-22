@@ -1,0 +1,443 @@
+{
+ "withTests": {
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PaidLimit.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/res/layout/paid_label.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/res/layout/premium_banner.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/androidTestDebug/java/com/example/v/DebugMenuTest.kt": [
+    "androidTestDebug",
+    "debug のみ"
+   ],
+   "app/src/debug/AndroidManifest.xml": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/debug/res/layout/activity_debug_menu.xml": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    "ビルド外"
+   ],
+   "app/src/free/AndroidManifest.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FreeLabel.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/res/layout/activity_settings_free.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/res/layout/activity_upsell.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/res/layout/item_row.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/freeDevDebug/AndroidManifest.xml": [
+    "freeDevDebug",
+    "free × dev × debug のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestLabel.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/latest/res/layout/activity_latest.xml": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/main/AndroidManifest.xml": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/SharedLabel.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/res/layout/activity_main.xml": [
+    "main",
+    ""
+   ],
+   "app/src/main/res/layout/item_row.xml": [
+    "main",
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldLabel.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/res/layout/activity_main.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/res/layout/activity_settings_paid.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/res/layout/item_row.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    "staging のみ"
+   ],
+   "app/src/staging/res/layout/staging_banner.xml": [
+    "staging",
+    "staging のみ"
+   ],
+   "app/src/test/java/com/example/v/CrossVariantTest.kt": [
+    "test",
+    ""
+   ],
+   "app/src/test/java/com/example/v/UtilTest.kt": [
+    "test",
+    ""
+   ],
+   "app/src/testFree/java/com/example/v/FeatureGateTest.kt": [
+    "testFree",
+    "free のみ"
+   ],
+   "app/src/testFree/java/com/example/v/FreeLabelTest.kt": [
+    "testFree",
+    "free のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PaidWrongTest.kt": [
+    "testPaid",
+    "paid のみ"
+   ],
+   "app/src/testPaid/java/com/example/v/PremiumTest.kt": [
+    "testPaid",
+    "paid のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    ""
+   ],
+   "lib/src/main/AndroidManifest.xml": [
+    "main",
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    "paid のみ"
+   ]
+  },
+  "findings": [
+   "app/flavors/paid/java/com/example/v/PaidLimit.kt:3 magic 500",
+   "app/flavors/paid/res/layout/paid_label.xml:1 ui 有料版",
+   "app/src/free/java/com/example/v/FeatureGate.kt:12 string DEPRECATION",
+   "app/src/free/java/com/example/v/FreeLabel.kt:3 ui 無料版",
+   "app/src/latest/java/com/example/v/LatestLabel.kt:3 string latest",
+   "app/src/main/java/com/example/v/SharedLabel.kt:3 ui 共通",
+   "app/src/old/java/com/example/v/OldLabel.kt:3 ui 古い",
+   "app/src/testFree/java/com/example/v/FreeLabelTest.kt:3 text 無料版"
+  ],
+  "counts": {
+   "ui": 3,
+   "text": 1,
+   "string": 2,
+   "magic": 1,
+   "named": 0
+  },
+  "outsideFiles": 5,
+  "outsideFindings": 1
+ },
+ "excludeTests": {
+  "files": {
+   "app/flavors/paid/java/com/example/v/FeatureGate.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PaidLimit.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/java/com/example/v/PremiumHelper.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/res/layout/paid_label.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/flavors/paid/res/layout/premium_banner.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/debug/AndroidManifest.xml": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/debug/java/com/example/v/DebugMenuActivity.kt": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/debug/res/layout/activity_debug_menu.xml": [
+    "debug",
+    "debug のみ"
+   ],
+   "app/src/devRelease/java/com/example/v/Banner.kt": [
+    "devRelease",
+    "ビルド外"
+   ],
+   "app/src/free/AndroidManifest.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/Ads.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FeatureGate.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/FreeLabel.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/SettingsActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/java/com/example/v/UpsellActivity.kt": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/res/layout/activity_settings_free.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/res/layout/activity_upsell.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/free/res/layout/item_row.xml": [
+    "free",
+    "free のみ"
+   ],
+   "app/src/freeDevDebug/AndroidManifest.xml": [
+    "freeDevDebug",
+    "free × dev × debug のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestFeature.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/latest/java/com/example/v/LatestLabel.kt": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/latest/res/layout/activity_latest.xml": [
+    "latest",
+    "latest のみ"
+   ],
+   "app/src/main/AndroidManifest.xml": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/ListActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/MainActivity.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/SharedLabel.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/java/com/example/v/Util.kt": [
+    "main",
+    ""
+   ],
+   "app/src/main/res/layout/activity_main.xml": [
+    "main",
+    ""
+   ],
+   "app/src/main/res/layout/item_row.xml": [
+    "main",
+    ""
+   ],
+   "app/src/old/java/com/example/v/OldLabel.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldScreenActivity.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/old/java/com/example/v/OldThing.kt": [
+    "old",
+    "ビルド外"
+   ],
+   "app/src/paid/java/com/example/v/Ads.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/java/com/example/v/SettingsActivity.kt": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/res/layout/activity_main.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/res/layout/activity_settings_paid.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/paid/res/layout/item_row.xml": [
+    "paid",
+    "paid のみ"
+   ],
+   "app/src/staging/java/com/example/v/StagingBanner.kt": [
+    "staging",
+    "staging のみ"
+   ],
+   "app/src/staging/res/layout/staging_banner.xml": [
+    "staging",
+    "staging のみ"
+   ],
+   "lib/src/amazon/java/com/example/lib/Store.kt": [
+    "amazon",
+    "ビルド外"
+   ],
+   "lib/src/debug/java/com/example/lib/LibDebug.kt": [
+    "debug",
+    "debug/staging のみ"
+   ],
+   "lib/src/free/java/com/example/lib/ApiImpl.kt": [
+    "free",
+    "free のみ"
+   ],
+   "lib/src/google/java/com/example/lib/Store.kt": [
+    "google",
+    ""
+   ],
+   "lib/src/main/AndroidManifest.xml": [
+    "main",
+    ""
+   ],
+   "lib/src/main/java/com/example/lib/Api.kt": [
+    "main",
+    ""
+   ],
+   "lib/src/paid/java/com/example/lib/ApiImpl.kt": [
+    "paid",
+    "paid のみ"
+   ]
+  },
+  "findings": [
+   "app/flavors/paid/java/com/example/v/PaidLimit.kt:3 magic 500",
+   "app/flavors/paid/res/layout/paid_label.xml:1 ui 有料版",
+   "app/src/free/java/com/example/v/FeatureGate.kt:12 string DEPRECATION",
+   "app/src/free/java/com/example/v/FreeLabel.kt:3 ui 無料版",
+   "app/src/latest/java/com/example/v/LatestLabel.kt:3 string latest",
+   "app/src/main/java/com/example/v/SharedLabel.kt:3 ui 共通",
+   "app/src/old/java/com/example/v/OldLabel.kt:3 ui 古い"
+  ],
+  "counts": {
+   "ui": 3,
+   "text": 0,
+   "string": 2,
+   "magic": 1,
+   "named": 0
+  },
+  "outsideFiles": 5,
+  "outsideFindings": 1
+ }
+}
