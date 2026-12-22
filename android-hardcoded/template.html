@@ -494,7 +494,7 @@ const DATA = /*__HARDCODED_DATA__*/null;
     if (t.id === "reset") {
       return setFilter(() => {
         st.st = new Set(ST); st.kind = st.use = st.mod = st.ss = st.q = ""; st.file = st.val = null;
-        st.vr = -1; st.showOut = false; $("fVar").value = "-1"; $("showOut").checked = false; $("q").value = "";
+        st.vr = -1; st.showOut = false; $("fVar").value = "-1"; $("showOut").checked = false; $("showOut").disabled = !outFiles; $("q").value = "";
       });
     }
     if (t.id === "csv") return downloadCsv();
