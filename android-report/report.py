@@ -53,6 +53,7 @@ SOURCES = OrderedDict([
     ("visibility", ("visibility/visibility.json", "可視性を狭められる宣言")),
     ("data-class", ("data-class/data-class.json", "data class にできるクラス")),
     ("hardcoded", ("hardcoded/hardcoded.json", "ハードコードされた文字列・数値")),
+    ("nonnull", ("nonnull/nonnull.json", "NonNull にできる Nullable")),
     ("unused-resources", ("unused-resources/unused-resources.json", "未使用リソース")),
     ("depgraph", ("depgraph/depgraph.json", "クラスの依存関係")),
     ("stale-tests", ("stale-tests/stale-tests.json", "メンテされていないテスト")),
@@ -101,6 +102,8 @@ ITEM_DEFS = OrderedDict([
     ("hardcoded.ui", ("hardcoded", "画面に出る文字列の直書き", "medium", "件",
                       "文字列リソース（strings.xml）に移す")),
     ("hardcoded.magic", ("hardcoded", "マジックナンバー", "low", "件", "意味の分かる名前の定数にする")),
+    ("nonnull.nonnull", ("nonnull", "NonNull にできる Nullable な型", "low", "件",
+                         "型の ? を外し、不要になった null の確認を消す")),
     ("var-to-val.val", ("var-to-val", "val にできる var", "low", "件", "var を val に変える")),
     ("var-to-val.public", ("var-to-val", "公開されていて代入のない var", "low", "件",
                            "外からの代入が不要なら val に変える")),
@@ -364,6 +367,8 @@ def collect_items(run):
         items += items_findings(data["data-class"], "data-class", ("ready", "move", "review"))
     if "hardcoded" in data:     # 要確認・その他の文字列・参考の数値は、改善項目に入れない
         items += items_findings(data["hardcoded"], "hardcoded", ("ui", "magic"))
+    if "nonnull" in data:       # 要確認は、改善項目に入れない
+        items += items_findings(data["nonnull"], "nonnull", ("nonnull",))
     return items
 
 
@@ -465,6 +470,10 @@ def collect_metrics(run):
         c = hc.get("meta", {}).get("counts") or {}
         m.append(metric("hardcodedText", "画面に出る文字列の直書き", c.get("ui", 0), "件", group="書き方"))
         m.append(metric("magicNumbers", "マジックナンバー", c.get("magic", 0), "件", group="書き方"))
+    nu = data.get("nonnull")
+    if nu:
+        m.append(metric("nonnull", "NonNull にできる Nullable な型",
+                        (nu.get("meta", {}).get("counts") or {}).get("nonnull", 0), "件", group="書き方"))
     return m
 
 

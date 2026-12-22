@@ -16,6 +16,7 @@ var-to-val.html
 visibility.html
 data-class.html
 hardcoded.html
+nonnull.html
 refactor.html
 refactor.patch
 refactor-selection.json
