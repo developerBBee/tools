@@ -84,6 +84,8 @@ python3 android-report/report.py output/MyApp/20261214-153012 --rules rules.json
 | `data-class.ready` | data class にできるクラス | 低 |
 | `data-class.move` | プロパティをコンストラクタに移せば data class にできるクラス | 低 |
 | `data-class.review` | data class にできるか要確認のクラス | 低 |
+| `hardcoded.ui` | 画面に出る文字列の直書き | 中 |
+| `hardcoded.magic` | マジックナンバー | 低 |
 
 非推奨 API は、`android-deprecation-scan` のルールの重要度で既定の優先度を決めます。
 

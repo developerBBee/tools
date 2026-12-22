@@ -248,6 +248,11 @@ class ReportTest(unittest.TestCase):
         for tool in ("visibility", "var-to-val", "data-class"):
             for status, n in run["data"][tool]["meta"]["counts"].items():
                 self.assertEqual(items.get("%s.%s" % (tool, status), 0), n, (tool, status))
+        # hardcoded は、画面に出る文字列とマジックナンバーだけを改善項目にする
+        counts = run["data"]["hardcoded"]["meta"]["counts"]
+        for status in ("ui", "magic"):
+            self.assertEqual(items["hardcoded." + status], counts[status])
+        self.assertEqual({i for i in items if i.startswith("hardcoded.")}, {"hardcoded.ui", "hardcoded.magic"})
         st = {s["id"]: s["count"] for s in run["data"]["stale-tests"]["meta"]["statuses"]}
         for status in ("broken", "suspect", "disabled"):
             self.assertEqual(items["stale-tests." + status], st[status])
