@@ -87,7 +87,7 @@ python3 android-var-to-val/var_to_val.py /path/to/AndroidProject --variant freeD
 |---|---|
 | `string` | 宣言の名前と同じ文字列が Kotlin / Java のどこかにある（`getDeclaredField("x")`・`ObjectAnimator` の `"x"` → `setX`・`Class.forName("a.b.X")`）。`res/animator`・`res/xml` の `propertyName` / `attributeName` も。テストの中の文字列も数えます。コメント・アノテーションの引数・式の入った文字列・1 文字の文字列は除きます |
 | `class` | `X::class`・`X.class` を渡しているクラスと、そのメンバー。`X::class.java.simpleName` のように名前を得るだけのもの、テストの中のもの、`Activity`・`Fragment`・`ViewModel` など（継承をたどる）は除きます |
-| `model` | JSON などのモデル: `fromJson` などに渡すクラス、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。companion object の変数は、モデルの値に使われないので除きます |
+| `model` | JSON などのモデル: `fromJson`・GsonXml の `fromXml` などに渡すクラス、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。companion object の変数は、モデルの値に使われないので除きます |
 | `keep` | ProGuard / R8 の `-keep` ルール（`*.pro` など）に名前かパッケージが書かれたクラス。`class * extends …` のように名前のないものは除きます |
 
 - 同じ名前の文字列（JSON のキー・Intent の extra など）があるだけでも `要確認` になります。多すぎるときは `--ignore-reflection string` を指定してください

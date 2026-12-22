@@ -51,6 +51,10 @@ class ClassTest(unittest.TestCase):
         self.assertFalse({"Other", "Local"} & i.classes["M"].types)
         self.assertIn("M", i.models)
 
+    def test_from_xml(self):
+        i = index("class X(val c: Y?)\nclass Y\nclass Z\nval x = gsonXml.fromXml(s, X::class.java)")
+        self.assertEqual(set(i.models), {"X", "Y"})
+
     def test_ignore(self):
         src = 'class A { var xx = 0 }\nval t = object : TypeToken<A>() {}\nval k = B::class.java\nclass B\nval n = "xx"'
         keep = "-keep class A"

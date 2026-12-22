@@ -107,7 +107,7 @@ python3 android-visibility/visibility.py /path/to/AndroidProject --variant freeD
 |---|---|
 | `string` | 宣言の名前と同じ文字列が Kotlin / Java のどこかにある（`getDeclaredField("x")`・`ObjectAnimator` の `"x"` → `setX`・`Class.forName("a.b.X")`）。`res/animator`・`res/xml` の `propertyName` / `attributeName` も。テストの中の文字列も数えます。コメント・アノテーションの引数・式の入った文字列・1 文字の文字列は除きます |
 | `class` | `X::class`・`X.class` を渡しているクラスと、そのメンバー。`X::class.java.simpleName` のように名前を得るだけのもの、テストの中のもの、`Activity`・`Fragment`・`ViewModel` など（継承をたどる）は除きます |
-| `model` | JSON などのモデル: `fromJson` などに渡すクラス、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。モデルの関数は対象にしません |
+| `model` | JSON などのモデル: `fromJson`・GsonXml の `fromXml` などに渡すクラス、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。モデルの関数は対象にしません |
 | `keep` | ProGuard / R8 の `-keep` ルール（`*.pro` など）に名前かパッケージが書かれたクラス。`class * extends …` のように名前のないものは除きます |
 
 - `参照が見つからない`・`テストからのみ参照` のものは、区分を変えずに理由だけを付けます（どちらも `android-refactor` は書き換えません）

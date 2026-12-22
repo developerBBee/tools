@@ -7,7 +7,7 @@ android_reflection: ソースの文字列と ProGuard / R8 の設定から、リ
 - 手がかり（KINDS）
     string … 宣言の名前と同じ文字列リテラル（getDeclaredField("x")・ObjectAnimator の "x" など）
     class  … X::class・X.class で渡されているクラス
-    model  … JSON などのモデル（fromJson・TypeToken<…>・Retrofit の戻り値と @Body・@SerializedName）と、
+    model  … JSON などのモデル（fromJson・fromXml・TypeToken<…>・Retrofit の戻り値と @Body・@SerializedName）と、
              そのプロパティの型・継承元のクラス
     keep   … ProGuard / R8 の -keep ルールに名前（パッケージ）が書かれたクラス
 """
@@ -44,8 +44,8 @@ KT_CLASS_REF_RE = re.compile(r"(%s)\s*::\s*class\b(?!(?:\s*\.\s*java\w*)?\s*\.\s
                              r"(?:simpleName|name|canonicalName|qualifiedName|getSimpleName|getName|getCanonicalName)\b)"
                              % DOTTED)
 JAVA_CLASS_REF_RE = re.compile(r"(%s)\s*\.\s*class\b(?!\s*\.\s*get(?:Simple|Canonical)?Name\b)" % DOTTED)
-MODEL_CALLS = ("fromJson", "getAdapter", "adapter", "readValue", "convertValue", "treeToValue", "parseObject",
-               "decodeFromString", "getParameterized", "newParameterizedType", "toObject", "toObjects")
+MODEL_CALLS = ("fromJson", "fromXml", "getAdapter", "adapter", "readValue", "convertValue", "treeToValue",
+               "parseObject", "decodeFromString", "getParameterized", "newParameterizedType", "toObject", "toObjects")
 MODEL_CALL_RE = re.compile(r"\b(%s)\s*(?=[<(])" % "|".join(MODEL_CALLS))
 MODEL_TYPE_RE = re.compile(r"\b(TypeToken|TypeReference)\s*(?=<)")
 RETROFIT_RE = re.compile(r"@(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|HTTP)\b")
