@@ -653,5 +653,26 @@ class ArgumentParseTest(unittest.TestCase):
         self.assertEqual(st.parse_call(body, body.index("k(") + 1, True), (2, [], False))
 
 
+# 文字列テンプレートの ${ } の中に、{ } や " を含む文字列・文字・コメントがある本文（括弧の数がずれないこと）
+NESTED_TEMPLATE_SRC = (
+    'class A {\n'
+    '    val a = "${m["{"]}"\n'
+    '    val b = "${if (x) "}" else "{"} and ${"${y}"}"\n'
+    "    val c = \"${c == '{'}\"\n"
+    '    val e = """${"{"}"""\n'
+    '    val g = "${x /* { */}"\n'
+    '    fun f() {}\n'
+    '}\n'
+)
+
+
+class NestedTemplateTest(unittest.TestCase):
+    def test_tokenize(self):
+        lits = []
+        out = st.tokenize(NESTED_TEMPLATE_SRC, True, lits)
+        self.assertEqual(len(out), len(NESTED_TEMPLATE_SRC))
+        self.assertEqual((out.count("{"), out.count("}")), (2, 2))
+        self.assertIn('"${m["{"]}"', [NESTED_TEMPLATE_SRC[a:b] for a, b in lits])
+
 if __name__ == "__main__":
     unittest.main()

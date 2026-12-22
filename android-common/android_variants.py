@@ -93,6 +93,79 @@ def _blank(s):
     return "".join("\n" if ch == "\n" else " " for ch in s)
 
 
+def skip_comment(src, i, kotlin=True):
+    """src[i:] が "//" か "/*" で始まるコメントなら、その終わり（行コメントは改行の手前、ブロックは "*/" の次）。
+    Kotlin のブロックコメントは入れ子にできる。"""
+    n = len(src)
+    if src.startswith("//", i):
+        j = src.find("\n", i)
+        return n if j < 0 else j
+    depth, j = 1, i + 2
+    while j < n and depth:
+        if kotlin and src.startswith("/*", j):
+            depth += 1
+            j += 2
+        elif src.startswith("*/", j):
+            depth -= 1
+            j += 2
+        else:
+            j += 1
+    return j
+
+
+def literal_end(src, i, kotlin=True):
+    """src[i] の " / ' / 3 つの " で始まるリテラルの終わり（閉じる記号の次。閉じていなければ行末か本文の終わり）。
+
+    Kotlin の文字列テンプレート ${...} の中は、入れ子の文字列・文字・コメントも飛ばす
+    （"${m["{"]}" の中の "{" や、入れ子の文字列の " を、括弧・文字列の終わりとして扱わないため）。
+    Java の 3 つの " はテキストブロック（\ のエスケープあり）、Kotlin の 3 つの " は raw 文字列（エスケープなし）。"""
+    n = len(src)
+    ch = src[i]
+    raw = ch == '"' and src.startswith('"""', i)
+    delim = '"""' if raw else ch
+    j = i + len(delim)
+    while j < n:
+        if src.startswith(delim, j):
+            j += len(delim)
+            if raw and kotlin:
+                while j < n and src[j] == '"':   # 閉じる 3 つの " の後ろに続く " は、文字列の中身
+                    j += 1
+            return j
+        c = src[j]
+        if c == "\\" and (not raw or not kotlin):
+            j += 2
+            continue
+        if c == "\n" and not raw:
+            return j
+        if kotlin and ch == '"' and src.startswith("${", j):
+            j = template_end(src, j + 2, kotlin)
+            continue
+        j += 1
+    return n
+
+
+def template_end(src, j, kotlin=True):
+    """文字列テンプレート ${ の中身（位置 j から）を飛ばし、閉じる "}" の次の位置（閉じていなければ本文の終わり）。"""
+    n = len(src)
+    depth = 1
+    while j < n:
+        c = src[j]
+        if c in "\"'":
+            j = literal_end(src, j, kotlin)
+            continue
+        if c == "/" and src[j + 1:j + 2] in ("/", "*"):
+            j = skip_comment(src, j, kotlin)
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return n
+
+
 def strip_code(src, kotlin=True):
     out = []
     i, n = 0, len(src)
@@ -135,16 +208,12 @@ def strip_code(src, kotlin=True):
                 if ch == "\n" and not raw:
                     break
                 if kotlin and ch == "$" and src.startswith("${", j):
-                    depth, k = 1, j + 2
-                    while k < n and depth:
-                        if src[k] == "{":
-                            depth += 1
-                        elif src[k] == "}":
-                            depth -= 1
-                        k += 1
-                    inner = src[j + 2:k - 1] if depth == 0 else src[j + 2:k]
-                    inner = inner.replace("{", " ").replace("}", " ").replace('"', " ")
-                    out.append("  " + inner + (" " if depth == 0 else ""))
+                    # テンプレートの中のコード（名前の参照）は残す。中の文字列・コメントは空白にし、括弧も空白にする
+                    k = template_end(src, j + 2, kotlin)
+                    closed = src[k - 1:k] == "}" and k > j + 2
+                    inner = src[j + 2:k - 1] if closed else src[j + 2:k]
+                    inner = strip_code(inner, kotlin).replace("{", " ").replace("}", " ").replace('"', " ")
+                    out.append("  " + inner + (" " if closed else ""))
                     j = k
                     continue
                 out.append("\n" if ch == "\n" else " ")

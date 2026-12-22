@@ -34,6 +34,8 @@ Android プロジェクトのビルドバリアントとソースセットを扱
 | `project_dependencies(text)` | 依存している別のモジュール `[(":core", 設定の種類)]`（`project(":core")`。`projects.featureLogin` は `"~featureLogin"`） |
 | `dep_source_set(cfg)` / `dep_config_kind(cfg)` | 依存の設定名のソースセット（`testFreeImplementation` → `testFree`）と種類（`implementation` / `api` / `compileOnly` / `runtimeOnly` / `compile`） |
 | `build_file(root, rel)` | モジュールの `build.gradle(.kts)` のパス |
+| `strip_code(src, kotlin)` | コメントと文字列・文字リテラルを空白にした本文（位置と改行は保つ）。Kotlin の文字列テンプレート `${ }` の中のコード（名前）は残し、中の文字列・コメント・括弧は空白にする |
+| `skip_comment(src, i, kotlin)` / `literal_end(src, i, kotlin)` / `template_end(src, j, kotlin)` | コメント・文字列（`"` / `'` / 3 つの `"`）・テンプレート `${ }` の終わりの位置。テンプレートの中の入れ子の文字列・文字・コメントもたどる（`"${m["{"]}"` の `{` を括弧と数えない）。前処理を自分で書くツールも、文字列の終わりはこれで求める |
 
 ### 使い方（ツール側）
 

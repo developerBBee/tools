@@ -220,77 +220,6 @@ def mask_label(m, all_mask, variants):
 # ---------------------------------------------------------------------------
 # 字句の補助（c はコメント・文字列を空白にした本文。位置は元の本文と同じ）
 # ---------------------------------------------------------------------------
-def skip_comment(src, i, kotlin):
-    """src[i:] が "//" か "/*" で始まるコメントなら、その終わり（改行の手前・"*/" の次）。"""
-    n = len(src)
-    if src.startswith("//", i):
-        j = src.find("\n", i)
-        return n if j < 0 else j
-    depth, j = 1, i + 2
-    while j < n and depth:
-        if kotlin and src.startswith("/*", j):
-            depth += 1
-            j += 2
-        elif src.startswith("*/", j):
-            depth -= 1
-            j += 2
-        else:
-            j += 1
-    return j
-
-
-def skip_literal(src, i, kotlin):
-    """src[i] の " / ' / 3 つの " で始まるリテラルの終わり（閉じる記号の次。閉じなければ行末か本文の終わり）。
-
-    Kotlin の文字列テンプレート ${...} の中は、入れ子の文字列・文字・コメントも飛ばす
-    （"${m["{"]}" の "{" を、テンプレートの括弧として数えないため）。"""
-    n = len(src)
-    ch = src[i]
-    raw = src.startswith('"""', i)
-    delim = '"""' if raw else ch
-    j = i + len(delim)
-    while j < n:
-        if src.startswith(delim, j):
-            j += len(delim)
-            if raw:
-                while j < n and src[j] == '"':   # 閉じる 3 つの " の後ろに続く " は文字列の中身
-                    j += 1
-            return j
-        c2 = src[j]
-        if c2 == "\\" and not raw:
-            j += 2
-            continue
-        if c2 == "\n" and not raw:
-            return j
-        if kotlin and ch == '"' and src.startswith("${", j):
-            j = skip_template(src, j + 2, kotlin)
-            continue
-        j += 1
-    return n
-
-
-def skip_template(src, j, kotlin):
-    """文字列テンプレート ${ の中身（位置 j から）を飛ばし、閉じる "}" の次の位置を返す。"""
-    n = len(src)
-    depth = 1
-    while j < n:
-        c2 = src[j]
-        if c2 in "\"'":
-            j = skip_literal(src, j, kotlin)
-            continue
-        if c2 == "/" and src[j + 1:j + 2] in ("/", "*"):
-            j = skip_comment(src, j, kotlin)
-            continue
-        if c2 == "{":
-            depth += 1
-        elif c2 == "}":
-            depth -= 1
-            if depth == 0:
-                return j + 1
-        j += 1
-    return n
-
-
 def clean_source(src, kotlin=True):
     """コメントを空白に、文字列・文字のリテラルを "_" に置き換える（位置は元の本文と同じ）。
 
@@ -304,15 +233,15 @@ def clean_source(src, kotlin=True):
         ch = src[i]
         nx = src[i + 1] if i + 1 < n else ""
         if ch == "/" and nx == "/":
-            j = skip_comment(src, i, kotlin)
+            j = av.skip_comment(src, i, kotlin)
             out.append(re.sub(r"[^\r]", " ", src[i:j]))
             i = j
         elif ch == "/" and nx == "*":
-            j = skip_comment(src, i, kotlin)
+            j = av.skip_comment(src, i, kotlin)
             out.append(re.sub(r"[^\r\n]", " ", src[i:j]))
             i = j
         elif ch == '"' or ch == "'":
-            j = skip_literal(src, i, kotlin)
+            j = av.literal_end(src, i, kotlin)
             out.append(ch + "_" * max(0, j - i - 2) + (ch if j - i >= 2 else ""))
             i = j
         elif ch == "`" and kotlin:

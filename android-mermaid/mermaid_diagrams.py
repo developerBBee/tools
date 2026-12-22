@@ -106,87 +106,9 @@ def read_text(path):
 # ---------------------------------------------------------------------------
 # 前処理: コメント・文字列リテラルを空白化（改行と文字位置は保持）
 # ---------------------------------------------------------------------------
-def _blank(s):
-    return "".join("\n" if ch == "\n" else " " for ch in s)
-
-
 def strip_code(src, kotlin=True):
-    out = []
-    i, n = 0, len(src)
-    while i < n:
-        c = src[i]
-        nx = src[i + 1] if i + 1 < n else ""
-        if c == "/" and nx == "/":
-            j = src.find("\n", i)
-            j = n if j < 0 else j
-            out.append(" " * (j - i))
-            i = j
-        elif c == "/" and nx == "*":
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if kotlin and src.startswith("/*", j):
-                    depth += 1
-                    j += 2
-                elif src.startswith("*/", j):
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
-            out.append(_blank(src[i:j]))
-            i = j
-        elif c == '"':
-            raw = src.startswith('"""', i)
-            delim = '"""' if raw else '"'
-            out.append(" " * len(delim))
-            j = i + len(delim)
-            while j < n:
-                if src.startswith(delim, j):
-                    out.append(" " * len(delim))
-                    j += len(delim)
-                    break
-                ch = src[j]
-                if ch == "\\" and (not raw or not kotlin):
-                    out.append(_blank(src[j:j + 2]))
-                    j += 2
-                    continue
-                if ch == "\n" and not raw:
-                    break
-                if kotlin and ch == "$" and src.startswith("${", j):
-                    depth, k = 1, j + 2
-                    while k < n and depth:
-                        if src[k] == "{":
-                            depth += 1
-                        elif src[k] == "}":
-                            depth -= 1
-                        k += 1
-                    inner = src[j + 2:k - 1] if depth == 0 else src[j + 2:k]
-                    inner = inner.replace("{", " ").replace("}", " ").replace('"', " ")
-                    out.append("  " + inner + (" " if depth == 0 else ""))
-                    j = k
-                    continue
-                out.append("\n" if ch == "\n" else " ")
-                j += 1
-            i = j
-        elif c == "'":
-            j = i + 1
-            while j < n and src[j] != "'" and src[j] != "\n":
-                j += 2 if src[j] == "\\" else 1
-            j = min(j + 1, n)
-            out.append(_blank(src[i:j]))
-            i = j
-        elif c == "`" and kotlin:
-            j = src.find("`", i + 1)
-            if j < 0 or "\n" in src[i:j]:
-                out.append(" ")
-                i += 1
-                continue
-            out.append("_" * (j + 1 - i))
-            i = j + 1
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
-
+    """コメントと文字列を空白にした本文（位置は保持。文字列テンプレートの中のコードは残す）。共通モジュールのもの。"""
+    return av.strip_code(src, kotlin)
 
 def brace_match(text):
     """{ の位置 → 対応する } の位置。"""
