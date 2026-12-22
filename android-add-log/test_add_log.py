@@ -187,7 +187,7 @@ class AddTest(Base):
         self.assertEqual(tree(self.project), tree(other))
         again = self.run_json(name="again")
         self.assertEqual(again["meta"]["selectedChanges"], 0)
-        self.assertEqual(again["meta"]["states"]["exists"], 42)
+        self.assertEqual(again["meta"]["states"]["exists"], 44)
         # CRLF・BOM・最後の改行なしのファイルの形を保つ
         crlf = read(os.path.join(self.project, PKG + "Crlf.kt"))
         self.assertTrue(crlf.startswith(b"\xef\xbb\xbf"))
@@ -240,9 +240,9 @@ class AddTest(Base):
         run(self.args("--prefix", "", "--apply", "-y", name="a"))
         again = self.run_json(name="again")["meta"]["states"]
         # 接頭辞が違っても二重に足さない。今の接頭辞に直す
-        self.assertEqual((again["add"], again["convert"], again["update"], again["exists"]), (0, 0, 42, 0))
+        self.assertEqual((again["add"], again["convert"], again["update"], again["exists"]), (0, 0, 44, 0))
         data = self.run_json("--remove", name="rm")
-        self.assertEqual(data["meta"]["states"]["remove"], 42)
+        self.assertEqual(data["meta"]["states"]["remove"], 44)
 
     def check_links(self):
         """書き換えた後のファイルで、目印の付いたログの (ファイル名:行番号) がその行と同じか。数を返す。"""
@@ -264,7 +264,7 @@ class AddTest(Base):
         check = self.check_links
         code, err = run(self.args("--apply", "-y", name="a"))
         self.assertEqual(code, 0, err)
-        self.assertEqual(check(), 42)
+        self.assertEqual(check(), 44)
         path = os.path.join(self.project, PKG + "MainActivity.kt")
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -275,7 +275,7 @@ class AddTest(Base):
         self.assertEqual(data["meta"]["states"]["add"], 0)
         code, err = run(self.args("--apply", "-y", name="b"))
         self.assertEqual(code, 0, err)
-        self.assertEqual(check(), 42)
+        self.assertEqual(check(), 44)
         self.assertEqual(self.run_json(name="c")["meta"]["selectedChanges"], 0)
 
     def test_line_links_with_select(self):
@@ -359,6 +359,26 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(fs["b"].ret_type)
         self.assertFalse(fs["top"].ret_type)
         self.assertEqual(fs["top"].owner, ["F"])
+
+    def test_string_templates(self):
+        """文字列テンプレートの中の文字列・文字・コメントにある { } を、括弧として数えない。"""
+        d = "$"
+        lines = [
+            'val a = "' + d + '{m["{"]}"',
+            'val b = "' + d + '{if (x) "}" else "{"} and ' + d + '{"' + d + '{y}"}"',
+            "val c = \"" + d + "{c == '{'}\"",
+            'val e = """' + d + '{"{"}"""',
+            'val g = "' + d + '{x /* { */}"',
+        ]
+        src = "class A {\n" + "".join("    " + x + "\n" for x in lines) + "    fun f() {\n    }\n}\n"
+        c = al.clean_source(src)
+        self.assertEqual(c.count("{"), c.count("}"))
+        fs = self.kotlin(src)
+        self.assertEqual(fs["f"].owner, ["A"])
+        # Java のテキストブロック
+        j = 'class J {\n    String s = """\n        {\n        """;\n    void f() {\n    }\n}\n'
+        fs = {f.name: f for f in al.parse_java(al.clean_source(j, kotlin=False), "J")}
+        self.assertEqual(fs["f"].owner, ["J"])
 
     def test_expr_end(self):
         cases = [

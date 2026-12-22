@@ -273,6 +273,21 @@
          map[name] = map.size
      }
  }
+--- a/app/src/main/java/com/example/log/Templates.kt
++++ b/app/src/main/java/com/example/log/Templates.kt
+@@ -7,10 +7,12 @@
+     val label = "${map["{"] ?: "none"} items"
+ 
+     fun first(): String {
++        Timber.v("[add-log] Templates.first (Templates.kt:10)") // android-add-log
+         return label
+     }
+ 
+     fun second(x: Boolean) {
++        Timber.v("[add-log] Templates.second (Templates.kt:15)") // android-add-log
+         println("${if (x) "}" else "{"}")
+     }
+ }
 --- a/app/src/main/java/com/example/log/Utils.kt
 +++ b/app/src/main/java/com/example/log/Utils.kt
 @@ -2,12 +2,19 @@

@@ -220,11 +220,83 @@ def mask_label(m, all_mask, variants):
 # ---------------------------------------------------------------------------
 # 字句の補助（c はコメント・文字列を空白にした本文。位置は元の本文と同じ）
 # ---------------------------------------------------------------------------
+def skip_comment(src, i, kotlin):
+    """src[i:] が "//" か "/*" で始まるコメントなら、その終わり（改行の手前・"*/" の次）。"""
+    n = len(src)
+    if src.startswith("//", i):
+        j = src.find("\n", i)
+        return n if j < 0 else j
+    depth, j = 1, i + 2
+    while j < n and depth:
+        if kotlin and src.startswith("/*", j):
+            depth += 1
+            j += 2
+        elif src.startswith("*/", j):
+            depth -= 1
+            j += 2
+        else:
+            j += 1
+    return j
+
+
+def skip_literal(src, i, kotlin):
+    """src[i] の " / ' / 3 つの " で始まるリテラルの終わり（閉じる記号の次。閉じなければ行末か本文の終わり）。
+
+    Kotlin の文字列テンプレート ${...} の中は、入れ子の文字列・文字・コメントも飛ばす
+    （"${m["{"]}" の "{" を、テンプレートの括弧として数えないため）。"""
+    n = len(src)
+    ch = src[i]
+    raw = src.startswith('"""', i)
+    delim = '"""' if raw else ch
+    j = i + len(delim)
+    while j < n:
+        if src.startswith(delim, j):
+            j += len(delim)
+            if raw:
+                while j < n and src[j] == '"':   # 閉じる 3 つの " の後ろに続く " は文字列の中身
+                    j += 1
+            return j
+        c2 = src[j]
+        if c2 == "\\" and not raw:
+            j += 2
+            continue
+        if c2 == "\n" and not raw:
+            return j
+        if kotlin and ch == '"' and src.startswith("${", j):
+            j = skip_template(src, j + 2, kotlin)
+            continue
+        j += 1
+    return n
+
+
+def skip_template(src, j, kotlin):
+    """文字列テンプレート ${ の中身（位置 j から）を飛ばし、閉じる "}" の次の位置を返す。"""
+    n = len(src)
+    depth = 1
+    while j < n:
+        c2 = src[j]
+        if c2 in "\"'":
+            j = skip_literal(src, j, kotlin)
+            continue
+        if c2 == "/" and src[j + 1:j + 2] in ("/", "*"):
+            j = skip_comment(src, j, kotlin)
+            continue
+        if c2 == "{":
+            depth += 1
+        elif c2 == "}":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return n
+
+
 def clean_source(src, kotlin=True):
     """コメントを空白に、文字列・文字のリテラルを "_" に置き換える（位置は元の本文と同じ）。
 
     android_variants.strip_code と違い、リテラルを空白にしない（式の終わりを探すときに、
     文字列だけの式を見失わないため）。リテラルの中の改行も "_" にする（式の途中の改行として扱わない）。
+    Java でも、3 つの " で始まるテキストブロックを 1 つのリテラルとして扱う。
     """
     out = []
     i, n = 0, len(src)
@@ -232,50 +304,16 @@ def clean_source(src, kotlin=True):
         ch = src[i]
         nx = src[i + 1] if i + 1 < n else ""
         if ch == "/" and nx == "/":
-            j = src.find("\n", i)
-            j = n if j < 0 else j
+            j = skip_comment(src, i, kotlin)
             out.append(re.sub(r"[^\r]", " ", src[i:j]))
             i = j
         elif ch == "/" and nx == "*":
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if kotlin and src.startswith("/*", j):
-                    depth += 1
-                    j += 2
-                elif src.startswith("*/", j):
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
+            j = skip_comment(src, i, kotlin)
             out.append(re.sub(r"[^\r\n]", " ", src[i:j]))
             i = j
         elif ch == '"' or ch == "'":
-            raw = kotlin and src.startswith('"""', i)
-            delim = '"""' if raw else ch
-            j = i + len(delim)
-            depth = 0
-            while j < n:
-                if depth == 0 and src.startswith(delim, j):
-                    j += len(delim)
-                    break
-                c2 = src[j]
-                if c2 == "\\" and not raw:
-                    j += 2
-                    continue
-                if c2 == "\n" and not raw and depth == 0:
-                    break
-                if kotlin and ch == '"' and src.startswith("${", j) and depth == 0:
-                    depth = 1
-                    j += 2
-                    continue
-                if depth:
-                    if c2 == "{":
-                        depth += 1
-                    elif c2 == "}":
-                        depth -= 1
-                j += 1
-            j = min(j, n)
-            out.append(delim[0] + "_" * max(0, j - i - 2) + (delim[0] if j - i >= 2 else ""))
+            j = skip_literal(src, i, kotlin)
+            out.append(ch + "_" * max(0, j - i - 2) + (ch if j - i >= 2 else ""))
             i = j
         elif ch == "`" and kotlin:
             j = src.find("`", i + 1)
@@ -1093,6 +1131,7 @@ class TimberDeps(object):
 def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
     label, note = label if isinstance(label, tuple) else (label, "")
     c = clean_source(sf.text, kotlin=lang == "kotlin")
+    sf.unbalanced = c.count("{") != c.count("}")
     base = os.path.splitext(os.path.basename(rel))[0]
     funcs = parse_kotlin(c, base) if lang == "kotlin" else parse_java(c, base)
     unit = indent_unit(sf)
@@ -1253,6 +1292,7 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
     sfs = {}
     imports = {}
     unreadable = 0
+    unbalanced = []
     for path, rel, lang, label in files:
         try:
             sf = SourceFile(path)
@@ -1265,6 +1305,8 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             chs, imp = plan_file_remove(sf, rel, lang, label)
         else:
             chs, imp = plan_file_add(sf, rel, lang, label, opts, prefix)
+            if sf.unbalanced:
+                unbalanced.append(rel)
         if chs or imp:
             sfs[rel] = sf
             imports[rel] = imp
@@ -1282,6 +1324,11 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             del ch[key]
             continue
         prev += spans
+    if unbalanced:
+        warnings.append("{ と } の数が合わず、関数を正しく見つけられていない可能性があるファイルがあります"
+                        "（ログが足りない場合は、手で確認してください）: %s%s"
+                        % (", ".join(unbalanced[:5]), " ほか %d ファイル" % (len(unbalanced) - 5)
+                           if len(unbalanced) > 5 else ""))
     if unreadable:
         warnings.append("UTF-8 として読めない %d 個のファイルは対象外にしました" % unreadable)
     select_ids = None
