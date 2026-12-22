@@ -122,7 +122,7 @@ python3 android-add-log/add_log.py /path/to/AndroidProject --include-constructor
 - **一部のバリアントだけ**（`debugImplementation`・`freeImplementation` など）: そのファイルが入るバリアントのうち、どれか 1 つで Timber を使えれば足します。使えないバリアントがあるときは「Timber の依存は debug のバリアントだけにあります（release ではコンパイルできません）」のように理由の欄に示します（[依存関係の設定](https://developer.android.com/build/dependencies#dependency_configurations)）。`--variant` を指定したときは、そのバリアントで使えるファイルだけに足します
 - テストのファイル（`--include-tests`）は、`testImplementation` / `androidTestImplementation` の宣言も数えます
 - **依存先のモジュールの `api` から届く Timber は数えません**。たとえば `:feature` が `implementation project(':core')` で、`:core` が `api(libs.timber)` のとき、`:feature` は対象外にして注意を出します
-- Timber のないモジュールのファイルは、「書き換えないファイル: Timber のないモジュール N」の件数と、モジュール名の注意だけに出します（関数ごとの一覧には出しません）
+- Timber のないモジュールのファイルは、関数ごとの一覧には出しません。件数とモジュール名を注意に出し、ファイルごとに HTML の「書き換えないファイル・注意」のタブ（JSON の `skippedFiles`）に出します
 
 ### 対象にする関数
 
