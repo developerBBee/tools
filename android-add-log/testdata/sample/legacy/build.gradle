@@ -8,6 +8,6 @@ android {
 }
 
 dependencies {
-    // debug のビルドタイプだけに Timber がある（Groovy のマップの書き方）
-    debugImplementation group: 'com.jakewharton.timber', name: 'timber', version: '5.0.1'
+    // debug のビルドタイプだけに Timber 4 がある（Groovy のマップの書き方。Kotlin からは Timber.treeCount() と書く）
+    debugImplementation group: 'com.jakewharton.timber', name: 'timber', version: '4.7.1'
 }

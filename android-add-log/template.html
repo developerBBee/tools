@@ -150,6 +150,7 @@ function header() {
   if (m.options.composable) filt.push("--include-composable");
   if (m.options.object_methods) filt.push("--include-object-methods");
   if (m.options.exclude_private) filt.push("--exclude-private");
+  if (m.options.no_caller) filt.push("--no-caller");
   if (!REMOVE && m.prefix !== "[add-log] ") filt.push("--prefix " + JSON.stringify(m.prefix));
   if (m.select) filt.push("--select");
   document.getElementById("meta").textContent = m.project + " ／ 作成 " + m.generated + " ／ " + m.files + " ファイル"

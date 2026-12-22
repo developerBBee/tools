@@ -264,6 +264,15 @@ class DependencyTest(unittest.TestCase):
         "[bundles]\nlogging = [\n    \"jakewharton-timber\",\n    \"junit\",\n]\n"
     )
 
+    def test_catalog_versions(self):
+        """カタログのライブラリのバージョン（version.ref・version・文字列の書き方・{ strictly / ref }）。"""
+        cat = av.parse_catalog(self.CATALOG)
+        self.assertEqual(cat.lib_versions, {"jakewharton.timber": "5.0.1", "timber.g": "5.0.1", "junit": "4.13.2"})
+        cat = av.parse_catalog('[versions]\na = { strictly = "4.7.1" }\n[libraries]\n'
+                               'x = { group = "g", name = "n", version = { ref = "a" } }\n'
+                               'y = { module = "g:y", version = { prefer = "2.0" } }\nz = { module = "g:z" }\n')
+        self.assertEqual(cat.lib_versions, {"x": "4.7.1", "y": "2.0"})
+
     def lib(self, text, catalogs=None):
         cats = {"libs": av.parse_catalog(self.CATALOG)} if catalogs is None else catalogs
         return sorted(av.declared_library(text, cats, "com.jakewharton.timber", "timber"))

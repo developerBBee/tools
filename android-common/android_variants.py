@@ -920,6 +920,9 @@ class Catalog(object):
     def __init__(self):
         self.libs = {}       # 別名（norm_key）→ "group:name"
         self.bundles = {}    # 別名（norm_key）→ [ライブラリの別名, ...]
+        self.versions = {}   # [versions] の別名（norm_key）→ バージョン
+        self.lib_versions = {}   # ライブラリの別名（norm_key）→ バージョン（書いていなければない）
+        self._refs = {}      # ライブラリの別名 → version.ref の別名（[versions] を読んだ後で解決する）
 
 
 def parse_catalog(text):
@@ -938,7 +941,19 @@ def parse_catalog(text):
         if not km:
             continue
         key, val = norm_key(km.group(1)), km.group(2)
-        if section == "libraries":
+        if section == "versions":
+            vm = re.match(r"\s*\"([^\"]+)\"", val) or \
+                re.search(r"\b(?:strictly|require|prefer)\s*=\s*\"([^\"]+)\"", val)
+            if vm:
+                cat.versions[key] = vm.group(1)
+        elif section == "libraries":
+            rm = re.search(r"\bversion(?:\.ref\s*=|\s*=\s*\{[^}]*\bref\s*=)\s*\"([^\"]+)\"", val)
+            if rm:
+                cat._refs[key] = norm_key(rm.group(1))
+            else:
+                vm = re.search(r"\bversion\s*=\s*(?:\{[^}]*\b(?:strictly|require|prefer)\s*=\s*)?\"([^\"]+)\"", val)
+                if vm:
+                    cat.lib_versions[key] = vm.group(1)
             mm = re.search(r"module\s*=\s*\"([^\"]+)\"", val)
             if mm:
                 cat.libs[key] = mm.group(1)
@@ -950,13 +965,19 @@ def parse_catalog(text):
                 else:
                     s = re.match(r"\s*\"([^\"]+)\"", val)
                     if s:
+                        parts = s.group(1).split(":")
                         cat.libs[key] = s.group(1)
+                        if len(parts) > 2 and parts[2]:
+                            cat.lib_versions[key] = parts[2]
         elif section == "bundles":
             buf = val
             while "]" not in buf and i < len(lines):
                 buf += " " + lines[i].split("#", 1)[0]
                 i += 1
             cat.bundles[key] = [norm_key(x) for x in re.findall(r"\"([^\"]+)\"", buf)]
+    for k, ref in cat._refs.items():
+        if ref in cat.versions:
+            cat.lib_versions[k] = cat.versions[ref]
     return cat
 
 

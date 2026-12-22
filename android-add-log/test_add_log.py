@@ -132,7 +132,7 @@ class AddTest(Base):
                 if c["file"].endswith("LegacyHelper.java") and c["name"] == "LegacyHelper.<init>"}
         rows = [r["text"].strip() for c in java.values() for r in c["lines"]]
         # Java のコンストラクタは super() / this() の後ろに足す
-        self.assertLess(rows.index("super();"), [i for i, r in enumerate(rows) if r.startswith('Timber.v("[add-log] LegacyHelper.<init> (')][0])
+        self.assertLess(rows.index("super();"), [i for i, r in enumerate(rows) if '"[add-log] LegacyHelper.<init> (' in r][0])
 
     def test_tests_and_variant(self):
         files = {c["file"] for c in self.run_json("--include-tests")["changes"]}
@@ -188,12 +188,12 @@ class AddTest(Base):
         self.assertEqual(tree(self.project), tree(other))
         again = self.run_json(name="again")
         self.assertEqual(again["meta"]["selectedChanges"], 0)
-        self.assertEqual(again["meta"]["states"]["exists"], 44)
+        self.assertEqual(again["meta"]["states"]["exists"], 45)
         # CRLF・BOM・最後の改行なしのファイルの形を保つ
         crlf = read(os.path.join(self.project, PKG + "Crlf.kt"))
         self.assertTrue(crlf.startswith(b"\xef\xbb\xbf"))
         self.assertNotIn(b"\n", crlf.replace(b"\r\n", b""))
-        self.assertIn(b'Timber.v("[add-log] Crlf.hello (Crlf.kt:7)") // android-add-log\r\n', crlf)
+        self.assertIn(b'Timber.v("[add-log] Crlf.hello (Crlf.kt:7) <- %s", Throwable().stackTrace.getOrNull(1)) // android-add-log\r\n', crlf)
         self.assertFalse(read(os.path.join(self.project, PKG + "NoEol.kt")).endswith(b"\n"))
 
     def test_remove_restores(self):
@@ -216,18 +216,18 @@ class AddTest(Base):
 
     def test_prefix(self):
         """メッセージの接頭辞: 既定は "[add-log] "。--prefix で変えられ、"" で付けない。"""
-        d = self.by_name(self.run_json())
+        d = self.by_name(self.run_json("--no-caller"))
         self.assertEqual(d[("MainActivity.kt", "MainActivity.onCreate")]["message"],
                          "[add-log] MainActivity.onCreate (MainActivity.kt:14)")
         with open(os.path.join(self.out, "r.patch"), encoding="utf-8") as f:
             self.assertIn('Timber.v("[add-log] MainActivity.onCreate (MainActivity.kt:14)") // android-add-log', f.read())
-        none = self.run_json("--prefix", "", name="none")
+        none = self.run_json("--prefix", "", "--no-caller", name="none")
         with open(os.path.join(self.out, "none.patch"), encoding="utf-8") as f:
             text = f.read()
         self.assertIn('Timber.v("MainActivity.onCreate (MainActivity.kt:14)") // android-add-log', text)
         self.assertEqual(none["meta"]["prefix"], "")
         # Kotlin の $ と、両方の " をエスケープする
-        self.run_json("--prefix", '$x "q" ', name="esc")
+        self.run_json("--prefix", '$x "q" ', "--no-caller", name="esc")
         with open(os.path.join(self.out, "esc.patch"), encoding="utf-8") as f:
             text = f.read()
         self.assertIn('Timber.v("\\$x \\"q\\" MainActivity.onCreate (MainActivity.kt:14)") // android-add-log', text)
@@ -236,14 +236,67 @@ class AddTest(Base):
         self.assertEqual(code, 2)
         self.assertTrue(err.startswith("エラー: "))
 
+    def test_caller(self):
+        """呼び出し元: 既定で、Tree を植えたときだけスタックトレースの 1 つ上のフレームを付ける。"""
+        data = self.run_json()
+        with open(os.path.join(self.out, "r.patch"), encoding="utf-8") as f:
+            text = f.read()
+        # Timber 5（app）の Kotlin は Timber.treeCount、Timber 4（legacy）の Kotlin は Timber.treeCount()
+        self.assertIn('if (Timber.treeCount > 0) Timber.v("[add-log] MainActivity.onCreate (MainActivity.kt:14) <- %s", '
+                      'Throwable().stackTrace.getOrNull(1)) // android-add-log', text)
+        self.assertIn('if (Timber.treeCount() > 0) Timber.v("[add-log] LegacyKotlin.greet (LegacyKotlin.kt:8) <- %s", '
+                      'Throwable().stackTrace.getOrNull(1)) // android-add-log', text)
+        # Java は Timber 4 / 5 とも Timber.treeCount()。フレームが足りなければ null
+        self.assertIn('if (Timber.treeCount() > 0) { StackTraceElement[] addLogStack = new Throwable().getStackTrace(); '
+                      'Timber.v("[add-log] LegacyMain.boot (LegacyMain.java:7) <- %s", addLogStack.length > 1 ? '
+                      'addLogStack[1] : null); } // android-add-log', text)
+        d = self.by_name(data)
+        self.assertEqual(d[("MainActivity.kt", "MainActivity.onCreate")]["message"],
+                         "[add-log] MainActivity.onCreate (MainActivity.kt:14) <- <呼び出し元>")
+        self.assertFalse(any("バージョン" in w for w in data["meta"]["warnings"]))
+        # 書式を使うので、接頭辞の % は %% にする
+        self.run_json("--prefix", "100% ", name="pct")
+        with open(os.path.join(self.out, "pct.patch"), encoding="utf-8") as f:
+            self.assertIn('Timber.v("100%% MainActivity.onCreate (MainActivity.kt:14) <- %s"', f.read())
+        # 呼び出し元の有無を切り替えると「行番号などを直す」になり、どちらの形も --remove で消せる
+        run(self.args("--apply", "-y", name="a"))
+        states = self.run_json("--no-caller", name="nc")["meta"]["states"]
+        self.assertEqual((states["add"], states["update"], states["exists"]), (0, 45, 0))
+        run(self.args("--no-caller", "--apply", "-y", name="a2"))
+        self.assertEqual(self.run_json("--no-caller", name="nc2")["meta"]["states"]["exists"], 45)
+        self.assertEqual(self.run_json(name="c2")["meta"]["states"]["update"], 45)
+        run(self.args("--apply", "-y", name="a3"))
+        rm = self.run_json("--remove", name="rm")
+        self.assertEqual(rm["meta"]["states"]["remove"], 45)
+        self.assertIn(("MainActivity.kt", "[add-log] MainActivity.onCreate (MainActivity.kt:14)"),
+                      {(c["file"].split("/")[-1], c["name"]) for c in rm["changes"]})
+        run(self.args("--remove", "--apply", "-y", name="rm2"))
+        for rel, raw in tree(self.project).items():
+            self.assertNotIn(al.MARKER.encode(), raw, rel)
+
+    def test_caller_unknown_version(self):
+        """Timber のバージョンを読めないモジュールの Kotlin は Timber 5 の書き方にし、注意を出す。"""
+        path = os.path.join(self.project, "legacy", "build.gradle")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace("version: '4.7.1'", "version: timberVersion"))
+        data = self.run_json()
+        self.assertTrue(any("バージョン" in w and ":legacy" in w for w in data["meta"]["warnings"]))
+        with open(os.path.join(self.out, "r.patch"), encoding="utf-8") as f:
+            self.assertIn('if (Timber.treeCount > 0) Timber.v("[add-log] LegacyKotlin.greet', f.read())
+        # --no-caller なら注意は出さない
+        data = self.run_json("--no-caller", name="nc")
+        self.assertFalse(any("バージョン" in w for w in data["meta"]["warnings"]))
+
     def test_remove_other_prefix(self):
         """接頭辞を変えて足したログも、--remove で消せる（目印で見分ける）。"""
         run(self.args("--prefix", "", "--apply", "-y", name="a"))
         again = self.run_json(name="again")["meta"]["states"]
         # 接頭辞が違っても二重に足さない。今の接頭辞に直す
-        self.assertEqual((again["add"], again["convert"], again["update"], again["exists"]), (0, 0, 44, 0))
+        self.assertEqual((again["add"], again["convert"], again["update"], again["exists"]), (0, 0, 45, 0))
         data = self.run_json("--remove", name="rm")
-        self.assertEqual(data["meta"]["states"]["remove"], 44)
+        self.assertEqual(data["meta"]["states"]["remove"], 45)
 
     def check_links(self):
         """書き換えた後のファイルで、目印の付いたログの (ファイル名:行番号) がその行と同じか。数を返す。"""
@@ -254,7 +307,7 @@ class AddTest(Base):
                     continue
                 with open(os.path.join(d, name), encoding="utf-8-sig") as f:
                     for i, line in enumerate(f.read().split("\n"), 1):
-                        m = re.search(r'Timber\.v\(".* \((\S+):(\d+)\)"\)', line)
+                        m = re.search(r'Timber\.v\(".* \((\S+):(\d+)\)(?: <- %s)?"', line)
                         if m and al.MARKER in line:
                             self.assertEqual((m.group(1), int(m.group(2))), (name, i), line)
                             n += 1
@@ -265,7 +318,7 @@ class AddTest(Base):
         check = self.check_links
         code, err = run(self.args("--apply", "-y", name="a"))
         self.assertEqual(code, 0, err)
-        self.assertEqual(check(), 44)
+        self.assertEqual(check(), 45)
         path = os.path.join(self.project, PKG + "MainActivity.kt")
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -276,7 +329,7 @@ class AddTest(Base):
         self.assertEqual(data["meta"]["states"]["add"], 0)
         code, err = run(self.args("--apply", "-y", name="b"))
         self.assertEqual(code, 0, err)
-        self.assertEqual(check(), 44)
+        self.assertEqual(check(), 45)
         self.assertEqual(self.run_json(name="c")["meta"]["selectedChanges"], 0)
 
     def test_line_links_with_select(self):
