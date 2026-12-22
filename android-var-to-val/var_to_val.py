@@ -35,6 +35,7 @@ TOOL_NAME = "android-var-to-val"
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
 try:
+    import android_reflection as ar
     import android_variants as av
 except ImportError:  # pragma: no cover
     raise SystemExit("android-common/android_variants.py が見つかりません。"
@@ -1031,6 +1032,7 @@ def parse_ignores(raw):
 # ---------------------------------------------------------------------------
 class Project:
     def __init__(self):
+        self.reflection = None     # android_reflection.ReflectionIndex
         self.kfiles = []           # [(相対パス, KotlinFile, マスク)]
         self.sites_by_name = defaultdict(list)    # 名前 → [(ファイルの添字, Site)]
         self.refs_by_name = defaultdict(list)     # 名前 → [ファイルの添字]
@@ -1222,6 +1224,20 @@ def init_only(kf, d, sites):
     return False
 
 
+def reflection_flags(reflection, owner, d):
+    """リフレクションで値を設定される可能性。companion object は、フィールドが外側のクラスの static になり、
+    モデルの値には使われないので、名前の一致だけを見る。"""
+    flags = []
+    cls = d.pending.name if d.kind == "ctor" else owner.name if owner is not None else None
+    if cls and not (owner is not None and owner.companion):
+        if not (owner is not None and owner.model):
+            flags += reflection.annotation_reasons(cls)
+        flags += reflection.class_reasons(cls)
+    for name in d.names:
+        flags += reflection.name_reasons(name, "prop")
+    return flags
+
+
 def judge(project, d):
     """宣言 d の判定。対象外なら d.skip に理由、対象なら d.status と d.reasons。"""
     rel, kf, _mask = project.kfiles[d.file]
@@ -1294,6 +1310,7 @@ def judge(project, d):
                 if not private or fi == d.file]
         if refs:
             flags.append("プロパティ参照（::%s）がある" % d.names[0])
+        flags += reflection_flags(project.reflection, owner, d)
     d.status = "review" if flags else status
     d.reasons = reasons + flags
     d.vis = "" if d.kind == "local" else vis
@@ -1330,7 +1347,7 @@ def make_snippet(raw_line, col):
     return line, col
 
 
-def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None):
+def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None, ignore_reflection=()):
     t0 = time.time()
     excludes = list(excludes)
     av_modules = av.find_modules(root, excludes)
@@ -1351,12 +1368,16 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None)
         return m
 
     project = Project()
+    reflection = project.reflection = ar.ReflectionIndex(ignore_reflection)
+    reflection.add_files(root, excludes)
     kinfo = []   # Kotlin のファイルごとの (相対パス, locs, 生のテキスト)
     counts = Counter()
     for n, (path, rel, kind, locs) in enumerate(files, 1):
         counts[kind] += 1
         raw = read_text(path)
         m = mask_of(locs)
+        if kind != "layout":
+            reflection.add_source(rel, raw, java=kind == "java", test=all(loc.is_test for loc in locs))
         if kind == "kotlin":
             kf = KotlinFile(clean_source(raw))
             project.add_kotlin(rel, kf, m)
@@ -1375,6 +1396,8 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None)
         if verbose and n % 500 == 0:
             print("  %d / %d ファイル..." % (n, len(files)), file=sys.stderr)
     project.finish_decls()
+    reflection.finish()
+    warnings += reflection.warnings
 
     sel = None
     if variant:
@@ -1437,6 +1460,7 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None)
             "outsideFindings": sum(1 for f in findings if f["f"] in outside_files),
             "includeTests": include_tests,
             "excludes": excludes,
+            "ignoreReflection": sorted(reflection.ignore),
             "elapsed": round(time.time() - t0, 2),
             "suppressed": suppressed,
             "warnings": warnings,
@@ -1475,7 +1499,7 @@ def load_baseline(path):
     keys = [finding_key(f["file"], f) for f in prev.get("findings", []) if f.get("variants") != OUTSIDE_LABEL]
     return {"generated": meta.get("generated", ""), "path": os.path.basename(path),
             "counts": meta.get("counts", {}), "keys": keys, "variant": meta.get("variant"),
-            "includeTests": meta.get("includeTests")}
+            "includeTests": meta.get("includeTests"), "ignoreReflection": meta.get("ignoreReflection")}
 
 
 def compare(data):
@@ -1490,6 +1514,10 @@ def compare(data):
     if base.get("variant") != data["meta"].get("variant"):
         notes.append("前回と解析したバリアントが異なります（前回: %s / 今回: %s）"
                      % (base.get("variant") or "すべて", data["meta"].get("variant") or "すべて"))
+    if base.get("ignoreReflection") is None:
+        notes.append("前回は、リフレクションの可能性を調べない以前の版の結果です（「要確認」が増えることがあります）")
+    elif base["ignoreReflection"] != data["meta"].get("ignoreReflection"):
+        notes.append("前回とリフレクションの手がかりの指定が異なります（--ignore-reflection）")
     if base.get("includeTests") != data["meta"].get("includeTests"):
         notes.append("前回とテストの扱いが異なります（--include-tests）")
     return {"resolved": len(prev - cur), "added": len(cur - prev), "notes": notes}
@@ -1599,6 +1627,9 @@ def main(argv=None):
                          "（既定は検出しない。テストからの代入は、指定しなくても再代入として数える）")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                     help="除外するパス（ルートからの相対, glob）。複数指定可。除外したファイルの代入は探さない")
+    ap.add_argument("--ignore-reflection", action="append", default=[], choices=list(ar.KINDS) + ["all"], metavar="KIND",
+                    help="リフレクションの可能性の手がかりのうち、使わないもの（string: 同じ名前の文字列 / class: ::class / "
+                         "model: JSON などのモデル / keep: -keep ルール / all: すべて）。複数指定可")
     ap.add_argument("--variant", metavar="NAME",
                     help="このビルドバリアント（例: freeDebug）に入るファイルの検出だけを表示する"
                          "（判定は常にすべてのバリアントで行う）")
@@ -1621,7 +1652,7 @@ def main(argv=None):
             return fail("--compare を読み込めません: %s" % e)
     try:
         data = run_scan(args.project, args.include_tests, args.exclude, verbose=not args.quiet,
-                        variant=args.variant)
+                        variant=args.variant, ignore_reflection=args.ignore_reflection)
     except av.VariantError as e:
         return fail(str(e))
     data["baseline"] = baseline

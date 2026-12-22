@@ -182,7 +182,55 @@ class SampleTest(unittest.TestCase):
         self.assertIn("neverUsed", names)
 
 
+class ReflectionTest(unittest.TestCase):
+    """android-common の reflection-sample の、行末の印（vis:）と比べる。"""
+    ROOT = os.path.join(HERE, os.pardir, "android-common", "testdata", "reflection-sample")
+
+    def statuses(self, ignore=()):
+        with redirect_stderr(io.StringIO()):
+            data = vis.run_scan(self.ROOT, verbose=False, ignore_reflection=ignore)
+        return data, {(data["files"][f["f"]]["p"], f["line"], f["status"]) for f in data["findings"]}
+
+    def test_expected(self):
+        exp = set()
+        for dirpath, _dirs, names in os.walk(os.path.join(self.ROOT, "app", "src", "main")):
+            for name in names:
+                if not name.endswith(".kt"):
+                    continue
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, self.ROOT).replace(os.sep, "/")
+                with open(path, encoding="utf-8") as f:
+                    for no, line in enumerate(f, 1):
+                        m = re.search(r"//.*\bvis: (\w+)", line)
+                        if m:
+                            exp.add((rel, no, m.group(1)))
+        act = self.statuses()[1]
+        self.assertGreater(len(exp), 30)
+        self.assertFalse(act ^ exp, diff_message(act, exp))
+
+    def test_ignore_all(self):
+        data, act = self.statuses(["all"])
+        self.assertEqual(data["meta"]["ignoreReflection"], ["class", "keep", "model", "string"])
+        # アノテーションによる「要確認」だけが残る
+        for f in data["findings"]:
+            if f["status"] == "review":
+                self.assertRegex(" ".join(f["reasons"]), "アノテーション|data class|フレームワーク|より広い宣言")
+        self.assertGreater(len(self.statuses()[1] - act), 10)
+
+
 class ParseTest(unittest.TestCase):
+    def test_class_body_after_default_lambda(self):
+        kf = vis.KotlinFile(vis.clean_source(
+            "class A(val cb: () -> Unit = {}, var x: Int = 0) : B({ 1 }) {\n  var y = 0\n  fun f() = 1\n}\n"))
+        self.assertEqual([(d.name, d.kind) for d in kf.decls],
+                         [("A", "class"), ("cb", "prop"), ("x", "prop"), ("y", "prop"), ("f", "fun")])
+
+    def test_non_ascii_names(self):
+        kf = vis.KotlinFile(vis.clean_source("class 画面 {\n  val 件数 = 0\n}\n"))
+        self.assertEqual([d.name for d in kf.decls], ["画面", "件数"])
+        self.assertIn("件数", vis.collect_occurrences(
+            vis.KotlinFile(vis.clean_source("val a = x.件数\n")), {"件数"}))
+
     def test_string_templates_are_references(self):
         out = vis.clean_source('val a = "x $name ${b + 1} \\$c" // $d')
         self.assertIn("name", out)

@@ -38,6 +38,7 @@ TOOL_NAME = "android-visibility"
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(TOOL_DIR, os.pardir, "android-common"))
 try:
+    import android_reflection as ar
     import android_variants as av
 except ImportError:  # pragma: no cover
     raise SystemExit("android-common/android_variants.py が見つかりません。"
@@ -73,14 +74,6 @@ HARMLESS_ANNOTATIONS = {
 # テストランナーが使うアノテーション（付いた関数と、それを持つクラスは対象外）
 TEST_ANNOTATIONS = {"Test", "Before", "After", "BeforeClass", "AfterClass", "BeforeEach", "AfterEach", "BeforeAll",
                     "AfterAll", "ParameterizedTest", "RepeatedTest", "TestFactory", "Rule", "ClassRule"}
-# クラスに付いていると、メンバーをライブラリがリフレクションで使うことがあるアノテーション
-REFLECT_CLASS_ANNOTATIONS = {
-    "Serializable", "Parcelize", "Entity", "JsonClass", "Keep", "RealmClass", "Dao", "Database", "DatabaseView",
-    "Fts4", "Root", "Xml", "Table", "JsonAdapter", "TypeConverters", "Element",
-}
-# 継承しているとフレームワークがリフレクションでインスタンスを作るクラス（名前の末尾で見分ける）
-ANDROID_REFLECT_SUFFIXES = ("Activity", "Fragment", "Service", "Receiver", "Provider", "Application", "Worker",
-                            "ViewModel", "View", "Layout", "BackupAgent", "Initializer")
 CONTINUE_PREV = {"=", ".", "?.", ",", "+", "-", "*", "/", "%", "&&", "||", "?:", "->", "(", "[", ":",
                  "+=", "-=", "*=", "/=", "%=", "==", "!=", "<", ">", "<=", ">=", "===", "!==", "!", "as",
                  "is", "in", "to", "and", "or", "xor", "shl", "shr", "ushr", "until", ".."}
@@ -94,13 +87,13 @@ XML_TAG_RE = re.compile(r"<\s*([A-Za-z_][\w.:-]*)([^<>]*?)/?>", re.DOTALL)
 XML_ATTR_RE = re.compile(r"([\w.:-]+)\s*=\s*(\"[^\"]*\"|'[^']*')")
 PACKAGE_RE = re.compile(r"^[ \t]*package[ \t]+([\w.`]+)", re.M)
 IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+(?:static[ \t]+)?([\w.`*]+)", re.M)
-WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+WORD_RE = re.compile(r"[^\W\d]\w*")
 SNIPPET_MAX = 200
 SKIP_INTERNAL = "モジュールの中だけで参照（--suggest-internal で internal の提案を表示）"
 SAMPLE_REFS = 8
 
 TOKEN_RE = re.compile(
-    r"`[^`\n]+`|[A-Za-z_][A-Za-z0-9_]*|0[xXbB][0-9A-Fa-f_]+[uUlL]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[fFdDuUlL]*"
+    r"`[^`\n]+`|[^\W\d]\w*|0[xXbB][0-9A-Fa-f_]+[uUlL]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[fFdDuUlL]*"
     r"|\?\.|\?:|::|\.\.<|\.\.|->|\+\+|--|===|!==|==|!=|<=|>=|\+=|-=|\*=|/=|%=|&&|\|\||\n|[^\s]")
 
 
@@ -326,7 +319,9 @@ class KotlinFile:
     # -- 本体 ------------------------------------------------------------------
     def _parse(self):
         toks = self.toks
-        frames = [[None, []]]   # [ブロックの添字 or None(ファイル), 括弧のスタック [(文字, 直前のトークン, 添字)]]
+        # [ブロックの添字 or None(ファイル), 括弧のスタック [(文字, 直前のトークン, 添字)], } のあとに戻す pending]
+        # pending を戻すのは、class A(val cb: () -> Unit = {}) { ... } のように、本体の前に { } があるため
+        frames = [[None, [], None]]
         pending = None
         last_owner = None
         for i, (t, pos) in enumerate(toks):
@@ -385,13 +380,14 @@ class KotlinFile:
                 bi = len(self.blocks) - 1
                 if b.sub == "lambda":
                     self._lambda_params(i, bi)
-                frames.append([bi, []])
+                frames.append([bi, [], pending])
+                pending = None
                 continue
             if t == "}":
-                if len(frames) > 1:
-                    bi = frames.pop()[0]
-                    self.blocks[bi].end = pos
                 pending = None
+                if len(frames) > 1:
+                    bi, _, pending = frames.pop()
+                    self.blocks[bi].end = pos
                 continue
             if t == ";":
                 if pending is not None and pending.depth == len(parens):
@@ -1321,6 +1317,7 @@ class SrcFile:
 
 class Project:
     def __init__(self):
+        self.reflection = None                       # android_reflection.ReflectionIndex
         self.files = []                              # [SrcFile]
         self.occ = defaultdict(list)                 # 名前 → [(ファイルの添字, Occ)]
         self.occ_in_file = {}                        # (名前, ファイルの添字) → [Occ]
@@ -1505,6 +1502,18 @@ def usage_flags(project, fi, d, inside, outside, suggest):
     return flags
 
 
+def reflection_flags(reflection, owner, d):
+    """リフレクションで使われる可能性。const は値が埋め込まれ、typealias は実行時にないので調べない。"""
+    if d.kind in ("const", "typealias"):
+        return []
+    if d.kind in ("class", "nested"):
+        return reflection.class_reasons(d.name) + reflection.name_reasons(d.name, "class")
+    flags = []
+    if owner is not None and not owner.companion:
+        flags += reflection.class_reasons(owner.name, function=d.kind == "fun")
+    return flags + reflection.name_reasons(d.name, d.kind)
+
+
 def judge(project, fi, d, opts):
     """宣言 d の判定。対象外なら d.skip に理由、対象なら d.status・d.suggest・d.reasons。"""
     f = project.files[fi]
@@ -1571,21 +1580,25 @@ def judge(project, fi, d, opts):
     if d.ctor_of is not None and d.ctor_of.data:
         flags.append("data class のコンストラクタのプロパティ（分解宣言 val (a, b) = … や copy から使われることがある）")
     if owner is not None and d.kind != "nested":
-        cls_anns = sorted(set(owner.annotations) & REFLECT_CLASS_ANNOTATIONS)
+        cls_anns = sorted(set(owner.annotations) & ar.CLASS_ANNOTATIONS)
         if cls_anns:
             flags.append("クラスのアノテーション: %s（ライブラリがリフレクションで使うことがある）"
                          % ", ".join("@" + a for a in cls_anns))
         if any(s in ("RealmObject", "RealmModel") for s in owner.supers):
             flags.append("Realm のモデル（Realm はプロパティをリフレクションで使う）")
     if d.kind in ("class", "nested") and suggest == "private":
-        supers = [s for s in d.info.supers if s.endswith(ANDROID_REFLECT_SUFFIXES)]
+        supers = [s for s in d.info.supers if s.endswith(ar.FRAMEWORK_SUFFIXES) or project.reflection.is_framework(s)]
         if supers:
             flags.append("Android のフレームワークがインスタンスを作るクラス（%s を継承）。"
                          "フレームワークから使えるよう public（または internal）のままにする" % ", ".join(supers))
+    hints = reflection_flags(project.reflection, owner, d)
+    if status not in ("unused", "test"):
+        flags += hints
+        hints = []   # 「参照が見つからない」「テストからのみ参照」は、区分を変えずに理由だけを付ける
     flags += usage_flags(project, fi, d, inside, outside, suggest)
     d.status = "review" if flags else status
     d.suggest = suggest
-    d.reasons = flags
+    d.reasons = flags + hints
     d.container = kf.container(d)
     d.vis = vis
 
@@ -1603,7 +1616,8 @@ def make_snippet(raw_line, col):
     return line, col
 
 
-def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None, suggest_internal=False):
+def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None, suggest_internal=False,
+             ignore_reflection=()):
     t0 = time.time()
     excludes = list(excludes)
     av_modules = av.find_modules(root, excludes)
@@ -1624,6 +1638,8 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None,
         return m
 
     project = Project()
+    reflection = project.reflection = ar.ReflectionIndex(ignore_reflection)
+    reflection.add_files(root, excludes)
     counts = Counter()
     locs_of = []
     for n, (path, rel, kind, locs) in enumerate(files, 1):
@@ -1634,6 +1650,8 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None,
         fi = len(project.files)
         project.files.append(sf)
         locs_of.append(locs)
+        if kind != "xml":
+            reflection.add_source(rel, raw, java=kind == "java", test=all(loc.is_test for loc in locs))
         if kind == "kotlin":
             kf = KotlinFile(clean_source(raw))
             kf.finish()
@@ -1652,6 +1670,8 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None,
                 project.other_names[name].append(fi)
         if verbose and n % 500 == 0:
             print("  %d / %d ファイル..." % (n, len(files)), file=sys.stderr)
+    reflection.finish()
+    warnings += reflection.warnings
     # 2 回目の走査: 宣言の名前の出現を集める
     decl_names = set()
     for sf in project.files:
@@ -1744,6 +1764,7 @@ def run_scan(root, include_tests=False, excludes=(), verbose=True, variant=None,
             "suggestInternal": bool(opts["suggest_internal"]),
             "multiModule": multi,
             "excludes": excludes,
+            "ignoreReflection": sorted(reflection.ignore),
             "elapsed": round(time.time() - t0, 2),
             "suppressed": suppressed,
             "warnings": warnings,
@@ -1782,7 +1803,8 @@ def load_baseline(path):
     keys = [finding_key(f["file"], f) for f in prev.get("findings", []) if f.get("variants") != OUTSIDE_LABEL]
     return {"generated": meta.get("generated", ""), "path": os.path.basename(path),
             "counts": meta.get("counts", {}), "keys": keys, "variant": meta.get("variant"),
-            "includeTests": meta.get("includeTests"), "suggestInternal": meta.get("suggestInternal")}
+            "includeTests": meta.get("includeTests"), "suggestInternal": meta.get("suggestInternal"),
+            "ignoreReflection": meta.get("ignoreReflection")}
 
 
 def compare(data):
@@ -1798,6 +1820,10 @@ def compare(data):
     if base.get("variant") != meta.get("variant"):
         notes.append("前回と解析したバリアントが異なります（前回: %s / 今回: %s）"
                      % (base.get("variant") or "すべて", meta.get("variant") or "すべて"))
+    if base.get("ignoreReflection") is None:
+        notes.append("前回は、リフレクションの可能性を調べない以前の版の結果です（「要確認」が増えることがあります）")
+    elif base["ignoreReflection"] != meta.get("ignoreReflection"):
+        notes.append("前回とリフレクションの手がかりの指定が異なります（--ignore-reflection）")
     if base.get("includeTests") != meta.get("includeTests"):
         notes.append("前回とテストの扱いが異なります（--include-tests）")
     if bool(base.get("suggestInternal")) != bool(meta.get("suggestInternal")):
@@ -1917,6 +1943,9 @@ def main(argv=None):
                          "（モジュールが 2 つ以上あるときだけ）")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                     help="除外するパス（ルートからの相対, glob）。複数指定可。除外したファイルの参照は探さない")
+    ap.add_argument("--ignore-reflection", action="append", default=[], choices=list(ar.KINDS) + ["all"], metavar="KIND",
+                    help="リフレクションの可能性の手がかりのうち、使わないもの（string: 同じ名前の文字列 / class: ::class / "
+                         "model: JSON などのモデル / keep: -keep ルール / all: すべて）。複数指定可")
     ap.add_argument("--variant", metavar="NAME",
                     help="このビルドバリアント（例: freeDebug）に入るファイルの検出だけを表示する"
                          "（参照は常にすべてのバリアントで探す）")
@@ -1939,7 +1968,8 @@ def main(argv=None):
             return fail("--compare を読み込めません: %s" % e)
     try:
         data = run_scan(args.project, args.include_tests, args.exclude, verbose=not args.quiet,
-                        variant=args.variant, suggest_internal=args.suggest_internal)
+                        variant=args.variant, suggest_internal=args.suggest_internal,
+                        ignore_reflection=args.ignore_reflection)
     except av.VariantError as e:
         return fail(str(e))
     data["baseline"] = baseline

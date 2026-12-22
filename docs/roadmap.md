@@ -44,6 +44,7 @@
 - **古い結果の扱い**: 解析のあとにソースが変わっていることがあるため、書き換える前に、検出の行が今のソースの行と一致するかを確かめる。一致しないものは書き換えず「古い結果」として示す（同じ内容の行がファイルに 1 つだけあれば、行が移動したものとして扱う）
 - 書き換える位置を確実に決めるため、`var-to-val` と `visibility` の JSON の各検出の末尾に `column`（1 始まりの列。`var-to-val` は `var` の位置、`visibility` は名前の位置）を足した。`column` のない以前の JSON は、行の中を名前で探す
 - 修飾子の位置は Kotlin のコーディング規約の順序（アノテーションのあと、ほかの修飾子の前に可視性）に合わせる。[Modifiers order](https://kotlinlang.org/docs/coding-conventions.html#modifiers-order)
+- **リフレクションの可能性がある箇所は、既定で書き換えない**（あとから相談して追加）: 解析ツールの側で「要確認」にする（`android-common/android_reflection.py`）。手がかりは、同じ名前の文字列、`X::class` で渡すクラス、JSON などのモデル（`fromJson`・`TypeToken`・Retrofit・`@SerializedName`。利用者のプロジェクトは Gson を使っているため、プロパティの型もたどる）、`-keep` ルール、クラスのアノテーション。`--ignore-reflection` で種類ごとに外せる
 - run-all には組み込まない（解析ではなく書き換えのツールのため）。run-all の結果を入力にして、開発者が自分で実行する
 
 ## 関数の呼び出しログを足すツール（`android-add-log`）

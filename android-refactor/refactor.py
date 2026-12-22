@@ -142,6 +142,9 @@ def load_inputs(results=None, project=None, paths=None, kinds=KINDS):
         if not path:
             continue
         sources[kind] = (path, load_tool_json(path, kind))
+        if "ignoreReflection" not in sources[kind][1].get("meta", {}):
+            warnings.append("%s の結果は、リフレクションの可能性を調べない以前の版のものです。解析し直してください"
+                            % SOURCES[kind]["tool"])
     if not sources:
         raise InputError("解析結果がありません。run-all の結果のディレクトリか、--var-to-val / --visibility を"
                          "指定してください")
