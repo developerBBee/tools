@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>関数の読解ガイド</title>
+<style>
+  :root {
+    --page: #f6f7f8; --surface: #ffffff; --line: #dfe2e6; --text: #1b1f24; --text2: #5c6570; --accent: #1f64b8;
+    --accent-bg: #e6effa; --warn: #9a4d00; --warn-bg: #fff3e2; --exit: #b3261e; --exit-bg: #fdecea; --ok: #1b7038;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK JP", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.6 system-ui, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif;
+         height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; }
+  h2 { font-size: 13px; margin: 16px 0 6px; color: var(--text2); font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  .sub { color: var(--text2); font-size: 12px; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 3px; background: var(--warn-bg); color: var(--warn); }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 270px minmax(0, 1fr) 370px; }
+  nav, aside { overflow: auto; padding: 12px; background: var(--surface); }
+  nav { border-right: 1px solid var(--line); }
+  aside { border-left: 1px solid var(--line); }
+  #center { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  #bar { display: flex; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
+  #bar b { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .seg button { border: 0; border-right: 1px solid var(--line); background: var(--surface); padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; color: var(--text); }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  button:focus-visible, a:focus-visible, input:focus-visible, .ln:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input[type=search] { width: 100%; padding: 5px 8px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 5px; }
+  .item { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 4px; cursor: pointer; color: inherit; overflow-wrap: anywhere; line-height: 1.4; }
+  .item:hover { background: var(--page); }
+  .item.on { background: var(--accent-bg); }
+  .item small { display: block; color: var(--text2); font-size: 11px; }
+  .item code, .cond code, .row code { font-family: var(--mono); font-size: 12px; }
+  .kids { margin-left: 8px; border-left: 1px solid var(--line); padding-left: 4px; }
+  #view { flex: 1; overflow: auto; background: var(--surface); }
+  #src { font: 12.5px/1.6 var(--mono); padding: 8px 0 40vh; min-width: max-content; tab-size: 4; }
+  .r { display: flex; white-space: pre; cursor: pointer; }
+  .r:hover { background: #f3f5f8; }
+  .r.on { background: var(--accent-bg); }
+  .r.why .ln { background: var(--warn-bg); color: var(--warn); font-weight: 700; }
+  .ln { width: 56px; flex: none; text-align: right; padding-right: 10px; color: #7a828c; border: 0; background: none; font: inherit; cursor: pointer; }
+  .mk { width: 20px; flex: none; color: var(--exit); text-align: center; }
+  .k { color: #7a3e9d; } .s { color: #1b7038; } .c { color: #6c757f; font-style: italic; }
+  .id { border-radius: 2px; } .id:hover { box-shadow: inset 0 -1px 0 var(--text2); }
+  .x { border-bottom: 1px dotted var(--accent); }
+  .x.un { border-bottom-color: var(--warn); }
+  .w { font-weight: 700; box-shadow: inset 0 -2px 0 currentColor; }
+  .v0 { background: #ffe08a; } .v1 { background: #b8dcff; } .v2 { background: #c9efc3; } .v3 { background: #ffc9d6; }
+  .v4 { background: #ddcffc; } .v5 { background: #ffd2a8; } .v6 { background: #b5ebe8; } .v7 { background: #dcdcdc; }
+  .cond { padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; margin-bottom: 6px; font-size: 13px; overflow-wrap: anywhere; }
+  .cond .via, .cond .stale { display: block; font-size: 12px; color: var(--text2); }
+  .cond .stale { color: var(--warn); }
+  .cond ul { margin: 2px 0; padding-left: 18px; }
+  .t { color: var(--ok); font-weight: 600; } .f { color: var(--exit); font-weight: 600; }
+  a.l { color: var(--accent); cursor: pointer; text-decoration: none; background: none; border: 0; padding: 0; font: inherit; }
+  a.l:hover { text-decoration: underline; }
+  .row { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+  .row .nm { font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; cursor: pointer; color: inherit; background-color: var(--surface); }
+  .row .nm.v0 { background: #ffe08a; } .row .nm.v1 { background: #b8dcff; } .row .nm.v2 { background: #c9efc3; } .row .nm.v3 { background: #ffc9d6; }
+  .row .nm.v4 { background: #ddcffc; } .row .nm.v5 { background: #ffd2a8; } .row .nm.v6 { background: #b5ebe8; } .row .nm.v7 { background: #dcdcdc; }
+  .lines { display: block; font-size: 12px; color: var(--text2); }
+  .empty { color: var(--text2); font-size: 13px; }
+  #flow { padding: 16px; }
+  #flow svg { display: block; }
+  #flow text { font: 12px var(--mono); fill: var(--text); }
+  #flow .lab { font-size: 11px; fill: var(--text2); }
+  #flow .go { cursor: pointer; }
+  #flow .go:hover text { fill: var(--accent); }
+  #flow .go.on rect, #flow .go.on path.shape { stroke: var(--accent); stroke-width: 2.5; }
+  @media (max-width: 1000px) {
+    body { height: auto; }
+    main { display: block; }
+    nav, aside { border: 0; border-bottom: 1px solid var(--line); max-height: 45vh; }
+    #view { max-height: 75vh; }
+  }
+  @media print {
+    body { height: auto; } main { display: block; } nav, aside, .seg { display: none; } #view { overflow: visible; } #src { min-width: 0; padding-bottom: 0; } .r { white-space: pre-wrap; }
+  }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><span class="sub" id="meta"></span></header>
+<main>
+  <nav aria-label="関数と処理の目次">
+    <h2>関数（複雑な順）</h2>
+    <input type="search" id="q" placeholder="関数名で絞り込む" aria-label="関数名で絞り込む">
+    <div id="fns" style="margin-top:6px"></div>
+    <h2>処理の目次</h2>
+    <div id="outline"></div>
+  </nav>
+  <section id="center">
+    <div id="bar"><b id="fname"></b><span class="sub" id="fmeta"></span>
+      <span class="seg" style="margin-left:auto"><button type="button" id="b-src">ソース</button><button type="button" id="b-flow">フローチャート</button></span></div>
+    <div id="view"><div id="src"></div><div id="flow" hidden></div></div>
+  </section>
+  <aside>
+    <span class="seg" style="margin-bottom:12px"><button type="button" data-tab="line">この行</button><button type="button" data-tab="vars">変数</button><button type="button" data-tab="calls">呼び出し・出口</button></span>
+    <div id="panel" aria-live="polite"></div>
+  </aside>
+</main>
+<script>
+"use strict";
+const DATA = /*__READER_DATA__*/null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const code = s => esc(s).replace(/`([^`]*)`/g, "<code>$1</code>");
+const full = f => (f.class ? f.class + "." : "") + f.name;
+const KW = {
+  kotlin: new Set("as break class continue do else false for fun if in interface is null object return super this throw true try typealias val var when while by catch constructor finally get init set where private protected public internal override open abstract suspend inline lateinit const companion data sealed enum vararg".split(" ")),
+  java: new Set("abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new null package private protected public return short static super switch synchronized this throw throws transient true false try void volatile while var yield record".split(" "))
+};
+const KINDS = {param: "引数", local: "ローカル変数", loop: "ループの変数", lambda: "ラムダの引数", catch: "catch の変数", field: "クラスのプロパティ", top: "トップレベルのプロパティ"};
+let cur = 0, line = 0, tab = "line", mode = "src", picked = [];
+
+const F = () => DATA.functions[cur];
+const link = (l, text) => `<a class="l" role="button" tabindex="0" data-go="${l}">${text || l + " 行目"}</a>`;
+const lines = ls => [...new Set(ls)].map(l => link(l, l)).join(", ");
+
+/* ---- ソース ---- */
+function renderLine(f, i) {
+  const n = f.startLine + i, s = f.source[i], kw = KW[DATA.files[f.file].language];
+  const marks = [];
+  f._occ.get(n)?.forEach(o => marks.push({a: o.c, b: o.c + o.n, v: o.v, k: o.k}));
+  f._ctx.get(n)?.forEach(c => { if (!marks.some(m => m.a === c.c)) marks.push({a: c.c, b: c.c + c.n, x: c}); });
+  marks.sort((p, q) => p.a - q.a);
+  const spans = f.spans[n] || [];
+  const plain = (a, b) => {
+    let out = "";
+    while (a < b) {
+      const sp = spans.find(z => z[0] <= a && a < z[0] + z[1]);
+      const next = sp ? Math.min(b, sp[0] + sp[1]) : Math.min(b, ...spans.filter(z => z[0] > a).map(z => z[0]));
+      const t = s.slice(a, next);
+      out += sp ? `<span class="${sp[2]}">${esc(t)}</span>` : t.split(/([A-Za-z_$][\w$]*)/).map(w => kw.has(w) ? `<span class="k">${w}</span>` : esc(w)).join("");
+      a = next;
+    }
+    return out;
+  };
+  let pos = 0, out = "";
+  for (const m of marks) {
+    if (m.a < pos) continue;
+    out += plain(pos, m.a);
+    const t = esc(s.slice(m.a, m.b));
+    if (m.x) out += `<span class="x k${m.x.sure ? "" : " un"}" title="${esc(m.x.s.replace(/`/g, ""))}">${t}</span>`;
+    else {
+      const p = picked.indexOf(m.v), v = f.variables[m.v];
+      out += `<span class="id${p >= 0 ? " v" + p % 8 + (m.k === "w" || m.k === "u" ? " w" : "") : ""}" data-v="${m.v}" title="${esc(KINDS[v.kind] + " " + v.name + (v.type ? ": " + v.type : ""))}">${t}</span>`;
+    }
+    pos = m.b;
+  }
+  return out + plain(pos, s.length);
+}
+
+function renderSource() {
+  const f = F(), why = new Set(), exits = new Map(f.exits.map(e => [e.l, e.kw]));
+  conditionsOf(line).forEach(c => { why.add(c.item.line); if (c.item.via) why.add(c.item.via.l); (c.item.items || []).forEach(x => why.add(x.line)); });
+  $("src").innerHTML = f.source.map((_, i) => {
+    const n = f.startLine + i;
+    return `<div class="r${n === line ? " on" : ""}${why.has(n) ? " why" : ""}" data-l="${n}"><button type="button" class="ln" aria-label="${n} 行目を選ぶ">${n}</button><span class="mk" ${exits.has(n) ? `title="${esc(exits.get(n))} で関数を抜ける"` : ""}>${exits.has(n) ? "⏎" : ""}</span><span>${renderLine(f, i) || " "}</span></div>`;
+  }).join("");
+}
+
+/* ---- 右のパネル ---- */
+function conditionsOf(l) {
+  const f = F();
+  return (f.lineConditions[l] || []).map(c => ({item: f.conditions[c[0]], stale: c[1] || []}));
+}
+const tf = s => s.replace(/ (true)(?=<|$)/g, ' <span class="t">true</span>').replace(/ (false)(?=<|$)/g, ' <span class="f">false</span>');
+function condHtml(c) {
+  const it = c.item;
+  let h = it.items ? "次の<b>すべてが成り立つことはない</b><ul>" + it.items.map(x => `<li>${tf(code(x.text))}</li>`).join("") + "</ul>" : tf(code(it.text));
+  h += `<span class="via">${it.via ? (it.via.kw === "ループの終わり" ? `${link(it.via.l)}のループが終わったため` : `${link(it.via.l)}の ${esc(it.via.kw)} で抜けていないため`) + "。" : ""}条件: ${link(it.line)}</span>`;
+  if (c.stale.length) h += `<span class="stale">⚠ このあと ${c.stale.map(s => `<code>${esc(s)}</code>`).join("、")} に代入しているため、今は変わっている可能性があります</span>`;
+  return `<div class="cond">${h}</div>`;
+}
+function varRow(f, i) {
+  const v = f.variables[i], p = picked.indexOf(i), by = ks => v.occ.filter(o => ks.includes(o[3])).map(o => o[0]);
+  const w = by(["w", "u"]), r = by(["r", "u"]);
+  return `<div class="row"><button type="button" class="nm${p >= 0 ? " v" + p % 8 : ""}" data-v="${i}" aria-pressed="${p >= 0}">${esc(v.name)}</button> ${v.type ? `<code>${esc(v.type)}</code>` : ""}
+    <span class="lines">宣言: ${v.declLine >= f.startLine && v.declLine <= f.endLine ? link(v.declLine) : v.declLine + " 行目（関数の外）"}${w.length ? "　代入: " + lines(w) : v.mutable ? "　代入なし" : ""}${r.length ? "　参照: " + lines(r) : "　参照なし"}</span></div>`;
+}
+function renderPanel() {
+  const f = F();
+  document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === tab));
+  let h = "";
+  if (tab === "line") {
+    if (!line) h = `<p class="empty">ソースの行を選ぶと、その行が実行される条件、this / it の対象、使っている変数を表示します。変数名を押すと色が付きます。</p>`;
+    else {
+      const cs = conditionsOf(line), ctx = f._ctx.get(line) || [];
+      const vs = [...new Set((f._occ.get(line) || []).map(o => o.v))];
+      h = `<h2>${line} 行目が実行される条件</h2>` + (cs.length ? `<p class="sub" style="margin:0 0 6px">次のすべてが成り立つとき</p>` + cs.map(condHtml).join("") : `<p class="empty">${line >= f.bodyLine && line <= f.endLine ? "条件なし（関数が呼ばれて、ここまでに例外がなければ必ず通ります）" : "関数の本体の外です"}</p>`);
+      if (ctx.length) h += `<h2>this / it の対象</h2>` + ctx.map(c => `<div class="row"><code>${c.w}</code> = ${code(c.s)}${c.sure ? "" : " <span class='badge'>推定</span>"}${c.from ? `<span class="lines">${link(c.from)}のかっこの中</span>` : ""}</div>`).join("");
+      if (vs.length) h += `<h2>この行の変数</h2>` + vs.map(i => varRow(f, i)).join("");
+    }
+  } else if (tab === "vars") {
+    for (const [kinds, name] of [[["param"], "引数"], [["local", "loop", "lambda", "catch"], "ローカル変数"], [["field", "top"], "クラス・ファイルのプロパティ"]]) {
+      const vs = f.variables.map((v, i) => [v, i]).filter(([v]) => kinds.includes(v.kind));
+      if (vs.length) h += `<h2>${name}（${vs.length}）</h2>` + vs.map(([, i]) => varRow(f, i)).join("");
+    }
+    h = h || `<p class="empty">変数はありません</p>`;
+    if (picked.length) h = `<p style="margin:0 0 8px"><a class="l" role="button" tabindex="0" id="clear">色をすべて消す</a></p>` + h;
+  } else {
+    h += `<h2>関数を抜ける場所（${f.exits.length}）</h2>` + (f.exits.map(e => `<div class="row">${link(e.l)} <code>${esc(e.x)}</code></div>`).join("") || `<p class="empty">途中で抜ける場所はありません</p>`);
+    const own = f.calls.filter(c => c.defs.length), other = f.calls.filter(c => !c.defs.length);
+    const callRow = c => `<div class="row"><code>${esc((c.recv ? c.recv + "." : "") + c.name)}</code>${c.ctor ? " <span class='sub'>生成</span>" : ""}${c.defs.map(d => ` <a class="l" role="button" tabindex="0" data-def="${d}">→ ${d} 行目の関数</a>`).join("")}<span class="lines">呼び出し: ${lines(c.lines)}</span></div>`;
+    if (own.length) h += `<h2>このファイルの関数（${own.length}）</h2>` + own.map(callRow).join("");
+    h += `<h2>そのほかの呼び出し（${other.length}）</h2>` + (other.map(callRow).join("") || `<p class="empty">なし</p>`);
+    const from = DATA.functions.map((g, i) => [g, i]).filter(([g]) => g.file === f.file && g.calls.some(c => c.defs.includes(f.line)));
+    h += `<h2>このファイルの中の呼び出し元（${from.length}）</h2>` + (from.map(([g, i]) => `<button type="button" class="item" data-fn="${i}"><code>${esc(full(g))}</code></button>`).join("") || `<p class="empty">見つかりません（ほかのファイルからの呼び出しは調べていません）</p>`);
+  }
+  $("panel").innerHTML = h;
+}
+
+/* ---- 左の一覧 ---- */
+function renderNav() {
+  const q = $("q").value.toLowerCase();
+  $("fns").innerHTML = DATA.functions.map((f, i) => full(f).toLowerCase().includes(q) ?
+    `<button type="button" class="item${i === cur ? " on" : ""}" data-fn="${i}"><code>${esc(full(f))}</code><small>複雑度 ${f.complexity}・${f.lines} 行・${DATA.files.length > 1 ? esc(DATA.files[f.file].path.split("/").pop()) + ":" : ""}${f.line} 行目</small></button>` : "").join("") || `<p class="empty">一致する関数がありません</p>`;
+  const tree = xs => xs.map(o => `<button type="button" class="item" data-go="${o.l}">${o.x ? esc(o.x) : `<code>${esc(o.code)}</code>`}<small>${o.l === o.e ? o.l : o.l + "〜" + o.e} 行目${o.x ? " <code>" + esc(o.code) + "</code>" : ""}</small></button>` + (o.kids.length ? `<div class="kids">${tree(o.kids)}</div>` : "")).join("");
+  $("outline").innerHTML = tree(F().outline) || `<p class="empty">文がありません</p>`;
+}
+
+/* ---- フローチャート ---- */
+const GAP = 22, COL = 28, CH = 7.3, LH = 17;
+const tw = s => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2000 ? 12.5 : CH), 0);
+const cut = (s, w) => { if (tw(s) <= w) return s; let o = ""; for (const c of s) { if (tw(o + c) > w - 12) break; o += c; } return o + "…"; };
+function wrap(s, w, max) {
+  const out = []; let o = "";
+  for (const c of s) { if (tw(o + c) > w) { out.push(o); o = ""; } o += c; }
+  out.push(o);
+  if (out.length > max) { out.length = max; out[max - 1] = cut(out[max - 1] + "……", w); }
+  return out;
+}
+const T = (x, y, s, cls) => `<text x="${x}" y="${y}"${cls ? ` class="${cls}"` : ""}>${esc(s)}</text>`;
+const P = (pts, arrow) => `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="#7a828c"${arrow ? ' marker-end="url(#ar)"' : ""}/>`;
+const go = (l, inner) => `<g class="go${l === line ? " on" : ""}" data-go="${l}">${inner}</g>`;
+/* 部品: {w, h, ax: 流れの軸の x, falls: 下に続くか, draw(x, y)} */
+function boxOf(rows, fill, stroke, round) {
+  const w = Math.max(60, ...rows.map(r => tw(r.s) + 20)), h = rows.length * LH + 10;
+  return {w, h, ax: w / 2, draw: (x, y) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${round || 3}" fill="${fill}" stroke="${stroke}"/>` + rows.map((r, i) => go(r.l, T(x + 10, y + 18 + i * LH, r.s))).join("")};
+}
+function head(l, text) {
+  const rows = wrap(text, 300, 3), w = Math.max(80, ...rows.map(tw)) + 44, h = rows.length * LH + 14;
+  return {w, h, ax: w / 2, draw: (x, y) => go(l, `<path class="shape" d="M${x + 14} ${y}H${x + w - 14}L${x + w} ${y + h / 2}L${x + w - 14} ${y + h}H${x + 14}L${x} ${y + h / 2}Z" fill="#fff8e6" stroke="#b98900"/>` + rows.map((r, i) => T(x + 22, y + 20 + i * LH, r)).join(""))};
+}
+function seq(nodes) {
+  const parts = [];
+  let group = null;
+  for (const n of nodes) {
+    if (n.t === "simple") {
+      const s = `${n.l}  ${cut(n.x, 330)}`;
+      if (group && group.length < 12) group.push({l: n.l, s}); else { group = [{l: n.l, s}]; parts.push(group); }
+      if (!n.falls) { group.stop = true; group = null; }
+      continue;
+    }
+    group = null;
+    parts.push(node(n));
+  }
+  const ps = parts.map(p => Array.isArray(p) ? Object.assign(boxOf(p, "#ffffff", "#9aa3ad"), {falls: !p.stop}) : p);
+  if (!ps.length) return {w: 16, h: 0, ax: 8, falls: true, empty: true, draw: () => ""};
+  const ax = Math.max(...ps.map(p => p.ax)), w = ax + Math.max(...ps.map(p => p.w - p.ax));
+  const h = ps.reduce((n, p) => n + p.h, 0) + GAP * (ps.length - 1);
+  return {w, h, ax, falls: ps.every(p => p.falls), draw: (x, y) => ps.map((p, i) => {
+    let s = p.draw(x + ax - p.ax, y);
+    y += p.h;
+    if (i < ps.length - 1) { if (p.falls) s += P([[x + ax, y], [x + ax, y + GAP]], true); y += GAP; }
+    return s;
+  }).join("")};
+}
+/* 見出しの下に列を並べ、下で合流させる。1 列目が軸の上に来る */
+function columns(hd, cols) {
+  const top = 30, bottom = 16;
+  const first = cols[0].body.ax, ax = Math.max(hd.ax, first);
+  let right = ax - first;
+  cols.forEach((c, i) => { c.bw = Math.max(c.body.w, c.body.ax + tw(c.label) + 12); c.x = i ? right : ax - first; right = c.x + c.bw + COL; });
+  if (cols.length > 1) { const need = ax + hd.w - hd.ax + 12 - (cols[1].x + cols[1].body.ax); if (cols.length === 2 && need > 0) { cols[1].x += need; right += need; } }
+  const w = Math.max(ax + hd.w - hd.ax, right - COL), bh = Math.max(...cols.map(c => c.body.h));
+  const falls = cols.some(c => c.body.falls && !c.stop);
+  return {w, h: hd.h + top + bh + bottom, ax, falls, draw: (x, y) => {
+    let s = "";
+    const a = x + ax, y0 = y + hd.h, y1 = y0 + top, y2 = y1 + bh + bottom;
+    cols.forEach((c, i) => {
+      const cx = x + c.x + c.body.ax;
+      if (cols.length === 2 && i === 1 && hd.h) s += P([[a + hd.w - hd.ax, y + hd.h / 2], [cx, y + hd.h / 2], [cx, y1]], c.body.h > 0);
+      else s += P(i ? [[a, y0 + 8], [cx, y0 + 8], [cx, y1]] : [[a, y0], [a, y1]], c.body.h > 0);
+      s += T(cx + 5, y0 + 23, c.label, "lab");
+      if (c.body.falls && !c.stop) s += P(i ? [[cx, y1 + c.body.h], [cx, y2 - 6], [a, y2 - 6], [a, y2]] : [[cx, y1 + c.body.h], [cx, y2]]);
+      else if (c.stop) s += T(cx - 40, y1 + c.body.h + 13, "↓ 次の case に続く", "lab");
+      s += c.body.draw(x + c.x, y1);
+    });
+    return hd.draw(a - hd.ax, y) + s;
+  }};
+}
+function frame(l, title, body, color, falls, dash) {
+  const t = cut(title, 420), w = Math.max(body.w + 28, tw(t) + 24), ax = Math.max(body.ax + 14, Math.min(w / 2, 40)), h = body.h + 44;
+  return {w: Math.max(w, ax - body.ax + body.w + 14), h, ax, falls, draw: function (x, y) {
+    return `<rect x="${x}" y="${y}" width="${this.w}" height="${h}" rx="6" fill="${color}" fill-opacity=".07" stroke="${color}"${dash ? ' stroke-dasharray="5 4"' : ""}/>` + go(l, T(x + 10, y + 18, t)) + body.draw(x + ax - body.ax, y + 30);
+  }};
+}
+function node(n) {
+  if (n.t === "jump") {
+    const out = n.exit === "return" || n.exit === "throw";
+    return Object.assign(boxOf(wrap(`${n.l}  ${n.x}`, 340, 2).map(s => ({l: n.l, s})), out ? "#fdecea" : "#eceff2", out ? "#b3261e" : "#5c6570", 13), {falls: false});
+  }
+  let r;
+  if (n.t === "if") {
+    const t = {label: n.yes, body: seq(n.then)}, e = {label: n.no, body: seq(n.els)};
+    r = columns(head(n.l, `${n.l}  ${n.x}`), e.body.empty ? [e, t] : [t, e]);
+  } else if (n.t === "switch") {
+    const cols = n.branches.map(b => ({label: cut(b.x, 200), body: seq(b.body), stop: b.fall}));
+    if (!n.hasElse) cols.push({label: "（どれにも一致しない）", body: seq([])});
+    r = columns(head(n.l, `${n.l}  ${n.x}`), cols);
+  } else if (n.t === "loop") r = frame(n.l, `↻ ${n.l}  ${n.x}`, seq(n.body), "#1f64b8", n.falls);
+  else if (n.t === "try") {
+    r = frame(n.l, `${n.l}  try`, seq(n.body), "#1b7038", n.falls);
+    if (n.catches.length) {
+      const inner = seq(n.body);
+      const cols = [{label: "", body: Object.assign(frame(n.l, `${n.l}  try`, inner, "#1b7038", inner.falls))}].concat(n.catches.map(c => { const b = seq(c.body); return {label: "例外", body: frame(c.l, `${c.l}  ${c.x}`, b, "#b3261e", b.falls)}; }));
+      r = columns({w: 16, h: 0, ax: 8, draw: () => ""}, cols);
+    }
+    if (n.final) {
+      const a = r, b = frame(n.l, "finally（必ず通る）", seq(n.final), "#5c6570", n.falls), ax = Math.max(a.ax, b.ax);
+      r = {w: ax + Math.max(a.w - a.ax, b.w - b.ax), h: a.h + GAP + b.h, ax, falls: n.falls, draw: (x, y) => a.draw(x + ax - a.ax, y) + P([[x + ax, y + a.h], [x + ax, y + a.h + GAP]], true) + b.draw(x + ax - b.ax, y + a.h + GAP)};
+    }
+  } else r = frame(n.l, `${n.l}  ${n.x}`, seq(n.body), "#7a3e9d", n.falls, n.mode === "later");
+  r.falls = n.falls;
+  return r;
+}
+function renderFlow() {
+  const f = F(), start = boxOf([{l: f.line, s: "開始: " + cut(f.name, 260)}], "#e6effa", "#1f64b8", 13), body = seq(f.flow), end = boxOf([{l: f.endLine, s: "終わり"}], "#e6effa", "#1f64b8", 13);
+  const ax = Math.max(start.ax, body.ax), w = ax + Math.max(start.w - start.ax, body.w - body.ax) + 20;
+  let y = 4 + start.h, s = start.draw(ax - start.ax + 4, 4);
+  s += P([[ax + 4, y], [ax + 4, y + GAP]], true) + body.draw(ax - body.ax + 4, y + GAP);
+  y += GAP + body.h;
+  if (body.falls) { s += P([[ax + 4, y], [ax + 4, y + GAP]], true) + end.draw(ax - end.ax + 4, y + GAP); y += GAP + end.h; }
+  $("flow").innerHTML = `<p class="sub" style="margin:0 0 10px">枠や文を押すと、その行を選びます。赤い枠は関数（または渡した処理）を抜ける場所、点線の枠はあとで呼ばれる処理です。</p><svg role="img" aria-label="${esc(f.name)} のフローチャート" width="${Math.ceil(w)}" height="${Math.ceil(y + 10)}"><defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#7a828c"/></marker></defs>${s}</svg>`;
+}
+
+/* ---- 操作 ---- */
+function render(keep) {
+  const f = F(), file = DATA.files[f.file];
+  $("fname").textContent = full(f);
+  $("fmeta").innerHTML = `${esc(file.path)}:${f.line}　複雑度 ${f.complexity}・${f.lines} 行・ネスト ${f.nesting}・引数 ${f.params}${file.variants ? ` <span class="badge">${esc(file.variants)}</span>` : ""}`;
+  $("b-src").setAttribute("aria-pressed", mode === "src");
+  $("b-flow").setAttribute("aria-pressed", mode === "flow");
+  $("src").hidden = mode !== "src";
+  $("flow").hidden = mode !== "flow";
+  mode === "src" ? renderSource() : renderFlow();
+  renderPanel();
+  if (!keep) renderNav();
+}
+function openFn(i, l) {
+  cur = i; line = l || 0;
+  /* 最初は、代入のあるローカル変数のうち、よく出るものに色を付ける */
+  picked = F().variables.map((v, k) => [k, v]).filter(([, v]) => v.kind === "local" && v.occ.some(o => o[3] === "w" || o[3] === "u")).sort((a, b) => b[1].occ.length - a[1].occ.length).slice(0, 3).map(x => x[0]);
+  render();
+  $("view").scrollTo(0, 0);
+  if (l) show(l);
+}
+function show(l) {
+  const el = document.querySelector(mode === "src" ? `.r[data-l="${l}"]` : `#flow .go[data-go="${l}"]`);
+  if (!el) return;
+  const r = el.getBoundingClientRect(), v = $("view").getBoundingClientRect();
+  if (r.top < v.top + 40 || r.bottom > v.bottom - 40) el.scrollIntoView({block: "center", inline: "nearest"});
+}
+function select(l, toTab) {
+  line = l;
+  if (toTab) tab = "line";
+  render(true);
+  show(l);
+}
+function toggle(v) {
+  const p = picked.indexOf(v);
+  p >= 0 ? picked.splice(p, 1) : picked.push(v);
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-v],[data-go],[data-def],[data-fn],[data-tab],[data-l],#clear");
+  if (!t) return;
+  if (t.id === "clear") { picked = []; render(true); }
+  else if (t.dataset.v !== undefined) {
+    toggle(+t.dataset.v);
+    const row = t.closest(".r");
+    if (row) line = +row.dataset.l;
+    render(true);
+  }
+  else if (t.dataset.fn) openFn(+t.dataset.fn);
+  else if (t.dataset.def) {
+    const i = DATA.functions.findIndex(g => g.file === F().file && g.line === +t.dataset.def);
+    if (i >= 0) openFn(i); else t.textContent = `${t.dataset.def} 行目（この HTML には含まれていません）`;
+  }
+  else if (t.dataset.tab) { tab = t.dataset.tab; renderPanel(); }
+  else if (t.dataset.go) select(+t.dataset.go, !t.closest("aside"));
+  else if (t.dataset.l) select(+t.dataset.l, true);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.matches("a.l")) e.target.click();
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && mode === "src" && line && !e.target.matches("input")) {
+    const f = F(), l = line + (e.key === "ArrowDown" ? 1 : -1);
+    if (l >= f.startLine && l < f.startLine + f.source.length) { e.preventDefault(); select(l, true); }
+  }
+});
+$("q").addEventListener("input", renderNav);
+$("b-src").onclick = () => { mode = "src"; render(true); if (line) show(line); };
+$("b-flow").onclick = () => { mode = "flow"; render(true); if (line) show(line); };
+
+DATA.functions.forEach(f => {
+  f._occ = new Map(); f._ctx = new Map();
+  const add = (m, l, x) => m.has(l) ? m.get(l).push(x) : m.set(l, [x]);
+  f.variables.forEach((v, i) => v.occ.forEach(o => add(f._occ, o[0], {c: o[1], n: o[2], k: o[3], v: i})));
+  f.context.forEach(c => add(f._ctx, c.l, c));
+});
+document.title = DATA.meta.title + " — 関数の読解ガイド";
+$("title").textContent = "関数の読解ガイド: " + DATA.meta.title;
+$("meta").textContent = `関数 ${DATA.functions.length} 件・${DATA.meta.generated} 作成` + (DATA.meta.warnings.length ? "　注意: " + DATA.meta.warnings.join(" / ") : "");
+openFn(0);
+</script>
+</body>
+</html>
