@@ -225,6 +225,7 @@ def clean_source(src, kotlin=True):
 
     android_variants.strip_code と違い、リテラルを空白にしない（式の終わりを探すときに、
     文字列だけの式を見失わないため）。リテラルの中の改行も "_" にする（式の途中の改行として扱わない）。
+    Java でも、3 つの " で始まるテキストブロックを 1 つのリテラルとして扱う。
     """
     out = []
     i, n = 0, len(src)
@@ -232,50 +233,16 @@ def clean_source(src, kotlin=True):
         ch = src[i]
         nx = src[i + 1] if i + 1 < n else ""
         if ch == "/" and nx == "/":
-            j = src.find("\n", i)
-            j = n if j < 0 else j
+            j = av.skip_comment(src, i, kotlin)
             out.append(re.sub(r"[^\r]", " ", src[i:j]))
             i = j
         elif ch == "/" and nx == "*":
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if kotlin and src.startswith("/*", j):
-                    depth += 1
-                    j += 2
-                elif src.startswith("*/", j):
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
+            j = av.skip_comment(src, i, kotlin)
             out.append(re.sub(r"[^\r\n]", " ", src[i:j]))
             i = j
         elif ch == '"' or ch == "'":
-            raw = kotlin and src.startswith('"""', i)
-            delim = '"""' if raw else ch
-            j = i + len(delim)
-            depth = 0
-            while j < n:
-                if depth == 0 and src.startswith(delim, j):
-                    j += len(delim)
-                    break
-                c2 = src[j]
-                if c2 == "\\" and not raw:
-                    j += 2
-                    continue
-                if c2 == "\n" and not raw and depth == 0:
-                    break
-                if kotlin and ch == '"' and src.startswith("${", j) and depth == 0:
-                    depth = 1
-                    j += 2
-                    continue
-                if depth:
-                    if c2 == "{":
-                        depth += 1
-                    elif c2 == "}":
-                        depth -= 1
-                j += 1
-            j = min(j, n)
-            out.append(delim[0] + "_" * max(0, j - i - 2) + (delim[0] if j - i >= 2 else ""))
+            j = av.literal_end(src, i, kotlin)
+            out.append(ch + "_" * max(0, j - i - 2) + (ch if j - i >= 2 else ""))
             i = j
         elif ch == "`" and kotlin:
             j = src.find("`", i + 1)
@@ -704,6 +671,10 @@ def java_member(c, s, b, cls, stack):
 # ---------------------------------------------------------------------------
 # 書き換えの位置
 # ---------------------------------------------------------------------------
+CALLER_SEP = " <- "        # メッセージと呼び出し元の間
+JAVA_STACK_VAR = "addLogStack"   # Java で呼び出し元を取るときのローカル変数
+
+
 def log_literal(lang, message):
     """メッセージの文字列リテラル（"..."）。"""
     msg = message.replace("\\", "\\\\").replace('"', '\\"')
@@ -712,12 +683,22 @@ def log_literal(lang, message):
     return '"%s"' % msg
 
 
-def log_stmt(lang, message):
+def log_stmt(lang, message, caller=None):
+    """足すログの文（行末の目印を含む）。
+
+    caller: None（呼び出し元を出さない）/ "prop"（Kotlin で Timber.treeCount、Timber 5）/ "fun"（Timber.treeCount()、
+    Timber 4 の Kotlin と Java）。呼び出し元は、その関数のスタックトレースの 1 つ上のフレーム。Tree を植えていない
+    ときは取らない。書式（%s）を使うので、メッセージの % は %% にする。"""
+    if caller is None:
+        lit = log_literal(lang, message)
+        return ("Timber.v(%s) %s" if lang == "kotlin" else "Timber.v(%s); %s") % (lit, MARKER)
+    lit = log_literal(lang, message.replace("%", "%%") + CALLER_SEP + "%s")
     if lang == "kotlin":
-        msg = message.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
-        return 'Timber.v("%s") %s' % (msg, MARKER)
-    msg = message.replace("\\", "\\\\").replace('"', '\\"')
-    return 'Timber.v("%s"); %s' % (msg, MARKER)
+        count = "Timber.treeCount()" if caller == "fun" else "Timber.treeCount"
+        return "if (%s > 0) Timber.v(%s, Throwable().stackTrace.getOrNull(1)) %s" % (count, lit, MARKER)
+    v = JAVA_STACK_VAR
+    return ("if (Timber.treeCount() > 0) { StackTraceElement[] %s = new Throwable().getStackTrace(); "
+            "Timber.v(%s, %s.length > 1 ? %s[1] : null); } %s" % (v, lit, v, v, MARKER))
 
 
 def indent_unit(sf):
@@ -741,17 +722,19 @@ def body_indent(sf, c, open_pos, decl_indent, unit):
     return decl_indent + unit
 
 
+LOG_START_RE = re.compile(r"Timber\.v\(|if \(Timber\.treeCount\b")   # このツールが足す文の始まり
+
+
 def already_logged(sf, c, pos):
     """位置 pos（本体の "{" の直後など）の後ろの最初の文が、このツールのログか（コメントは飛ばす）。
 
-    ログなら、その文字列リテラルの (開始, 終わり)（直せない形なら None）。ログでなければ False。"""
+    ログなら、その文の (開始, 目印の終わり)。ログでなければ False。"""
     j = skip_ws(c, pos)
     e = sf.text.find("\n", j)
     line = sf.text[j:len(sf.text) if e < 0 else e]
-    if not (line.startswith("Timber.v(") and MARKER in line):
+    if not (LOG_START_RE.match(line) and MARKER in line):
         return False
-    m = re.match(r'Timber\.v\(("(?:[^"\\\n]|\\.)*")\)', line)
-    return (j + m.start(1), j + m.end(1)) if m else None
+    return (j, j + line.index(MARKER) + len(MARKER))
 
 
 def plan_block(sf, c, f, stmt, unit):
@@ -962,8 +945,9 @@ def excluded_reason(f, opts):
     return ""
 
 
-def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
-    """対象のファイル [(絶対パス, 相対パス, 言語, バリアントの説明)] と、対象外にした数・警告。"""
+def scan_files(root, includes, excludes, variant, include_tests, langs, remove, opts=None):
+    """対象のファイル [(絶対パス, 相対パス, 言語, バリアントの説明)] と、対象外にした数・警告・Timber のあるモジュール・
+    対象外にしたファイル [(相対パス, 言語, 理由の種類, 補足)]。"""
     excludes = list(excludes)
     modules = av.find_modules(root, excludes)
     index = av.SourceSetIndex(root, modules)
@@ -977,11 +961,20 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
     sel = [v[0] for v in variants].index(variant) if variant else None
     timber = None if remove else TimberDeps(root, modules, excludes)
     no_timber = Counter()   # Timber のないモジュール → ファイルの数
+    unknown_version = Counter()   # Timber のバージョンを読めないモジュール → Kotlin のファイルの数
+    opts = opts or {}
     out = []
     skipped = Counter()
+    skipped_files = []
+
+    def skip(kind, detail=""):
+        skipped[kind] += 1
+        if not remove:
+            skipped_files.append((rel, lang, kind, detail))
+
     for path, rel, lang, locs in files:
         if lang not in langs:
-            skipped["lang"] += 1
+            skip("lang")
             continue
         m = 0
         for loc in locs:
@@ -989,21 +982,21 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
         label = mask_label(m, all_mask, variants)
         if not remove:
             if not include_tests and any(loc.is_test for loc in locs):
-                skipped["test"] += 1
+                skip("test")
                 continue
             if not m:
-                skipped["outside"] += 1
+                skip("outside")
                 continue
             if sel is not None and not (m >> sel & 1):
-                skipped["variant"] += 1
+                skip("variant", label)
                 continue
             tm = 0
             for loc in locs:
                 tm |= timber.mask(loc, plans)
             tm &= m
             if not tm or (sel is not None and not (tm >> sel & 1)):
-                skipped["noTimber"] += 1
                 no_timber[locs[0].module] += 1
+                skip("noTimber", timber.names([locs[0].module]))
                 continue
             note = ""
             if tm != m:
@@ -1012,7 +1005,12 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
                 note = ("Timber の依存は %s のバリアントだけにあります（%s ではコンパイルできません）"
                         % (av.describe_variant_set(have, variants) or ", ".join(variants[i][0] for i in have),
                            av.describe_variant_set(lack, variants) or ", ".join(variants[i][0] for i in lack)))
-            label = (label, note)
+            caller = None
+            if not opts.get("no_caller"):
+                caller = "fun" if lang == "java" else timber.kotlin_style(locs[0].module)
+                if lang == "kotlin" and timber.version_unknown(locs[0].module):
+                    unknown_version[locs[0].module] += 1
+            label = (label, note, caller)
         out.append((path, rel, lang, label))
     if timber is not None:
         if no_timber:
@@ -1023,10 +1021,16 @@ def scan_files(root, includes, excludes, variant, include_tests, langs, remove):
             if src:
                 warnings.append("%s は %s の api から Timber を使えますが、%s の build.gradle に Timber の宣言がないため"
                                 "対象にしていません" % (timber.names([rel]), timber.names(src), timber.names([rel])))
+        if unknown_version:
+            warnings.append("Timber のバージョンを build.gradle・バージョンカタログから読めないモジュールがあります: %s。"
+                            "Kotlin の呼び出し元の判定は Timber 5 の書き方（Timber.treeCount）にしました。Timber 4 なら"
+                            "コンパイルできないので、--no-caller を付けるか、書き込んだ後に Timber.treeCount() に直してください"
+                            % timber.names(unknown_version))
         if not any(timber.sets.values()):
             warnings.append("Timber（com.jakewharton.timber:timber）を implementation / api で宣言しているモジュールが"
                             "見つかりません。依存に追加し、Application で Timber.plant(Timber.DebugTree()) を呼んでください")
-    return out, skipped, warnings, sorted(timber.names([r]) for r, v in timber.sets.items() if v) if timber else []
+    return (out, skipped, warnings, sorted(timber.names([r]) for r, v in timber.sets.items() if v) if timber else [],
+            skipped_files)
 
 
 TIMBER_GROUP, TIMBER_ARTIFACT = "com.jakewharton.timber", "timber"
@@ -1045,6 +1049,14 @@ class TimberDeps(object):
         self.sets = {}       # モジュールの相対ディレクトリ → {ソースセット名}
         self.api = set()     # Timber を api（compile）で公開しているモジュール
         self.texts = {}
+        self.majors = {}     # モジュールの相対ディレクトリ → {Timber のメジャーバージョン}
+        catalog_majors = set()
+        for cat in catalogs.values():
+            for key, coord in cat.libs.items():
+                if re.match(r"%s:%s(?::|$)" % (re.escape(TIMBER_GROUP), TIMBER_ARTIFACT), coord):
+                    vm = re.match(r"\s*(\d+)", cat.lib_versions.get(key, ""))
+                    if vm:
+                        catalog_majors.add(int(vm.group(1)))
         for rel in modules:
             path = av.build_file(root, rel)
             text = av.read_text(path)[0] if path else ""
@@ -1053,6 +1065,25 @@ class TimberDeps(object):
             self.sets[rel] = {ss for ss, kind in decl if kind in TIMBER_KINDS}
             if any(kind in ("api", "compile") for _, kind in decl):
                 self.api.add(rel)
+            if decl:
+                # 直接書いた座標・マップの書き方の版を読む。直接書いていなければ（カタログの参照）、カタログの版
+                body = av.strip_comments(text)
+                direct = re.findall(r"com\.jakewharton\.timber:timber\b(?::(\d*))?", body)
+                direct += re.findall(
+                    r"group\s*[:=]\s*[\"']com\.jakewharton\.timber[\"']\s*,\s*name\s*[:=]\s*[\"']timber[\"']"
+                    r"(?:\s*,\s*version\s*[:=]\s*[\"']?(\d*))?", body)
+                if direct:
+                    self.majors[rel] = {int(x) for x in direct if x}
+                else:
+                    self.majors[rel] = set(catalog_majors)
+
+    def version_unknown(self, rel):
+        return not self.majors.get(rel)
+
+    def kotlin_style(self, rel):
+        """Kotlin から Tree の数を読む書き方。Timber 4 だけなら "fun"（treeCount()）、それ以外は "prop"（treeCount）。"""
+        majors = self.majors.get(rel) or set()
+        return "fun" if majors and max(majors) < 5 else "prop"
 
     def names(self, rels):
         return ", ".join(sorted(av.module_label(self.modules, r) for r in rels))
@@ -1091,8 +1122,9 @@ class TimberDeps(object):
 
 
 def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
-    label, note = label if isinstance(label, tuple) else (label, "")
+    label, note, caller = label if isinstance(label, tuple) else (label, "", None)
     c = clean_source(sf.text, kotlin=lang == "kotlin")
+    sf.unbalanced = c.count("{") != c.count("}")
     base = os.path.splitext(os.path.basename(rel))[0]
     funcs = parse_kotlin(c, base) if lang == "kotlin" else parse_java(c, base)
     unit = indent_unit(sf)
@@ -1119,7 +1151,7 @@ def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
             continue
         token = "\x00%d\x00" % len(changes)
         text = "%s%s (%s:%s)" % (prefix, f.message, os.path.basename(rel), token)
-        stmt = log_stmt(lang, text)
+        stmt = log_stmt(lang, text, caller)
         if f.kind == "expr":
             edits, state, why = plan_expr(sf, c, f, stmt, unit)
         else:
@@ -1129,17 +1161,32 @@ def plan_file_add(sf, rel, lang, label, opts, prefix=DEFAULT_PREFIX):
                 # すでにあるログ: 行番号・関数名・接頭辞が今のものと違えば直す（同じなら、行が決まってから「すでにある」に戻す）
                 a, b = edits
                 ch["_old"] = sf.text[a:b]
-                edits = [(a, b, log_literal(lang, text))]
+                edits = [(a, b, stmt)]
                 state = "update"
             ch["reason"] = ""
         ch["state"], ch["reason"] = state, why or (note if state in ("add", "convert") else "")
-        ch["message"] = text
+        ch["message"] = text + (CALLER_SEP + "<呼び出し元>" if caller else "")
         if edits:
             ch["_tmpl"] = edits
     return changes, (imp or [])
 
 
-REMOVE_LINE_RE = re.compile(r"^[ \t]*Timber\.v\((\"(?:[^\"\\]|\\.)*\")\);?[ \t]*" + re.escape(MARKER) + r"[ \t]*\r?$")
+# 書き換えないファイルの理由（HTML の「書き換えないファイル・注意」のタブと JSON の skippedFiles）
+SKIP_REASONS = OrderedDict([
+    ("test", "テストのソースセットのファイルです（--include-tests で含めます）"),
+    ("outside", "どのビルドバリアントにも入らない場所のファイルです"),
+    ("variant", "--variant で指定したバリアントに入らないファイルです"),
+    ("noTimber", "Timber（implementation / api）を宣言していないモジュールのファイルです"),
+    ("lang", "--lang で対象外にした言語のファイルです"),
+    ("unreadable", "UTF-8 として読めないファイルです"),
+    ("noFunctions", "ログを足す候補の関数が見つかりませんでした（関数がない・本体のない宣言だけ・ローカル関数だけなど）"),
+    ("unbalanced", "{ と } の数が合わないため、関数を見落としている可能性があります（ログが足りなければ手で確認してください）"),
+])
+
+
+# 足したログの行（呼び出し元を付けた形を含む）。最初の文字列リテラルがメッセージ
+REMOVE_LINE_RE = re.compile(r"^[ \t]*(?:Timber\.v\(|if \(Timber\.treeCount\b)[^\"\n]*(\"(?:[^\"\\\n]|\\.)*\")[^\n]*"
+                            + re.escape(MARKER) + r"[ \t]*\r?$")
 REMOVE_IMPORT_RE = re.compile(r"^[ \t]*import[ \t]+timber\.log\.Timber;?[ \t]*" + re.escape(MARKER) + r"[ \t]*\r?$")
 
 
@@ -1171,6 +1218,8 @@ def plan_file_remove(sf, rel, lang, label):
             msg = json.loads(m.group(1).replace("\\$", "$"))
         except ValueError:
             msg = m.group(1)
+        if "treeCount" in text and msg.endswith(CALLER_SEP + "%s"):
+            msg = msg[:-len(CALLER_SEP + "%s")].replace("%%", "%")
         ch = OrderedDict([
             ("id", change_id(rel, k, msg)), ("state", "remove"), ("lang", lang), ("file", rel), ("line", k),
             ("name", msg), ("category", ""), ("private", False), ("variants", label), ("reason", ""),
@@ -1247,17 +1296,20 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
     """書き換えの計画を作る（ファイルには書き込まない）。"""
     t0 = time.time()
     opts = opts or {}
-    files, skipped, warnings, timber_modules = scan_files(project, includes, excludes, variant, include_tests, langs,
-                                                          remove)
+    files, skipped, warnings, timber_modules, skipped_files = scan_files(project, includes, excludes, variant,
+                                                                         include_tests, langs, remove, opts)
     changes = []
     sfs = {}
     imports = {}
     unreadable = 0
+    unbalanced = []
     for path, rel, lang, label in files:
         try:
             sf = SourceFile(path)
         except (OSError, UnicodeDecodeError):
             unreadable += 1
+            if not remove:
+                skipped_files.append((rel, lang, "unreadable", ""))
             continue
         if remove:
             if MARKER not in sf.text:
@@ -1265,6 +1317,11 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             chs, imp = plan_file_remove(sf, rel, lang, label)
         else:
             chs, imp = plan_file_add(sf, rel, lang, label, opts, prefix)
+            if sf.unbalanced:
+                unbalanced.append(rel)
+                skipped_files.append((rel, lang, "unbalanced", "%d 件の関数を見つけました" % len(chs) if chs else ""))
+            elif not chs:
+                skipped_files.append((rel, lang, "noFunctions", ""))
         if chs or imp:
             sfs[rel] = sf
             imports[rel] = imp
@@ -1282,6 +1339,11 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
             del ch[key]
             continue
         prev += spans
+    if unbalanced:
+        warnings.append("{ と } の数が合わず、関数を正しく見つけられていない可能性があるファイルがあります"
+                        "（ログが足りない場合は、手で確認してください）: %s%s"
+                        % (", ".join(unbalanced[:5]), " ほか %d ファイル" % (len(unbalanced) - 5)
+                           if len(unbalanced) > 5 else ""))
     if unreadable:
         warnings.append("UTF-8 として読めない %d 個のファイルは対象外にしました" % unreadable)
     select_ids = None
@@ -1316,7 +1378,10 @@ def build_plan(project, langs=LANGS, includes=(), excludes=(), variant=None, inc
         ("warnings", warnings),
         ("elapsed", 0),
     ])
-    plan = {"meta": meta, "changes": changes, "_files": sfs, "_imports": imports}
+    plan = {"meta": meta, "changes": changes, "_files": sfs, "_imports": imports,
+            "skippedFiles": [OrderedDict([("file", rel), ("lang", lang), ("kind", kind), ("reason", SKIP_REASONS[kind]),
+                                          ("detail", detail)])
+                             for rel, lang, kind, detail in sorted(skipped_files)]}
     meta["importFiles"] = sum(1 for rel in new_texts(plan, imports_only=True))
     meta["elapsed"] = round(time.time() - t0, 2)
     return plan
@@ -1383,7 +1448,8 @@ def make_patch(plan):
 def public_plan(plan):
     changes = [OrderedDict((k, v) for k, v in ch.items() if k != "edits") for ch in plan["changes"]]
     imports = sorted(rel for rel, imp in plan["_imports"].items() if imp)
-    return OrderedDict([("meta", plan["meta"]), ("changes", changes), ("importFiles", imports)])
+    return OrderedDict([("meta", plan["meta"]), ("changes", changes), ("importFiles", imports),
+                        ("skippedFiles", plan["skippedFiles"])])
 
 
 def write_html(plan, out_path, patch):
@@ -1502,6 +1568,8 @@ def main(argv=None):
     ap.add_argument("--include-composable", action="store_true", help="@Composable の関数にも足す")
     ap.add_argument("--include-object-methods", action="store_true", help="toString / equals / hashCode にも足す")
     ap.add_argument("--exclude-private", action="store_true", help="private の関数には足さない")
+    ap.add_argument("--no-caller", action="store_true",
+                    help="呼び出し元（スタックトレースの 1 つ上のフレーム）をメッセージに付けない")
     ap.add_argument("--prefix", default=DEFAULT_PREFIX,
                     help="メッセージの先頭に付ける文字列。Logcat でこのツールのログだけを絞り込むのに使う"
                          "（既定: \"%s\"。\"\" で付けない）" % DEFAULT_PREFIX)
@@ -1524,7 +1592,8 @@ def main(argv=None):
     if re.search(r"[\x00-\x1f\x7f\u2028\u2029]", args.prefix):
         return fail("--prefix に改行・制御文字は使えません")
     opts = {"constructors": args.include_constructors, "composable": args.include_composable,
-            "object_methods": args.include_object_methods, "exclude_private": args.exclude_private}
+            "object_methods": args.include_object_methods, "exclude_private": args.exclude_private,
+            "no_caller": args.no_caller}
     try:
         select = load_select(args.select) if args.select else None
         plan = build_plan(args.project, args.lang or LANGS, args.include, args.exclude, args.variant,

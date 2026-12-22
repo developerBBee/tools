@@ -29,11 +29,13 @@ Android プロジェクトのビルドバリアントとソースセットを扱
 | `test_kind(name)` / `is_test_source_set(name)` | テスト用のソースセットか（`test`・`androidTest`・`testFixtures` で始まり、続きが大文字のもの。`latest` はテストではない） |
 | `describe_variants(modules)` | `--list-variants` 用の行 |
 | `find_catalogs(root)` | バージョンカタログ `{アクセサー名: Catalog}`。`*.versions.toml` はファイル名（`gradle/libs.versions.toml` → `libs`）、settings の `versionCatalogs { create("deps") { from(files("…")) } }` はその名前 |
-| `parse_catalog(text)` / `Catalog` | `*.versions.toml` の `[libraries]`（`module = ` / `group` と `name` / `"g:a:v"`）と `[bundles]` |
+| `parse_catalog(text)` / `Catalog` | `*.versions.toml` の `[libraries]`（`module = ` / `group` と `name` / `"g:a:v"`）と `[bundles]`、`[versions]`。ライブラリのバージョンは `lib_versions`（`version.ref` は `[versions]` で解決。`version = { strictly / require / prefer / ref = … }` も読む） |
 | `declared_library(text, catalogs, group, artifact)` | build.gradle(.kts) の本文で、ライブラリを宣言している `{(ソースセット名, 設定の種類)}`（`implementation` → `("main", "implementation")`、`debugImplementation` → `("debug", "implementation")`）。直接の座標・Groovy の `group: …, name: …`・カタログの参照（`libs.x`・`libs.bundles.x`）を読み、コメントの中は数えない |
 | `project_dependencies(text)` | 依存している別のモジュール `[(":core", 設定の種類)]`（`project(":core")`。`projects.featureLogin` は `"~featureLogin"`） |
 | `dep_source_set(cfg)` / `dep_config_kind(cfg)` | 依存の設定名のソースセット（`testFreeImplementation` → `testFree`）と種類（`implementation` / `api` / `compileOnly` / `runtimeOnly` / `compile`） |
 | `build_file(root, rel)` | モジュールの `build.gradle(.kts)` のパス |
+| `strip_code(src, kotlin)` | コメントと文字列・文字リテラルを空白にした本文（位置と改行は保つ）。Kotlin の文字列テンプレート `${ }` の中のコード（名前）は残し、中の文字列・コメント・括弧は空白にする |
+| `skip_comment(src, i, kotlin)` / `literal_end(src, i, kotlin)` / `template_end(src, j, kotlin)` | コメント・文字列（`"` / `'` / 3 つの `"`）・テンプレート `${ }` の終わりの位置。テンプレートの中の入れ子の文字列・文字・コメントもたどる（`"${m["{"]}"` の `{` を括弧と数えない）。前処理を自分で書くツールも、文字列の終わりはこれで求める |
 
 ### 使い方（ツール側）
 

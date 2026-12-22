@@ -349,5 +349,24 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(len(json.load(f)["classes"]), len(scan()["classes"]))
 
 
+# 文字列テンプレートの ${ } の中に、{ } や " を含む文字列・文字・コメントがある本文（括弧の数がずれないこと）
+NESTED_TEMPLATE_SRC = (
+    'class A {\n'
+    '    val a = "${m["{"]}"\n'
+    '    val b = "${if (x) "}" else "{"} and ${"${y}"}"\n'
+    "    val c = \"${c == '{'}\"\n"
+    '    val e = """${"{"}"""\n'
+    '    val g = "${x /* { */}"\n'
+    '    fun f() {}\n'
+    '}\n'
+)
+
+
+class NestedTemplateTest(unittest.TestCase):
+    def test_tokenize(self):
+        out, _ = uf.tokenize(NESTED_TEMPLATE_SRC, True)
+        self.assertEqual(len(out), len(NESTED_TEMPLATE_SRC))
+        self.assertEqual((out.count("{"), out.count("}")), (2, 2))
+
 if __name__ == "__main__":
     unittest.main()

@@ -128,19 +128,8 @@ def tokenize(src, kotlin):
             out.append(_blank(src[i:j]))
             i = j
         elif c == '"':
-            raw = src.startswith('"""', i)
-            delim = '"""' if raw else '"'
-            j = i + len(delim)
-            while j < n:
-                if src.startswith(delim, j):
-                    break
-                if src[j] == "\\" and (not raw or not kotlin):
-                    j += 2
-                    continue
-                if src[j] == "\n" and not raw:
-                    break
-                j += 1
-            end = min(j + len(delim), n) if src.startswith(delim, j) else min(j, n)
+            # 文字列テンプレートの中の入れ子の文字列も飛ばして終わりを求める（共通モジュール）
+            end = av.literal_end(src, i, kotlin)
             out.append(_blank(src[i:end]))
             i = end
         elif c == "'":

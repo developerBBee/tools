@@ -306,5 +306,25 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(sum(1 for r in rows if r["name"] == "unused_string"), 2)
 
 
+# 文字列テンプレートの ${ } の中に、{ } や " を含む文字列・文字・コメントがある本文（括弧の数がずれないこと）
+NESTED_TEMPLATE_SRC = (
+    'class A {\n'
+    '    val a = "${m["{"]}"\n'
+    '    val b = "${if (x) "}" else "{"} and ${"${y}"}"\n'
+    "    val c = \"${c == '{'}\"\n"
+    '    val e = """${"{"}"""\n'
+    '    val g = "${x /* { */}"\n'
+    '    fun f() {}\n'
+    '}\n'
+)
+
+
+class NestedTemplateTest(unittest.TestCase):
+    def test_strip_code(self):
+        out, lits = ur.strip_code(NESTED_TEMPLATE_SRC, True)
+        self.assertEqual(len(out), len(NESTED_TEMPLATE_SRC))
+        self.assertEqual((out.count("{"), out.count("}")), (2, 2))
+        self.assertIn('${m["{"]}', lits)   # 文字列の中身（引用符を除く）
+
 if __name__ == "__main__":
     unittest.main()

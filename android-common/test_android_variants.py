@@ -264,6 +264,15 @@ class DependencyTest(unittest.TestCase):
         "[bundles]\nlogging = [\n    \"jakewharton-timber\",\n    \"junit\",\n]\n"
     )
 
+    def test_catalog_versions(self):
+        """カタログのライブラリのバージョン（version.ref・version・文字列の書き方・{ strictly / ref }）。"""
+        cat = av.parse_catalog(self.CATALOG)
+        self.assertEqual(cat.lib_versions, {"jakewharton.timber": "5.0.1", "timber.g": "5.0.1", "junit": "4.13.2"})
+        cat = av.parse_catalog('[versions]\na = { strictly = "4.7.1" }\n[libraries]\n'
+                               'x = { group = "g", name = "n", version = { ref = "a" } }\n'
+                               'y = { module = "g:y", version = { prefer = "2.0" } }\nz = { module = "g:z" }\n')
+        self.assertEqual(cat.lib_versions, {"x": "4.7.1", "y": "2.0"})
+
     def lib(self, text, catalogs=None):
         cats = {"libs": av.parse_catalog(self.CATALOG)} if catalogs is None else catalogs
         return sorted(av.declared_library(text, cats, "com.jakewharton.timber", "timber"))
@@ -325,6 +334,40 @@ class DependencyTest(unittest.TestCase):
         self.assertEqual(av.dep_config_kind("kapt"), None)
         self.assertEqual(av.dep_config_kind("debugCompileOnly"), "compileOnly")
 
+
+# 文字列テンプレートの ${ } の中に、{ } や " を含む文字列・文字・コメントがある本文（括弧の数がずれないこと）
+NESTED_TEMPLATE_SRC = (
+    'class A {\n'
+    '    val a = "${m["{"]}"\n'
+    '    val b = "${if (x) "}" else "{"} and ${"${y}"}"\n'
+    "    val c = \"${c == '{'}\"\n"
+    '    val e = """${"{"}"""\n'
+    '    val g = "${x /* { */}"\n'
+    '    fun f() {}\n'
+    '}\n'
+)
+
+
+class NestedTemplateTest(unittest.TestCase):
+    def test_literal_end(self):
+        src = NESTED_TEMPLATE_SRC
+        i = src.index('"${m[')
+        self.assertEqual(src[i:av.literal_end(src, i)], '"${m["{"]}"')
+        i = src.index('"""')
+        self.assertEqual(src[i:av.literal_end(src, i)], '"""${"{"}"""')
+        self.assertEqual(av.literal_end('x = "abc\nd', 4), 8)          # 閉じていなければ行末
+        self.assertEqual(av.literal_end('"""a""""', 0), 8)               # Kotlin の raw 文字列の後ろの "
+        self.assertEqual(av.literal_end(r'"""a\""""', 0, kotlin=False), 9)   # Java のテキストブロックの \"
+
+    def test_strip_code(self):
+        """括弧の数が合い、位置が変わらず、テンプレートの中の名前（m・x・y・c）は残る。"""
+        out = av.strip_code(NESTED_TEMPLATE_SRC)
+        self.assertEqual(len(out), len(NESTED_TEMPLATE_SRC))
+        self.assertEqual(out.count("{"), out.count("}"))
+        self.assertEqual(out.count("{"), 2)   # クラスと関数の本体だけ
+        line = out.split("\n")[1]
+        self.assertIn("m", line)
+        self.assertNotIn('"', out)
 
 if __name__ == "__main__":
     unittest.main()

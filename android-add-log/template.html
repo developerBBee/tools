@@ -72,6 +72,12 @@
   .diff .ln { color: var(--text2); display: inline-block; min-width: 4em; }
   .empty { color: var(--text2); padding: 20px; text-align: center; background: #fff; border: 1px solid var(--line);
            border-radius: 6px; }
+  #search { font: inherit; padding: 4px 8px; border: 1px solid #ccc; border-radius: 4px; width: 280px; }
+  .badge.tab { background: #fff; color: var(--text2); border: 1px solid #ccc; font-weight: 400; }
+  .badge.skip { background: var(--excluded); }
+  .skiprow { padding: 6px 10px; border-top: 1px solid #f1f1f1; display: flex; gap: 8px; align-items: baseline;
+             flex-wrap: wrap; }
+  .skiprow:first-of-type { border-top: 0; }
   input[type=checkbox] { width: 15px; height: 15px; margin: 2px 0 0; cursor: pointer; }
 </style>
 </head>
@@ -84,6 +90,8 @@
   <div id="tabs"></div>
 </header>
 <div id="bar">
+  <input id="search" type="search" placeholder="検索（ファイル名・クラス名.関数名・メッセージ）"
+         title="すべてのタブをまとめて探します（表示を絞るだけで、選択と保存には影響しません）">
   <span>選んだ変更: <span class="count" id="selCount">0</span> 件</span>
   <button id="selAll">表示中をすべて選ぶ</button>
   <button id="selNone">表示中の選択を外す</button>
@@ -100,7 +108,8 @@ const REMOVE = DATA.meta.mode === "remove";
 const IMPORT_FILES = new Set(DATA.importFiles);
 const state = {
   langs: new Set(DATA.meta.langs),   // 表示する言語（= CLI の --lang）
-  tab: "ok",                         // ok: 書き換えるもの / ng: 書き換えないもの
+  tab: "ok",                         // ok: 書き換えるもの / ng: 書き換えないもの / files: 書き換えないファイル
+  query: "",                         // 検索（表示を絞るだけ。入力中はすべてのタブから探す）
   selected: new Set(DATA.changes.filter(c => c.selected).map(c => c.id)),
 };
 
@@ -114,7 +123,20 @@ function el(tag, cls, text) {
 // 表示する変更。言語の絞り込みは CLI の --lang と同じ（テストで確かめている）
 function langVisible(c) { return state.langs.has(c.lang); }
 function tabVisible(c) { return (state.tab === "ok") === APPLICABLE.includes(c.state); }
-function visible() { return DATA.changes.filter(c => langVisible(c) && tabVisible(c)); }
+function matches(c) {
+  const q = state.query.trim().toLowerCase();
+  if (!q) return true;
+  return [c.file, c.name || "", c.message || "", c.reason || "", c.detail || ""].some(t => t.toLowerCase().includes(q));
+}
+function visible() {
+  if (state.query.trim()) return DATA.changes.filter(c => langVisible(c) && matches(c));
+  return state.tab === "files" ? [] : DATA.changes.filter(c => langVisible(c) && tabVisible(c));
+}
+function visibleSkipped() {
+  const all = (DATA.skippedFiles || []).filter(f => langVisible(f));
+  if (state.query.trim()) return all.filter(matches);
+  return state.tab === "files" ? all : [];
+}
 
 function header() {
   const m = DATA.meta;
@@ -128,6 +150,7 @@ function header() {
   if (m.options.composable) filt.push("--include-composable");
   if (m.options.object_methods) filt.push("--include-object-methods");
   if (m.options.exclude_private) filt.push("--exclude-private");
+  if (m.options.no_caller) filt.push("--no-caller");
   if (!REMOVE && m.prefix !== "[add-log] ") filt.push("--prefix " + JSON.stringify(m.prefix));
   if (m.select) filt.push("--select");
   document.getElementById("meta").textContent = m.project + " ／ 作成 " + m.generated + " ／ " + m.files + " ファイル"
@@ -164,12 +187,14 @@ function tabs() {
   const box = document.getElementById("tabs");
   box.textContent = "";
   const items = REMOVE ? [["ok", "消すもの"]]
-    : [["ok", "追加・修正するもの"], ["ng", "追加しないもの（すでにある・要確認・対象外）"]];
+    : [["ok", "追加・修正するもの"], ["ng", "追加しないもの（すでにある・要確認・対象外）"], ["files", "書き換えないファイル・注意"]];
+  const searching = !!state.query.trim();
   items.forEach(([id, label]) => {
-    const b = el("button", state.tab === id ? "on" : "", label);
-    const n = DATA.changes.filter(c => langVisible(c) && ((id === "ok") === APPLICABLE.includes(c.state))).length;
+    const b = el("button", state.tab === id && !searching ? "on" : "", label);
+    const n = id === "files" ? (DATA.skippedFiles || []).filter(f => langVisible(f)).length
+      : DATA.changes.filter(c => langVisible(c) && ((id === "ok") === APPLICABLE.includes(c.state))).length;
     b.appendChild(el("span", "n", String(n)));
-    b.onclick = () => { state.tab = id; render(); };
+    b.onclick = () => { state.tab = id; state.query = ""; document.getElementById("search").value = ""; render(); };
     box.appendChild(b);
   });
 }
@@ -189,7 +214,33 @@ function list() {
   const box = document.getElementById("list");
   box.textContent = "";
   const items = visible();
-  if (!items.length) { box.appendChild(el("div", "empty", "表示する変更はありません")); return; }
+  const skipped = visibleSkipped();
+  const searching = !!state.query.trim();
+  if (searching) {
+    box.appendChild(el("div", "dim", "「" + state.query.trim() + "」の検索結果: 関数 " + items.length + " 件・書き換えないファイル "
+      + skipped.length + " 件（すべてのタブから探しています）"));
+  }
+  if (!items.length && !skipped.length) {
+    box.appendChild(el("div", "empty", searching ? "見つかりません（言語の表示を切り替えていないかも確かめてください）"
+      : state.tab === "files" ? "書き換えないファイルはありません" : "表示する変更はありません"));
+    return;
+  }
+  if (skipped.length) {
+    const f = el("section", "file");
+    const fh = el("div", "fh");
+    fh.appendChild(el("span", "path", "書き換えないファイル・注意"));
+    fh.appendChild(el("span", "dim", skipped.length + " 件"));
+    f.appendChild(fh);
+    skipped.forEach(s => {
+      const row = el("div", "skiprow");
+      row.appendChild(el("span", "badge " + s.lang, L.langs[s.lang]));
+      row.appendChild(el("span", "path", s.file));
+      row.appendChild(el("span", "why", s.reason));
+      if (s.detail) row.appendChild(el("span", "dim", s.detail));
+      f.appendChild(row);
+    });
+    box.appendChild(f);
+  }
   const byFile = new Map();
   items.forEach(c => { if (!byFile.has(c.file)) byFile.set(c.file, []); byFile.get(c.file).push(c); });
   byFile.forEach((chs, file) => {
@@ -197,7 +248,7 @@ function list() {
     const fh = el("div", "fh");
     fh.appendChild(el("span", "path", file));
     fh.appendChild(el("span", "dim", chs.length + " 件"));
-    if (IMPORT_FILES.has(file) && state.tab === "ok") {
+    if (IMPORT_FILES.has(file) && (state.tab === "ok" || searching) && chs.some(c => APPLICABLE.includes(c.state))) {
       fh.appendChild(el("span", "tag", REMOVE ? "import timber.log.Timber も消す（ほかで使っていなければ）"
         : "import timber.log.Timber を足す"));
     }
@@ -214,6 +265,7 @@ function list() {
       const body = el("div");
       const head = el("div", "head");
       head.appendChild(el("span", "badge " + c.lang, L.langs[c.lang]));
+      if (searching && !REMOVE) head.appendChild(el("span", "badge tab", APPLICABLE.includes(c.state) ? "追加・修正する" : "追加しない"));
       if (c.state !== "add" && c.state !== "remove") head.appendChild(el("span", "badge " + c.state, L.states[c.state]));
       head.appendChild(el("span", "name", c.name));
       if (c.message && !REMOVE) head.appendChild(el("span", "dim", "\u201c" + c.message + "\u201d"));
@@ -264,6 +316,7 @@ document.getElementById("selAll").onclick = () => {
 };
 document.getElementById("selNone").onclick = () => { visible().forEach(c => state.selected.delete(c.id)); render(); };
 document.getElementById("save").onclick = save;
+document.getElementById("search").oninput = e => { state.query = e.target.value; render(); };
 document.getElementById("cmd").textContent = "保存した JSON を当てる: python3 add_log.py <プロジェクト>"
   + (REMOVE ? " --remove" : "") + " --select add-log-selection.json --apply";
 header();
