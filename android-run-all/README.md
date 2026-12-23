@@ -46,6 +46,7 @@ output/
       stale-tests/               … stale-tests.html, stale-tests.json, stale-tests.csv, run.log
       codestyle/                 … codestyle.html, codestyle.json, codestyle.csv, run.log
       hotspots/                  … hotspots.html, hotspots.json, hotspots.csv, coupling.csv, run.log
+      dev-speed/                 … dev-speed.html, dev-speed.json, dev-speed.csv, releases.csv, run.log
 ```
 
 各ツールのターミナル出力（サマリーやエラー）は、それぞれの `run.log` に保存します。
@@ -69,6 +70,7 @@ output/
 | `stale-tests` | `android-stale-tests/stale_tests.py` | |
 | `codestyle` | `android-codestyle/codestyle.py` | `.idea/codeStyles` がない場合はスキップします。ソースを走査しないので `--exclude` は渡しません |
 | `hotspots` | `android-hotspots/hotspots.py` | プロジェクトが git リポジトリの中にない場合はスキップします |
+| `dev-speed` | `android-dev-speed/dev_speed.py` | 同上。今チェックアウトしているブランチを集計します。変えるときは `--args 'dev-speed=--branch develop'`。バリアントは区別しません |
 
 `android-scaffold` と `placeholder-asset` は解析ツールではないため、実行しません。
 

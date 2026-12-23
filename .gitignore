@@ -11,6 +11,7 @@ ui-files.html
 mermaid-out/
 stale-tests.html
 hotspots.html
+dev-speed.html
 codestyle.html
 var-to-val.html
 visibility.html
