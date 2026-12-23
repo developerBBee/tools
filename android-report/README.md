@@ -87,6 +87,10 @@ python3 android-report/report.py output/MyApp/20261214-153012 --rules rules.json
 | `hardcoded.ui` | 画面に出る文字列の直書き | 中 |
 | `hardcoded.magic` | マジックナンバー | 低 |
 | `nonnull.nonnull` | NonNull にできる Nullable な型（「要確認」は載せない） | 低 |
+| `gson-models.null` | NonNull なのに null が入りうる Gson のクラス（「確実」だけ。「要確認」「アノテーションのみ」は載せない） | 中 |
+| `gson-models.shape` | Gson で作れない・注意が要る型（interface・`by lazy` など） | 中 |
+| `gson-models.noname` | 難読化で JSON の名前が変わる Gson のクラス | 中 |
+| `gson-models.default` | 既定値が使われない Gson のクラス | 低 |
 
 非推奨 API は、`android-deprecation-scan` のルールの重要度で既定の優先度を決めます。
 

@@ -191,6 +191,15 @@ class ValueTest(unittest.TestCase):
                 f.write("class A {\n  fun f() { \n")
             self.assertTrue(any("括弧の対応" in w for w in scan(d)["meta"]["warnings"]))
 
+    def test_model_through_wrapper(self):
+        """fromJson などを包んだ関数に渡しているクラスの、中のクラスもモデルとみなす。"""
+        got = scan_source('class Outer(val part: Part? = Part())\nclass Part(val name: String? = "n")\n'
+                          'class Plain(val title: String? = "t")\n'
+                          "class Conv(private val xml: GsonXml) {\n"
+                          "  fun <T> parse(s: String, c: Class<T>): T = xml.fromXml(s, c)\n}\n"
+                          "fun f(conv: Conv) { conv.parse(\"\", Outer::class.java); Outer(); Part(); Plain() }\n")
+        self.assertEqual((got["part"], got["name"], got["title"]), ("review", "review", "nonnull"))
+
 
 class ParserTest(unittest.TestCase):
     def test_nested_template_braces(self):

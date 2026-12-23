@@ -569,7 +569,7 @@ const DATA = /*__SCAN_DATA__*/null;
     if (t.id === "reset") {
       return setFilter(() => {
         st.sev = new Set(SEV); st.cat = st.mod = st.ss = st.kind = st.q = ""; st.rule = st.file = null;
-        st.vr = -1; st.showOut = false; $("fVar").value = "-1"; $("showOut").checked = false;
+        st.vr = -1; st.showOut = false; $("fVar").value = "-1"; $("showOut").checked = false; $("showOut").disabled = !outFiles;
         $("q").value = "";
       });
     }

@@ -1,0 +1,10 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.example.gm'
+    buildTypes { release { minifyEnabled true } }
+}
+dependencies {
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'com.squareup.retrofit2:converter-gson:2.11.0'
+    implementation 'com.stanfy:gson-xml-java:0.1.7'
+}

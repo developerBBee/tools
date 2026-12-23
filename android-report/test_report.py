@@ -256,11 +256,23 @@ class ReportTest(unittest.TestCase):
         # nonnull は、「NonNull にできる」だけを改善項目にする
         self.assertEqual(items["nonnull.nonnull"], run["data"]["nonnull"]["meta"]["counts"]["nonnull"])
         self.assertNotIn("nonnull.review", items)
+        self.assertIn("gson-models", run["data"])
         st = {s["id"]: s["count"] for s in run["data"]["stale-tests"]["meta"]["statuses"]}
         for status in ("broken", "suspect", "disabled"):
             self.assertEqual(items["stale-tests." + status], st[status])
         self.assertEqual(items["depgraph.cycles"], len(run["data"]["depgraph"]["cycles"]))
         return data
+
+    def test_gson_items(self):
+        """「確実」のクラスの注意だけを、注意の種類ごとに数える。"""
+        def row(status, flags, variants=""):
+            return {"status": status, "flags": flags, "file": "A.kt", "variants": variants}
+        d = {"findings": [row("confirmed", ["null", "default"]), row("confirmed", ["null", "jsonnull"]),
+                          row("review", ["null"]), row("annotated", ["noname"]), row("confirmed", ["shape"], "ビルド外")]}
+        self.assertEqual({it["id"]: it["count"] for it in report.items_gson(d)},
+                         {"gson-models.null": 2, "gson-models.shape": 0, "gson-models.noname": 0, "gson-models.default": 1})
+        metric = [m for m in report.collect_metrics({"data": {"gson-models": d}}) if m["key"] == "gsonNull"]
+        self.assertEqual(metric[0]["value"], 2)
 
     def test_consistency_with_tools(self):
         self.check_consistency(self.run1)
