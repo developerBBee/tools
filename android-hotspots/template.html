@@ -282,7 +282,7 @@ function initSide() {
   $("reset").addEventListener("click", () => {
     S.mod = ""; S.ss = "prod"; S.lang = ""; S.q = ""; S.vr = -1; S.showOut = false; applyRanks();
     $("fMod").value = ""; $("fSs").value = "prod"; $("fLang").value = ""; $("q").value = "";
-    $("fVar").value = "-1"; $("showOut").checked = false;
+    $("fVar").value = "-1"; $("showOut").checked = false; $("showOut").disabled = !outN;
     render();
   });
   $("csv").addEventListener("click", downloadCsv);

@@ -57,7 +57,7 @@ av.describe_variant_set([0, 3], plans)                # 「free × debug」の�
 | 種類 | ツール | `--variant` なし（既定） | `--variant` あり |
 |---|---|---|---|
 | 判定するツール（未使用・壊れている、などと言い切る） | unused-resources、stale-tests | すべてのバリアントをそれぞれ判定して合わせる。一部のバリアントだけで当てはまるものは、そのバリアントを示す | そのバリアントで判定し、ほかのバリアントの結果を添える（P3） |
-| 一覧にするツール（1 か所ずつの検出・計測） | deprecation-scan、code-metrics、hotspots、var-to-val、visibility、data-class | すべてのソースセットを解析し、各行にソースセットと「どのバリアントに入るか」を付ける。どのバリアントにも入らない場所は区別する。合計は二重に数えないか、二重に数えていることを明示する | そのバリアントに入るファイルだけに絞る |
+| 一覧にするツール（1 か所ずつの検出・計測） | deprecation-scan、code-metrics、hotspots、var-to-val、visibility、data-class、hardcoded、nonnull、gson-models | すべてのソースセットを解析し、各行にソースセットと「どのバリアントに入るか」を付ける。どのバリアントにも入らない場所は区別する。合計は二重に数えないか、二重に数えていることを明示する | そのバリアントに入るファイルだけに絞る |
 | 図にするツール | depgraph、ui-files、mermaid | ノードはソースセットごとに分けて残す（P6）。辺にはバリアントを付け、循環などの判定はバリアントごとに行う | そのバリアントのソースセットだけで描く（mermaid は常にこちら） |
 | 設定を読むツール | codestyle | 対象外 | 対象外 |
 

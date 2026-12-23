@@ -1,0 +1,4 @@
+<layout xmlns:android="http://schemas.android.com/apk/res/android">
+    <data><variable name="vm" type="com.example.nn.JavaTarget" /></data>
+    <EditText android:text="@={vm.twoWay}" android:onClick="@{() -> vm.onLayout(vm.prop)}" />
+</layout>

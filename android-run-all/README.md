@@ -14,7 +14,7 @@ open output/AndroidProject/20261214-153012/index.html   # macOS の場合
 ```
 
 ビルドフレーバーのあるプロジェクトでは、`--variant` を省略すると、解析するバリアントを一覧から選ぶように聞かれます（`mermaid` に渡します）。
-`code-metrics`・`deprecation-scan`・`var-to-val`・`visibility`・`data-class`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` は、`--variant` を明示したときだけそのバリアントを基準にし、省略したときはすべてのバリアントを合わせます。
+`code-metrics`・`deprecation-scan`・`var-to-val`・`visibility`・`data-class`・`hardcoded`・`nonnull`・`gson-models`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` は、`--variant` を明示したときだけそのバリアントを基準にし、省略したときはすべてのバリアントを合わせます。
 
 ```sh
 python3 android-run-all/run_all.py /path/to/AndroidProject --list-variants        # バリアントの一覧
@@ -36,6 +36,9 @@ output/
       var-to-val/                … var-to-val.html, var-to-val.json, var-to-val.csv, run.log
       visibility/                … visibility.html, visibility.json, visibility.csv, run.log
       data-class/                … data-class.html, data-class.json, data-class.csv, run.log
+      hardcoded/                 … hardcoded.html, hardcoded.json, hardcoded.csv, run.log
+      nonnull/                   … nonnull.html, nonnull.json, nonnull.csv, run.log
+      gson-models/               … gson-models.html, gson-models.json, gson-models.csv, run.log
       unused-resources/          … unused-resources.html, unused-resources.json, unused-resources.csv, run.log
       depgraph/                  … depgraph.html, depgraph.json, run.log
       ui-files/                  … ui-files.html, ui-files.json, ui-files.csv, run.log
@@ -56,6 +59,9 @@ output/
 | `var-to-val` | `android-var-to-val/var_to_val.py` | テスト用のソースセットの `var` は、既定で対象にしません（`--exclude-tests` は渡しません） |
 | `visibility` | `android-visibility/visibility.py` | テスト用のソースセットの宣言は、既定で対象にしません（`--exclude-tests` は渡しません）。internal の提案は `--args 'visibility=--suggest-internal'` で指定します |
 | `data-class` | `android-data-class/data_class.py` | テスト用のソースセットのクラスは、既定で対象にしません（`--exclude-tests` は渡しません）。候補にしないクラスは `--args 'data-class=--exclude-super BaseEntity'` などで足します |
+| `hardcoded` | `android-hardcoded/hardcoded.py` | テスト用のソースセットは、既定で対象にしません（`--exclude-tests` は渡しません）。独自の関数は `--args 'hardcoded=--ui-call showBanner:1'` などで足します |
+| `nonnull` | `android-nonnull/nonnull.py` | テスト用のソースセットの宣言は、既定で対象にしません（`--exclude-tests` は渡しません）。テストが null を渡すものは、検出から外します |
+| `gson-models` | `android-gson-models/gson_models.py` | テスト用のソースセットは、既定で対象にしません（`--exclude-tests` は渡しません）。自動で見つからないラッパーは `--args "gson-models=--gson-call クラス名.関数名"` で指定します |
 | `unused-resources` | `android-unused-resources/unused_resources.py` | |
 | `depgraph` | `android-depgraph/depgraph.py` | |
 | `ui-files` | `android-ui-files/ui_files.py` | |
@@ -83,6 +89,9 @@ run-all は解析だけを行い、対象のファイルは書き換えません
 - `var-to-val`: 前回の `var-to-val/var-to-val.json`
 - `visibility`: 前回の `visibility/visibility.json`
 - `data-class`: 前回の `data-class/data-class.json`
+- `hardcoded`: 前回の `hardcoded/hardcoded.json`
+- `nonnull`: 前回の `nonnull/nonnull.json`
+- `gson-models`: 前回の `gson-models/gson-models.json`
 
 | オプション | 説明 |
 |---|---|
@@ -92,7 +101,7 @@ run-all は解析だけを行い、対象のファイルは書き換えません
 | `--skip TOOL,...` | 実行しないツールをカンマ区切りで指定します |
 | `--exclude GLOB` | 除外するパスを、ルートからの相対パスの glob で指定します。`codestyle` 以外の全ツールに渡します。複数指定できます |
 | `--exclude-tests` | テスト用のソースセットを除外します。対応するツール（`code-metrics`・`deprecation-scan`・`hotspots`）にだけ渡します |
-| `--variant NAME` | 解析するビルドバリアント（例: `freeProdDebug`）。対応するツール（`mermaid`・`code-metrics`・`deprecation-scan`・`var-to-val`・`visibility`・`data-class`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots`）にだけ渡します。省略すると、対象プロジェクトの `build.gradle(.kts)` から見つけたバリアントを番号つきで表示し、選ばせます（Enter だけなら既定 = 最初の debug のバリアント）。選んだバリアントを渡すのは `mermaid` だけで、`code-metrics`・`deprecation-scan`・`var-to-val`・`visibility`・`data-class`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` はすべてのバリアントを合わせます |
+| `--variant NAME` | 解析するビルドバリアント（例: `freeProdDebug`）。対応するツール（`mermaid`・`code-metrics`・`deprecation-scan`・`var-to-val`・`visibility`・`data-class`・`hardcoded`・`nonnull`・`gson-models`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots`）にだけ渡します。省略すると、対象プロジェクトの `build.gradle(.kts)` から見つけたバリアントを番号つきで表示し、選ばせます（Enter だけなら既定 = 最初の debug のバリアント）。選んだバリアントを渡すのは `mermaid` だけで、`code-metrics`・`deprecation-scan`・`var-to-val`・`visibility`・`data-class`・`hardcoded`・`nonnull`・`gson-models`・`unused-resources`・`depgraph`・`ui-files`・`stale-tests`・`hotspots` はすべてのバリアントを合わせます |
 | `--list-variants` | 対象プロジェクトのバリアントをモジュールごとに表示して終了します |
 | `-y, --yes` | 確認せずに進めます。`--variant` を省略したときは、一覧から選ばずに既定のバリアントを使います |
 | `--title TITLE` | 各レポートに表示するタイトル（既定: 各ツールの既定 = ルートディレクトリ名） |
@@ -117,6 +126,9 @@ run-all は解析だけを行い、対象のファイルは書き換えません
   - `var-to-val`: 再代入は常にすべてのバリアントで探す。既定はすべての宣言を出し、一部のバリアントだけのファイルの宣言に印を付け、ビルド外の宣言は件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルの宣言だけを出す
   - `visibility`: 参照は常にすべてのバリアントで探す。既定はすべての宣言を出し、一部のバリアントだけのファイルの宣言に印を付け、ビルド外の宣言は件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルの宣言だけを出す
   - `data-class`: スーパークラスは常にすべてのバリアントでたどる。既定はすべてのクラスを出し、一部のバリアントだけのファイルのクラスに印を付け、ビルド外のクラスは件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルのクラスだけを出す
+  - `hardcoded`: 既定はすべての検出を出し、一部のバリアントだけのファイルの検出に印を付け、ビルド外の検出は件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルだけを対象にする
+  - `nonnull`: 入る値は常にすべてのバリアントで調べる。既定はすべての検出を出し、一部のバリアントだけのファイルの検出に印を付け、ビルド外の検出は件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルの検出だけを出す
+  - `gson-models`: 使っている箇所は常にすべてのバリアントで探す。既定はすべてのクラスを出し、一部のバリアントだけのクラスに印を付け、ビルド外のクラスは件数に含めず分けて示す。`--variant` を明示したときはそのバリアントに入るファイルのクラスだけを出す
   - `depgraph`: 既定はすべてのバリアントを合わせ、同じ名前のクラスをソースセットごとに分け、一部のバリアントだけのクラス・ビルド外のクラスに印を付ける。循環はバリアントごとに判定する。`--variant` を明示したときはそのバリアントのソースセットだけで作る
   - `ui-files`: 既定はすべてのバリアントを合わせ、一部のバリアントだけのもの・ビルド外のものに印を付ける。`--variant` を明示したときはそのバリアントに入るものだけで作る
   - `stale-tests`: 既定はすべてのバリアントでテストを判定して合わせ、一部のバリアントだけで当てはまる指摘・ビルド外のテストに印を付ける。`--variant` を明示したときはそのバリアントでコンパイルされるテストだけを判定する

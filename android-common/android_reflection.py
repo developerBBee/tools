@@ -7,8 +7,9 @@ android_reflection: ソースの文字列と ProGuard / R8 の設定から、リ
 - 手がかり（KINDS）
     string … 宣言の名前と同じ文字列リテラル（getDeclaredField("x")・ObjectAnimator の "x" など）
     class  … X::class・X.class で渡されているクラス
-    model  … JSON などのモデル（fromJson・TypeToken<…>・Retrofit の戻り値と @Body・@SerializedName）と、
-             そのプロパティの型・継承元のクラス
+    model  … JSON などのモデル（fromJson・fromXml・TypeToken<…>・Retrofit の戻り値と @Body・@SerializedName）と、
+             そのプロパティの型・継承元のクラス。fromJson などを包んだ独自の関数・クラス（ラッパー）は
+             WrapperFinder が見つけ、その呼び出し元で渡しているクラスもモデルにする
     keep   … ProGuard / R8 の -keep ルールに名前（パッケージ）が書かれたクラス
 """
 import fnmatch
@@ -44,8 +45,8 @@ KT_CLASS_REF_RE = re.compile(r"(%s)\s*::\s*class\b(?!(?:\s*\.\s*java\w*)?\s*\.\s
                              r"(?:simpleName|name|canonicalName|qualifiedName|getSimpleName|getName|getCanonicalName)\b)"
                              % DOTTED)
 JAVA_CLASS_REF_RE = re.compile(r"(%s)\s*\.\s*class\b(?!\s*\.\s*get(?:Simple|Canonical)?Name\b)" % DOTTED)
-MODEL_CALLS = ("fromJson", "getAdapter", "adapter", "readValue", "convertValue", "treeToValue", "parseObject",
-               "decodeFromString", "getParameterized", "newParameterizedType", "toObject", "toObjects")
+MODEL_CALLS = ("fromJson", "fromXml", "getAdapter", "adapter", "readValue", "convertValue", "treeToValue",
+               "parseObject", "decodeFromString", "getParameterized", "newParameterizedType", "toObject", "toObjects")
 MODEL_CALL_RE = re.compile(r"\b(%s)\s*(?=[<(])" % "|".join(MODEL_CALLS))
 MODEL_TYPE_RE = re.compile(r"\b(TypeToken|TypeReference)\s*(?=<)")
 RETROFIT_RE = re.compile(r"@(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|HTTP)\b")
@@ -188,6 +189,442 @@ class ClassInfo:
         self.serialized = False
 
 
+ARRAY_REF_RE = re.compile(r"\bArray\s*<([^()=;{}]*?)>\s*::\s*class\b")
+# クラス・型を受け取る引数の型
+CLASS_PARAM = r"(?:Class|KClass|Type|TypeToken|TypeReference|ParameterizedType|JavaType)"
+KT_PARAM_RE = re.compile(r"(?:@[\w.]+\s+|(?:vararg|noinline|crossinline|private|protected|internal|public|override|open|val|"
+                         r"var)\s+)*(%s)\s*:\s*(.*)" % ID, re.S)
+KT_CLASS_PARAM_RE = re.compile(r"(?:%s\s*\.\s*)*%s\b" % (ID, CLASS_PARAM))
+JAVA_CLASS_PARAM_RE = re.compile(r"\b%s\s*(?:<.*>)?\s+(%s)\s*\Z" % (CLASS_PARAM, ID), re.S)
+KT_FUN_RE = re.compile(r"\bfun\b\s*")
+KT_FUN_NAME_RE = re.compile(r"\s*(?:((?:%s\s*(?:<[^()=;{}]*>)?\s*\??\s*\.\s*)+))?(%s)\s*(?=\()" % (ID, ID))
+JAVA_FUN_RE = re.compile(r"(?<![.\w])(?!(?:if|for|while|switch|catch|synchronized|try|return|new)\b)(%s)\s*(?=\()" % ID)
+JAVA_BODY_RE = re.compile(r"\s*(?:throws\s+[\w.,\s]+)?\{")
+CALL_RE = re.compile(r"\b(%s)\s*(?=[<(])" % ID)
+CONTINUED_RE = re.compile(r"\s*(?:\?\.|\.|\?:|&&|\|\||[=+*/-]|(?:else|catch|finally|as)\b)")
+
+
+def class_ref_names(text, java):
+    """Foo::class・Foo.class・Array<Foo>::class の Foo。"""
+    names = set()
+    for r in (JAVA_CLASS_REF_RE if java else KT_CLASS_REF_RE).finditer(text):
+        names |= type_names(r.group(1))
+    if not java:
+        for r in ARRAY_REF_RE.finditer(text):
+            names |= type_names(r.group(1))
+    return names
+
+
+def receiver_start(code, pos):
+    """pos で終わる a.b(…).c の形の始まり。改行は、. の前にあるときだけまたぐ。"""
+    k = pos
+    while k > 0:
+        c = code[k - 1]
+        if c.isalnum() or c in "_.?!":
+            k -= 1
+        elif c == ")":
+            depth, j = 0, k
+            while j > 0:
+                j -= 1
+                depth += {")": 1, "(": -1}.get(code[j], 0)
+                if not depth:
+                    break
+            if depth:
+                return k
+            k = j
+        elif c.isspace() and code[k:k + 1] in (".", "?", "!"):
+            k -= 1
+        else:
+            return k
+    return k
+
+
+def split_args(text):
+    """引数の並びを、括弧の外のカンマで分ける。< は、直前が名前で閉じ括弧があるときだけ括弧とみなす。"""
+    out, depth, k, angle = [], 0, 0, []
+    for i, c in enumerate(text):
+        if angle and i == angle[-1]:
+            angle.pop()
+            depth -= 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "<" and re.search(r"[\w<]\Z", text[max(0, i - 1):i]):
+            end = close_of(text, i, 1000)
+            if end is not None:
+                angle.append(end)
+                depth += 1
+        elif c == "," and depth == 0:
+            out.append(text[k:i])
+            k = i + 1
+    out.append(text[k:])
+    return [a.strip() for a in out if a.strip()]
+
+
+def type_params(text):
+    """<T : Any, reified R> の中身から、型引数の名前。"""
+    out = []
+    for p in split_args(text):
+        m = re.match(r"(?:(?:reified|in|out)\s+)*(%s)" % ID, p)
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+class Wrapper:
+    """ラッパーかもしれない宣言。owner は関数を持つクラス（トップレベル・拡張関数・クラス自身は None）。"""
+    __slots__ = ("name", "owner", "src", "tparams", "classish", "lo", "hi", "start", "end", "ret", "reified")
+
+    def __init__(self, name, owner, src, start, end):
+        self.name, self.owner, self.src, self.start, self.end = name, owner, src, start, end
+        self.tparams, self.classish, self.ret, self.reified = [], [], "", False
+        self.lo, self.hi = 0, None    # 受け取れる引数の数（None は調べない）
+
+    @property
+    def label(self):
+        return "%s.%s" % (self.owner, self.name) if self.owner else self.name
+
+
+class WrapperFinder:
+    """fromJson などを包んだ独自の関数・クラスを見つけ、その呼び出し元で渡しているクラスを返す。
+
+    名前・引数の数・受け手の型で結び付ける。受け手の型が分からないときは、ラッパーの呼び出しとみなす。"""
+
+    def __init__(self, classes, is_framework):
+        self.classes, self.is_framework = classes, is_framework
+        self.sources = []       # (相対パス, 本文, Java か, [(始まり, 終わり, クラス名)])
+        self.cands = []
+        self.decls = set()      # 宣言の名前の位置（呼び出しではない）
+        self.var_types = {}     # (ソースの番号, 変数の名前) → 型の名前
+        self.ancestors = {}
+
+    def add(self, rel, code, java, heads):
+        src = len(self.sources)
+        self.sources.append((rel, code, java, [(h[0], h[3], h[1]) for h in heads]))
+        for start, name, stop, close, name_end in heads:
+            self.decls.add((src, name_end - len(name)))
+            if not re.search(r"<", code[name_end:stop]) and not re.search(r"\b%s\b" % CLASS_PARAM, code[name_end:stop]):
+                continue
+            w = Wrapper(name, None, src, name_end, close)
+            k = re.compile(r"\s*").match(code, name_end).end()
+            if code[k:k + 1] == "<":
+                end = close_of(code, k, 1000)
+                if end is not None:
+                    w.tparams = type_params(code[k + 1:end])
+                    k = end + 1
+            opened = None if java else re.compile(r"[^(){}:]*\(").match(code, k)
+            if opened and opened.end() <= stop:
+                end = close_of(code, opened.end() - 1)
+                if end is not None:
+                    self._params(w, code[opened.end():end], java)
+            if w.tparams or w.classish:
+                w.hi = None
+                self.cands.append(w)
+        names = {h[1] for h in heads}
+        if java:
+            if not re.search(r"\b%s\b" % CLASS_PARAM, code):
+                return
+            for m in JAVA_FUN_RE.finditer(code):
+                end = close_of(code, m.end())
+                body = JAVA_BODY_RE.match(code, end + 1) if end is not None else None
+                if not body:
+                    continue
+                self.decls.add((src, m.start(1)))
+                w = Wrapper(m.group(1), self._owner(src, m.start()), src, m.start(1), self._brace_end(code, body.end() - 1))
+                self._params(w, code[m.end() + 1:end], java)
+                if w.classish and m.group(1) not in names:
+                    self.cands.append(w)
+            return
+        for m in KT_FUN_RE.finditer(code):
+            k, tparams, head = m.end(), [], ""
+            if code[k:k + 1] == "<":
+                end = close_of(code, k, 1000)
+                if end is None:
+                    continue
+                head = code[k + 1:end]
+                tparams, k = type_params(head), end + 1
+            n = KT_FUN_NAME_RE.match(code, k)
+            if not n:
+                continue
+            self.decls.add((src, n.start(2)))
+            end = close_of(code, n.end())
+            if end is None or not (tparams or re.search(r"\b%s\b" % CLASS_PARAM, code[n.end():end])):
+                continue
+            w = Wrapper(n.group(2), None if n.group(1) else self._owner(src, m.start()), src, n.start(2), end)
+            w.tparams, w.reified = tparams, "reified" in head
+            self._params(w, code[n.end() + 1:end], java)
+            r = re.compile(r"\s*:\s*").match(code, end + 1)
+            k = end + 1
+            if r:
+                w.ret = take_type(code, r.end())
+                k = r.end() + len(w.ret)
+            b = re.compile(r"\s*(?:where\b[^={]*)?([={])").match(code, k)
+            if not b:
+                continue        # 本体のない宣言
+            w.end = self._brace_end(code, b.start(1)) if b.group(1) == "{" else self._expr_end(code, b.end())
+            self.cands.append(w)
+
+    def _owner(self, src, pos):
+        """pos を囲む、いちばん内側のクラス。"""
+        best = None
+        for a, b, name in self.sources[src][3]:
+            if a < pos < b:
+                best = name
+        return best
+
+    @staticmethod
+    def _params(w, text, java):
+        parts = split_args(text)
+        w.hi = len(parts)
+        for p in parts:
+            if java:
+                m = JAVA_CLASS_PARAM_RE.search(p)
+                w.lo += 1
+                if m:
+                    w.classish.append(m.group(1))
+                if "..." in p:
+                    w.hi = 999
+                continue
+            m = KT_PARAM_RE.match(p)
+            if not m:
+                continue
+            if "=" not in re.sub(r"[=!<>]=", "", m.group(2)) and not re.match(r"vararg\b", p):
+                w.lo += 1
+            if re.match(r"vararg\b", p):
+                w.hi = 999
+            if KT_CLASS_PARAM_RE.match(m.group(2)):
+                w.classish.append(m.group(1))
+
+    @staticmethod
+    def _brace_end(code, i):
+        depth = 0
+        for m in re.compile(r"[{}]").finditer(code, i):
+            depth += 1 if m.group(0) == "{" else -1
+            if not depth:
+                return m.end()
+        return len(code)
+
+    @staticmethod
+    def _expr_end(code, i):
+        """= のあとの式の終わり。"""
+        depth, seen = 0, False
+        for k in range(i, len(code)):
+            c = code[k]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if depth < 0:
+                    return k
+            elif c == "\n" and depth == 0 and seen and code[i:k].rstrip()[-1:] not in tuple(".=:+-*/&|,") and \
+                    not CONTINUED_RE.match(code, k):
+                return k
+            seen = seen or not c.isspace()
+        return len(code)
+
+    # -- 呼び出し ---------------------------------------------------------------
+    def _call(self, code, m):
+        """呼び出しの (型引数の文字列, 引数の文字列か None, 終わり)。呼び出しの形でなければ None。"""
+        i, targs, args = m.end(), "", None
+        if code[i] == "<":
+            end = close_of(code, i, 1000)
+            if end is None:
+                return None
+            targs, i = code[i + 1:end], re.compile(r"\s*").match(code, end + 1).end()
+        if code[i:i + 1] == "(":
+            end = close_of(code, i)
+            if end is None:
+                return None
+            args, i = code[i + 1:end], end + 1
+        return targs, args, i
+
+    def _related(self, a, b):
+        """クラス a と b が同じか、継承の関係にあるか。"""
+        def ups(n):
+            if n in self.ancestors:
+                return self.ancestors[n]
+            seen, stack = self.ancestors.setdefault(n, set()), [n]
+            while stack:
+                x = stack.pop()
+                if x not in seen:
+                    seen.add(x)
+                    stack.extend(self.classes[x].supers if x in self.classes else ())
+            return seen
+        ua, ub = ups(a), ups(b)
+        # 同じ interface を実装しただけの別のクラスは、受け手がその interface のときだけ結び付ける
+        return a in ub or b in ua
+
+    def _receiver_ok(self, w, src, pos):
+        """関数 w の呼び出しとみなせる受け手か。"""
+        if w.owner is None:
+            return True
+        rel, code, java, spans = self.sources[src]
+        before = code[receiver_start(code, pos):pos].rstrip()
+        if not before.endswith("."):
+            # 受け手がない: クラス（かその子）の中か、with / import でそのクラスの名前が出てくるファイル
+            inside = [n for a, b, n in spans if a < pos < b]
+            return any(self._related(w.owner, n) for n in inside) or self._mentions(src, w.owner)
+        before = before[:-1].rstrip().rstrip("?!").rstrip()
+        if before.endswith(")"):
+            depth, k = 0, len(before)
+            while k > 0:
+                k -= 1
+                depth += {")": 1, "(": -1}.get(before[k], 0)
+                if not depth:
+                    break
+            m = re.search(r"(%s)\s*(?:<[^<>()]*>)?\s*\Z" % ID, before[:k])
+            if m and m.group(1)[:1].isupper():      # Converter(gson).parse(…)
+                return self._related(w.owner, m.group(1))
+            return True
+        prefix, _dot, name = re.sub(r"[\s?!]", "", before).rpartition(".")
+        if not IDENT_RE.match(name):
+            return True
+        if name == "super" or name == "this":
+            return any(self._related(w.owner, n) for a, b, n in spans if a < pos < b)
+        if name[:1].isupper():
+            return name in ("INSTANCE", "Companion") or self._related(w.owner, name)
+        if prefix not in ("", "this"):
+            return True
+        types = self.var_types.get((src, name))
+        if types is None:
+            types = self.var_types[(src, name)] = self._var_types(code, name, java)
+        return not types or any(self._related(w.owner, t) for t in types)
+
+    def _mentions(self, src, name):
+        key = (src, None, name)
+        if key not in self.var_types:
+            self.var_types[key] = re.search(r"\b%s\b" % re.escape(name), self.sources[src][1]) is not None
+        return self.var_types[key]
+
+    def _var_types(self, code, name, java):
+        """同じファイルにある、変数 name の型（分からなければ空）。"""
+        types = set()
+        if java:
+            for d in re.finditer(r"\b(%s)\s*(?:<[^;(){}=]*>)?\s+%s\s*[=;,):]" % (ID, name), code):
+                types.add(d.group(1))
+            types -= {"return", "var", "new", "final"}
+        else:
+            for d in re.finditer(r"\b%s\s*:(?!:)\s*" % name, code):
+                types |= type_names(take_type(code, d.end()))
+            for d in re.finditer(r"\b%s\s*(?:=|by\s+lazy\s*(?:\([^()]*\)\s*)?\{)\s*(%s)\s*[(.]" % (name, ID), code):
+                if d.group(1)[:1].isupper():
+                    # Foo.create() の結果の型は分からない（全体を「分からない」にする）
+                    if code[d.end() - 1] == "(":
+                        types.add(d.group(1))
+                    else:
+                        return set()
+        return types
+
+    def _matches(self, w, src, pos, call):
+        targs, args, end = call
+        if w.hi is not None:
+            if args is None:
+                return False
+            n = len(split_args(args))
+            if re.match(r"\s*\{", self.sources[src][1][end:end + 20]) and n < w.hi:
+                n += 1                              # 後ろに置いたラムダ
+            if not w.lo <= n <= w.hi:
+                return False
+        return self._receiver_ok(w, src, pos)
+
+    # -- ラッパーを決める --------------------------------------------------------
+    def _wraps(self, w, calls, known):
+        """w の本体が、受け取った型を fromJson など（か、決まったラッパー）に渡しているか。"""
+        code = self.sources[w.src][1]
+        words = w.tparams + w.classish
+        own = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, words)))
+        for m, call in calls:
+            if m.group(1) in MODEL_CALLS or m.group(1) in ("TypeToken", "TypeReference"):
+                pass
+            elif not any(k is not w and self._matches(k, w.src, m.start(), call) for k in known.get(m.group(1), ())):
+                continue
+            text = "%s,%s" % (call[0], call[1] or "")
+            if own.search(text) or w.classish:
+                return True
+            if not w.tparams:
+                continue
+            tp = "|".join(map(re.escape, w.tparams))
+            # val c = T::class.java / Class<T> を返すプロパティを通して渡す形
+            if re.search(r"\b(?:%s)\s*::\s*class\b|\b%s\s*<[^;{}()]*\b(?:%s)\b" % (tp, CLASS_PARAM, tp),
+                         code[w.start:w.end]):
+                return True
+            # 型引数を省き、戻り値の型で決まる形
+            if w.reified and not call[0] and not KT_CLASS_REF_RE.search(text) and \
+                    re.search(r"\b(?:%s)\b" % tp, w.ret):
+                return True
+        return False
+
+    def find(self):
+        """[(クラス名の集合, 見出し, 場所)]"""
+        pending = []
+        for w in self.cands:
+            code = self.sources[w.src][1]
+            calls = []
+            for m in CALL_RE.finditer(code, w.start, w.end):
+                if (w.src, m.start(1)) not in self.decls:
+                    call = self._call(code, m)
+                    if call:
+                        calls.append((m, call))
+            pending.append((w, calls))
+        known, changed = {}, True
+        while changed:
+            changed, rest = False, []
+            for w, calls in pending:
+                if self._wraps(w, calls, known):
+                    known.setdefault(w.name, []).append(w)
+                    changed = True
+                else:
+                    rest.append((w, calls))
+            pending = rest
+        if not known:
+            return []
+        out = []
+        rx = re.compile(r"\b(%s)\s*(?=[<(])" % "|".join(sorted(map(re.escape, known))))
+        for src, (rel, code, java, _spans) in enumerate(self.sources):
+            line, at = 1, 0
+            for m in rx.finditer(code):
+                if (src, m.start(1)) in self.decls:
+                    continue
+                call = self._call(code, m)
+                hit = call and next((w for w in known[m.group(1)] if self._matches(w, src, m.start(), call)), None)
+                if not hit:
+                    continue
+                names = type_names(call[0])
+                names |= class_ref_names(call[1] or "", java)
+                if not names and hit.hi is not None and hit.tparams:
+                    names = self._expected(code, m.start(), java)
+                names = {n for n in names if n in self.classes and not self.is_framework(n)}
+                if names:
+                    line, at = line + code.count("\n", at, m.start()), m.start()
+                    out.append((names, "ラッパー %s に渡している" % hit.label, "%s:%d" % (rel, line)))
+        return out
+
+    @staticmethod
+    def _expected(code, pos, java):
+        """結果を入れる変数・戻り値の型（val x: Foo = read(s)）。"""
+        end = receiver_start(code, pos)
+        lo = max(0, end - 600)
+        before = code[lo:end]
+        m = re.search(r"\breturn\s*\Z", before)
+        if m:
+            found = None
+            for f in re.finditer(r"\)\s*:\s*", code[:lo + m.start()]):
+                t = take_type(code, f.end())
+                if code[f.end() + len(t):f.end() + len(t) + 1] == "{":
+                    found = t
+            return type_names(found) if found else set()
+        m = re.search(r"(?:\)|\b(%s))\s*(?::\s*([^=;{}()\n]+?))?\s*=\s*\Z" % ID, before)
+        if not m:
+            return set()
+        if m.group(2):
+            return type_names(m.group(2))
+        if m.group(1) and not java:     # 宣言済みの変数への代入
+            d = re.search(r"\b(?:val|var)\s+%s\s*:\s*" % re.escape(m.group(1)), code)
+            return type_names(take_type(code, d.end())) if d else set()
+        return set()
+
+
 class ReflectionIndex:
     """add_source・add_files で集めてから finish() を呼び、class_reasons・name_reasons で尋ねる。"""
 
@@ -202,6 +639,7 @@ class ReflectionIndex:
         self.keep_rules = []        # (場所, [クラスの指定])
         self.kept = {}
         self.warnings = []
+        self.wrappers = WrapperFinder(self.classes, self.is_framework)
 
     # -- 集める ----------------------------------------------------------------
     def add_source(self, rel, raw, java=False, test=False):
@@ -228,9 +666,10 @@ class ReflectionIndex:
                 name = re.split(r"[.$/]", value)[-1]
                 if name not in self.class_literals:
                     self.class_literals[name] = where(pos)
-        self._classes(code, java)
+        heads = self._classes(code, java)
         if test:
             return
+        self.wrappers.add(rel, code, java, heads)
         ref_re = JAVA_CLASS_REF_RE if java else KT_CLASS_REF_RE
         for m in ref_re.finditer(code):
             for name in type_names(m.group(1)):
@@ -253,8 +692,7 @@ class ReflectionIndex:
             if code[i:i + 1] == "(":
                 end = close_of(code, i)
                 if end is not None:
-                    for r in ref_re.finditer(code, i, end):
-                        names |= type_names(r.group(1))
+                    names |= class_ref_names(code[i:end], java)
             seed(names, "%s に渡している" % m.group(1), m.start())
         for m in MODEL_TYPE_RE.finditer(code):
             end = close_of(code, m.end(), 1000)
@@ -305,7 +743,8 @@ class ReflectionIndex:
         for m in CLASS_RE.finditer(code):
             heads.append((m.start(), m.end(), m.group(2)))
         if not heads:
-            return
+            return []
+        spans = []    # [(始まり, 名前, ヘッダーの終わり, 本体の終わり, 名前の終わり)]
         pairs, stack, children = {}, [], {}
         for m in re.finditer(r"[{}]", code):
             if m.group(0) == "{":
@@ -324,6 +763,7 @@ class ReflectionIndex:
                 opened.pop()
             info.fqs.add(pkg + "$".join([o[0] for o in opened] + [name]))
             body = ""
+            spans.append((start, name, stop, pairs.get(stop, len(code)) if brace else stop, end))
             if brace:
                 close = pairs.get(stop, len(code))
                 opened.append((name, close))
@@ -351,6 +791,7 @@ class ReflectionIndex:
                     stmt = re.sub(r"@[\w.]+(?:\s*\([^()]*\))?", " ", stmt).split("=")[0]
                     if "(" not in stmt:
                         info.types |= type_names(stmt)
+        return spans
 
     @staticmethod
     def _header_end(code, i, java):
@@ -471,6 +912,9 @@ class ReflectionIndex:
 
     # -- まとめる --------------------------------------------------------------
     def finish(self):
+        for names, label, where in self.wrappers.find():
+            for name in names:
+                self.seeds.setdefault(name, "%s（%s）" % (label, where))
         queue = []
         for name, info in sorted(self.classes.items()):
             if name in self.seeds:

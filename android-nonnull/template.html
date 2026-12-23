@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NonNull にできる Nullable</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --line: #e3e3e3;
+    --text: #191919; --text2: #666666; --accent: #2370cd;
+    --nonnull: #008a17; --review: #d96c00;
+    --up: #c62828; --down: #008a17; --hl: #fff1a8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+         color: var(--text); background: var(--page); overflow: hidden; }
+  aside { background: var(--surface); overflow-y: auto; flex: none; }
+  #side { width: 280px; border-right: 1px solid var(--line); padding: 12px 14px 24px; }
+  #detail { width: 380px; border-left: 1px solid var(--line); padding: 12px 14px 24px; display: none; }
+  #detail.open { display: block; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  h1 { font-size: 16px; margin: 0 0 2px; word-break: break-all; }
+  h2 { font-size: 12px; margin: 16px 0 6px; color: var(--text2); font-weight: 600; }
+  h3 { font-size: 14px; margin: 4px 0 8px; word-break: break-all; }
+  .meta { color: var(--text2); font-size: 12px; }
+  .hint { color: var(--text2); font-size: 11px; }
+  label { cursor: pointer; user-select: none; }
+  input[type=search], select { width: 100%; padding: 5px 7px; border: 1px solid #ccc; border-radius: 4px;
+       font: inherit; background: #fff; color: var(--text); }
+  button { font: inherit; padding: 4px 9px; border: 1px solid #ccc; border-radius: 4px; background: #fff;
+           cursor: pointer; color: var(--text); }
+  button:hover { background: #f1f1f1; }
+  button.small { padding: 1px 6px; font-size: 12px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  .chk { display: flex; gap: 6px; align-items: center; padding: 1px 0; }
+  .st { display: inline-block; text-align: center; font-size: 11px; font-weight: 600; color: #fff;
+        border-radius: 3px; padding: 0 6px; white-space: nowrap; }
+  .st.nonnull { background: var(--nonnull); } .st.review { background: var(--review); }
+
+  #top { padding: 12px 16px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+  #cards { display: flex; gap: 10px; flex-wrap: wrap; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; min-width: 130px; cursor: pointer;
+          user-select: none; background: #fff; border-top: 3px solid var(--text2); }
+  .card.off { opacity: .4; }
+  .card .num { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card .lbl { font-size: 12px; color: var(--text2); }
+  .card.nonnull { border-top-color: var(--nonnull); }
+  .card.review { border-top-color: var(--review); } .card.total { cursor: default; border-top-color: var(--text); }
+  .delta { font-size: 12px; margin-left: 4px; font-weight: 400; }
+  .delta.up { color: var(--up); } .delta.down { color: var(--down); } .delta.zero { color: var(--text2); }
+  #tabs { display: flex; gap: 2px; margin-top: 10px; }
+  #tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+                 padding: 6px 12px; color: var(--text2); }
+  #tabs button.on { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  #tabs .n { font-size: 11px; color: var(--text2); margin-left: 3px; font-weight: 400; }
+  #view { flex: 1; overflow: auto; padding: 12px 16px 40px; }
+
+  table.grid { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); font-size: 12px; }
+  table.grid th { position: sticky; top: -12px; background: var(--page); text-align: left; font-weight: 600;
+                  padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; cursor: pointer;
+                  user-select: none; z-index: 1; }
+  table.grid th:hover { background: #eee; }
+  table.grid th.nosort { cursor: default; } table.grid th.nosort:hover { background: var(--page); }
+  table.grid td { padding: 5px 8px; border-bottom: 1px solid #f1f1f1; vertical-align: top; }
+  table.grid tbody tr.clickable { cursor: pointer; }
+  table.grid tbody tr.clickable:hover { background: #f6f6f6; }
+  table.grid tbody tr.sel { background: #eaf1fb; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th.num { text-align: right; }
+  .mono, .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .path { word-break: break-all; }
+  table.grid td.path { min-width: 240px; }
+  .dim { color: var(--text2); }
+  .name { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .why { color: #8a5a00; font-size: 11px; }
+  .kv { display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; font-size: 12px; margin: 6px 0; }
+  .kv > div:nth-child(odd) { color: var(--text2); }
+  .kv > div { word-break: break-word; }
+  .bar { display: flex; height: 8px; border-radius: 2px; overflow: hidden; min-width: 80px; background: #f1f1f1; }
+  .bar i { display: block; height: 100%; }
+  code.src { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap;
+             word-break: break-all; }
+  code.src mark { background: var(--hl); color: inherit; border-radius: 2px; padding: 0 1px; }
+  pre.block { background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin: 6px 0;
+              white-space: pre-wrap; word-break: break-all; }
+  .more { text-align: center; margin: 12px 0; }
+  .empty { color: var(--text2); padding: 24px; text-align: center; background: #fff; border: 1px dashed var(--line);
+           border-radius: 6px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: rgba(25,25,25,.92);
+           color: #fff; padding: 6px 12px; border-radius: 4px; font-size: 12px; display: none; z-index: 10; }
+  .vtag { display: inline-block; font-size: 10px; line-height: 15px; padding: 0 5px; border-radius: 8px; margin-left: 6px;
+          background: #e0f2f1; color: #00695c; white-space: nowrap; vertical-align: 1px; font-family: system-ui, sans-serif; }
+  .vtag.out { background: #fff; color: var(--text2); border: 1px dashed #999; line-height: 13px; }
+  .warn { color: #8a5a00; font-size: 11px; margin-top: 6px; }
+  kbd { border: 1px solid #ccc; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 11px; background: #fff; }
+</style>
+</head>
+<body>
+<aside id="side">
+  <h1 id="title"></h1>
+  <div class="meta" id="meta"></div>
+
+  <h2>検索</h2>
+  <input type="search" id="q" placeholder="名前・パス・コード（/ で移動）">
+
+  <h2>種類</h2>
+  <select id="fKind"></select>
+  <h2>モジュール</h2>
+  <select id="fMod"></select>
+  <h2>ソースセット</h2>
+  <select id="fSs"></select>
+  <div id="varBox">
+    <h2>ビルドバリアント</h2>
+    <select id="fVar"></select>
+    <label class="chk" style="margin-top:6px"><input type="checkbox" id="showOut"> <span id="showOutLbl">ビルド外も表示</span></label>
+    <div class="hint">「ビルド外」は、どのバリアントにも入らない場所（登録されていない <code>src/old</code> など）の宣言です。件数・カードには、表示しているときだけ数えます。判定（入る値の確認）は、どれを選んでもすべてのバリアントで行います。</div>
+  </div>
+
+  <div class="row" style="margin-top:14px">
+    <button id="reset">絞り込みを解除</button>
+    <button id="csv">CSV</button>
+  </div>
+  <div class="hint">CSV は、現在の絞り込み結果を書き出します。</div>
+
+  <h2>凡例（判定）</h2>
+  <div class="hint" style="line-height:1.8">
+    <div><span class="st nonnull">NonNull にできる</span> このプロジェクトの中で入る値（初期値・代入・呼び出しの引数・return）が、すべて NonNull</div>
+    <div><span class="st review">要確認</span> 入る値はすべて NonNull だが、Gson などのデシリアライズ・リフレクションで null が入りうる、open・アノテーション・データベースのモデルなど、ツールだけでは言い切れないもの</div>
+  </div>
+  <h2>操作</h2>
+  <div class="hint" style="line-height:1.8">
+    <kbd>/</kbd> 検索欄へ移動 ・ <kbd>Esc</kbd> 詳細を閉じる<br>
+    行をクリックすると詳細を表示します。「パスをコピー」でエディタに貼り付けられる <code>path:line</code> をコピーします。<br>
+    宣言の行に <code>nonnull:ignore</code> と書いたコメントがあると、その宣言を除外します（README を参照）。
+  </div>
+</aside>
+
+<main>
+  <div id="top">
+    <div id="cards"></div>
+    <div id="tabs"></div>
+  </div>
+  <div id="view"></div>
+</main>
+
+<aside id="detail"></aside>
+<div id="toast"></div>
+
+<script>
+const DATA = /*__NONNULL_DATA__*/null;
+(function () {
+  "use strict";
+  const ST = DATA.statuses.map(s => s.id);
+  const ST_LABEL = Object.fromEntries(DATA.statuses.map(s => [s.id, s.label]));
+  const KIND_LABEL = Object.fromEntries(DATA.kinds.map(k => [k.id, k.label]));
+  const files = DATA.files, modules = DATA.modules;
+  const findings = DATA.findings.map((f, i) => Object.assign({ i }, f));
+  const base = DATA.baseline, cmp = DATA.compare || null;
+  const PAGE = 500;
+  const st = {
+    tab: "list", st: new Set(ST), kind: "", mod: "", ss: "", q: "", vr: -1, showOut: false,
+    file: null, sel: null, limit: PAGE,
+    sort: { list: ["status", 1], files: ["n", -1], modules: ["n", -1] },
+  };
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const badge = s => `<span class="st ${s}">${ST_LABEL[s]}</span>`;
+  const VARIANTS = DATA.meta.variants || [];
+  const isOut = fl => Array.isArray(fl.v) && fl.v.length === 0;
+  // バリアントの条件: すべて（-1）なら、ビルド外は「ビルド外も表示」のときだけ。1 つを選んだらそのバリアントに入るものだけ（--variant と同じ）
+  const inVariant = fl => st.vr < 0 ? (st.showOut || !isOut(fl)) : (fl.v === null || fl.v.includes(st.vr));
+  const vTag = fl => fl.vl ? `<span class="vtag${isOut(fl) ? " out" : ""}" title="このファイルが入るビルドバリアント">${esc(fl.vl)}</span>` : "";
+  // パスの比較は文字コード順（Python と同じ）
+  const cmpStr = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+
+  // ---- ヘッダ ---------------------------------------------------------------
+  const m = DATA.meta;
+  document.title = "NonNull にできる Nullable - " + m.title;
+  $("title").textContent = m.title;
+  $("meta").innerHTML = esc(m.generated) + " 生成<br>" +
+    `Kotlin ${m.scannedFiles.toLocaleString()} ファイル（値の探索: Kotlin ${m.kotlinFiles.toLocaleString()}・Java ${m.javaFiles.toLocaleString()}・レイアウト ${m.layoutFiles.toLocaleString()}）` +
+    (m.suppressed ? `<br>ignore コメントで除外: ${m.suppressed} 件` : "") +
+    (m.includeTests ? "<br>テスト用ソースセットも対象" : "<br>テスト用ソースセットは対象外（テストが null を渡すものは検出から外す）") +
+    (m.variant ? "<br>バリアント: " + esc(m.variant) + "（このバリアントに入るファイルだけ）" : "") +
+    (m.outsideFindings ? `<br>ビルド外: ${m.outsideFindings} 件（件数には含めない）` : "") +
+    (m.excludes && m.excludes.length ? "<br>除外: " + esc(m.excludes.join(", ")) : "") +
+    (base ? `<br>比較対象: ${esc(base.path)}（${esc(base.generated)}）` +
+      (cmp ? `<br>前回との差: 解消 ${cmp.resolved} 件 / 新規 ${cmp.added} 件` : "") : "") +
+    (m.warnings || []).concat(cmp ? cmp.notes : []).map(w => `<div class="warn">注意: ${esc(w)}</div>`).join("");
+  const outFiles = files.filter(isOut).length;
+  if (VARIANTS.length > 1 || outFiles) {
+    $("fVar").innerHTML = `<option value="-1">すべて（${VARIANTS.length}）</option>` +
+      VARIANTS.map((v, i) => `<option value="${i}">${esc(v)}</option>`).join("");
+    $("fVar").disabled = VARIANTS.length <= 1;
+    $("showOutLbl").textContent = `ビルド外も表示（${findings.filter(f => isOut(files[f.f])).length} 件）`;
+    $("showOut").disabled = !outFiles;
+  } else $("varBox").style.display = "none";
+
+  // ---- 絞り込み -------------------------------------------------------------
+  function match(f, skip) {
+    const fl = files[f.f];
+    if (skip !== "st" && !st.st.has(f.status)) return false;
+    if (skip !== "kind" && st.kind && f.kind !== st.kind) return false;
+    if (skip !== "mod" && st.mod !== "" && String(fl.m) !== st.mod) return false;
+    if (skip !== "ss" && st.ss !== "" && fl.s !== st.ss) return false;
+    if (skip !== "var" && !inVariant(fl)) return false;
+    if (skip !== "file" && st.file !== null && f.f !== st.file) return false;
+    if (st.q) {
+      const q = st.q;
+      if (!(f.name.toLowerCase().includes(q) || fl.p.toLowerCase().includes(q) || f.code.toLowerCase().includes(q) ||
+            (f.container || "").toLowerCase().includes(q))) return false;
+    }
+    return true;
+  }
+  const locationFiltered = () => st.kind || st.mod !== "" || st.ss !== "" || st.file !== null || st.q || st.vr >= 0 || st.showOut;
+
+  function fillSelect(el, items, key, valOf) {
+    const c = new Map();
+    for (const f of findings) if (match(f, key)) { const v = valOf(f); c.set(v, (c.get(v) || 0) + 1); }
+    const cur = el.value;
+    el.innerHTML = `<option value="">すべて</option>` +
+      items.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}（${c.get(v) || 0}）</option>`).join("");
+    el.value = cur;
+  }
+  const ssList = [...new Set(files.map(f => f.s))].sort((a, b) => a === "main" ? -1 : b === "main" ? 1 : cmpStr(a, b));
+  function refreshSelects() {
+    fillSelect($("fKind"), DATA.kinds.map(k => [k.id, k.label]), "kind", f => f.kind);
+    fillSelect($("fMod"), modules.map((mm, i) => [String(i), mm]), "mod", f => String(files[f.f].m));
+    fillSelect($("fSs"), ssList.map(s => [s, s]), "ss", f => files[f.f].s);
+  }
+
+  // ---- 描画 -----------------------------------------------------------------
+  function render() {
+    const cur = findings.filter(f => match(f));
+    renderCards();
+    refreshSelects();
+    renderTabs(cur);
+    const v = $("view");
+    if (st.tab === "list") v.innerHTML = listView(cur);
+    else if (st.tab === "files") v.innerHTML = filesView(cur);
+    else v.innerHTML = modulesView(cur);
+    renderDetail();
+  }
+
+  function deltaHtml(d) {
+    const cls = d > 0 ? "up" : d < 0 ? "down" : "zero";
+    return `<span class="delta ${cls}">${d > 0 ? "+" + d : d < 0 ? "−" + (-d) : "±0"}</span>`;
+  }
+
+  function renderCards() {
+    const by = Object.fromEntries(ST.map(s => [s, 0]));
+    for (const f of findings) if (match(f, "st")) by[f.status]++;
+    const showDelta = base && !locationFiltered();
+    let total = 0, baseTotal = 0;
+    const html = ST.map(s => {
+      const b = base ? (base.counts[s] || 0) : 0;
+      if (st.st.has(s)) { total += by[s]; baseTotal += b; }
+      return `<div class="card ${s}${st.st.has(s) ? "" : " off"}" data-st="${s}" title="クリックで表示を切り替え">
+        <div class="lbl">${ST_LABEL[s]}</div>
+        <div class="num">${by[s].toLocaleString()}${showDelta ? deltaHtml(by[s] - b) : ""}</div></div>`;
+    }).join("");
+    $("cards").innerHTML = html + `<div class="card total"><div class="lbl">表示中の合計${st.vr >= 0 ? "（" + esc(VARIANTS[st.vr]) + "）" : st.showOut ? "（ビルド外を含む）" : ""}</div>
+      <div class="num">${total.toLocaleString()}${showDelta ? deltaHtml(total - baseTotal) : ""}</div></div>`;
+  }
+
+  function renderTabs(cur) {
+    const tabs = [["list", "一覧", cur.length], ["files", "ファイル別", new Set(cur.map(f => f.f)).size],
+                  ["modules", "モジュール別", new Set(cur.map(f => files[f.f].m)).size]];
+    $("tabs").innerHTML = tabs.map(([id, t, n]) => `<button data-tab="${id}" class="${st.tab === id ? "on" : ""}">${t}<span class="n">${n.toLocaleString()}</span></button>`).join("") +
+      (st.file !== null ? `<span class="hint" style="align-self:center;margin-left:12px">ファイル: ${esc(files[st.file].p)} <button class="small" data-clearfile="1">解除</button></span>` : "");
+  }
+
+  function sortHead(view, cols) {
+    const [key, dir] = st.sort[view];
+    return "<tr>" + cols.map(([k, t, cls]) => {
+      if (!k) return `<th class="nosort ${cls || ""}">${t}</th>`;
+      const arrow = key === k ? (dir > 0 ? " ▲" : " ▼") : "";
+      return `<th data-sort="${view}:${k}" class="${cls || ""}">${t}${arrow}</th>`;
+    }).join("") + "</tr>";
+  }
+  function sorter(view, getters) {
+    const [key, dir] = st.sort[view];
+    const g = getters[key];
+    return (a, b) => {
+      const x = g(a), y = g(b);
+      const c = typeof x === "string" ? cmpStr(x, y) : x - y;
+      return c * dir || getters.tie(a, b);
+    };
+  }
+  const locTie = (a, b) => cmpStr(files[a.f].p, files[b.f].p) || a.line - b.line || a.i - b.i;
+
+  // Nullable の型（String? など）をハイライトする
+  function codeHtml(f) {
+    const c = f.code;
+    if (!f.mark) return esc(c);
+    const [at, len] = f.mark;
+    return esc(c.slice(0, at)) + "<mark>" + esc(c.slice(at, at + len)) + "</mark>" + esc(c.slice(at + len));
+  }
+
+  function listView(cur) {
+    if (!cur.length) return '<div class="empty">該当する宣言はありません。</div>';
+    const list = cur.slice().sort(sorter("list", {
+      status: f => ST.indexOf(f.status), kind: f => KIND_LABEL[f.kind], name: f => f.name,
+      path: f => files[f.f].p, tie: locTie,
+    }));
+    const cols = [["status", "判定"], ["kind", "種類"], ["name", "名前"], ["path", "場所"], [null, "コード"]];
+    const rows = list.slice(0, st.limit).map(f => {
+      const fl = files[f.f];
+      return `<tr class="clickable${st.sel === f.i ? " sel" : ""}" data-hit="${f.i}">
+        <td>${badge(f.status)}</td>
+        <td class="dim" style="white-space:nowrap">${esc(KIND_LABEL[f.kind])}${f.vis && f.vis !== "public" ? " · " + esc(f.vis) : ""}</td>
+        <td><span class="name">${esc(f.name)}</span>${f.container ? `<div class="dim mono" style="font-size:11px">${esc(f.container)}</div>` : ""}
+          ${f.status === "review" ? `<div class="why">${esc(f.reasons.join(" / "))}</div>` : ""}</td>
+        <td class="path">${esc(fl.p)}:${f.line}${vTag(fl)}</td>
+        <td style="min-width:300px"><code class="src">${codeHtml(f)}</code></td></tr>`;
+    }).join("");
+    return `<table class="grid"><thead>${sortHead("list", cols)}</thead><tbody>${rows}</tbody></table>` + moreBtn(list.length);
+  }
+
+  function aggregate(cur, keyOf) {
+    const map = new Map();
+    for (const f of cur) {
+      const k = keyOf(f);
+      let a = map.get(k);
+      if (!a) { a = { k, n: 0, nonnull: 0, review: 0, files: new Set() }; map.set(k, a); }
+      a[f.status]++; a.n++; a.files.add(f.f);
+    }
+    return [...map.values()];
+  }
+  function bar(a, max) {
+    return `<div class="bar">${ST.map(s => a[s] ? `<i style="width:${(a[s] / max * 100).toFixed(2)}%;background:var(--${s})"></i>` : "").join("")}</div>`;
+  }
+  const stCols = () => ST.map(s => [s, ST_LABEL[s], "num"]);
+
+  function filesView(cur) {
+    if (!cur.length) return '<div class="empty">該当する宣言はありません。</div>';
+    const list = aggregate(cur, f => f.f);
+    list.sort(sorter("files", {
+      path: a => files[a.k].p, mod: a => modules[files[a.k].m], n: a => a.n,
+      nonnull: a => a.nonnull, review: a => a.review, tie: (a, b) => cmpStr(files[a.k].p, files[b.k].p),
+    }));
+    const max = Math.max(...list.map(a => a.n));
+    const cols = [["path", "ファイル"], ["mod", "モジュール"], ...stCols(), ["n", "合計", "num"], [null, "内訳"]];
+    const rows = list.slice(0, st.limit).map(a => {
+      const fl = files[a.k];
+      return `<tr class="clickable" data-file="${a.k}"><td class="path">${esc(fl.p)}${vTag(fl)}</td><td class="dim">${esc(modules[fl.m])}</td>
+        ${ST.map(s => `<td class="num">${a[s] || ""}</td>`).join("")}<td class="num">${a.n}</td><td style="width:140px">${bar(a, max)}</td></tr>`;
+    }).join("");
+    return `<div class="hint" style="margin-bottom:8px">クリックすると、そのファイルの一覧を表示します。</div>
+      <table class="grid"><thead>${sortHead("files", cols)}</thead><tbody>${rows}</tbody></table>` + moreBtn(list.length);
+  }
+
+  function modulesView(cur) {
+    if (!cur.length) return '<div class="empty">該当する宣言はありません。</div>';
+    const list = aggregate(cur, f => files[f.f].m);
+    list.sort(sorter("modules", {
+      mod: a => modules[a.k], n: a => a.n, nf: a => a.files.size,
+      nonnull: a => a.nonnull, review: a => a.review, tie: (a, b) => a.k - b.k,
+    }));
+    const max = Math.max(...list.map(a => a.n));
+    const cols = [["mod", "モジュール"], ...stCols(), ["n", "合計", "num"], ["nf", "ファイル", "num"], [null, "内訳"]];
+    const rows = list.map(a => `<tr class="clickable" data-mod="${a.k}"><td class="path">${esc(modules[a.k])}</td>
+      ${ST.map(s => `<td class="num">${a[s] || ""}</td>`).join("")}<td class="num">${a.n}</td>
+      <td class="num">${a.files.size}</td><td style="width:180px">${bar(a, max)}</td></tr>`).join("");
+    return `<div class="hint" style="margin-bottom:8px">クリックすると、そのモジュールで絞り込みます。</div>
+      <table class="grid"><thead>${sortHead("modules", cols)}</thead><tbody>${rows}</tbody></table>`;
+  }
+
+  function moreBtn(total) {
+    if (total <= st.limit) return "";
+    return `<div class="more"><span class="dim">${st.limit.toLocaleString()} / ${total.toLocaleString()} 件を表示中</span>
+      <button data-more="1">さらに ${PAGE} 件</button> <button data-more="all">すべて表示</button></div>`;
+  }
+
+  function howTo(f) {
+    if (f.status === "review") return "理由を確かめてから、型の ? を外します。JSON などのデシリアライズで null が入りうるものは、Nullable のままにするか、受け取ったところで null を確かめます。";
+    const extra = f.kind === "return" ? "呼び出し元の" : "使っているところの";
+    return `型の ? を外します。${extra} ?. や ?:、null との比較のうち、不要になったものも消せます（コンパイラが警告します）。`;
+  }
+
+  function renderDetail() {
+    const d = $("detail");
+    if (st.sel === null) { d.classList.remove("open"); d.innerHTML = ""; return; }
+    const f = findings[st.sel], fl = files[f.f];
+    const loc = `${fl.p}:${f.line}`;
+    d.classList.add("open");
+    d.innerHTML = `<div class="row" style="justify-content:space-between"><span>${badge(f.status)} <span class="dim">${esc(KIND_LABEL[f.kind])}</span></span>
+        <button class="small" id="closeDetail" title="Esc">閉じる</button></div>
+      <h3 class="mono">${esc(f.name)}</h3>
+      <div class="path">${esc(loc)}</div>
+      <div class="row"><button class="small" data-copy="${esc(loc)}">パスをコピー</button>
+        <button class="small" data-onlyfile="${f.f}">このファイルだけ表示</button></div>
+      <pre class="block"><code class="src">${codeHtml(f)}</code></pre>
+      <div class="kv"><div>判定</div><div>${esc(ST_LABEL[f.status])}</div>
+        <div>種類</div><div>${esc(KIND_LABEL[f.kind])}</div>
+        <div>型</div><div class="mono">${esc(f.type)}</div>
+        ${f.vis ? `<div>可視性</div><div>${esc(f.vis)}</div>` : ""}
+        <div>宣言の場所</div><div class="mono">${esc(f.container || "（トップレベル）")}</div>
+        <div>モジュール</div><div>${esc(modules[fl.m])}</div>
+        <div>ソースセット</div><div>${esc(fl.s || "—")}</div>
+        <div>バリアント</div><div>${fl.v === null ? "すべて" : esc(fl.vl)}${isOut(fl) ? "（どのバリアントにも入らない場所。件数には含めない）" : ""}</div>
+        ${f.reasons.length ? `<div>理由・補足</div><div>${f.reasons.map(esc).join("<br>")}</div>` : ""}</div>
+      <h2>直し方</h2><div class="hint" style="font-size:12px;color:var(--text)">${esc(howTo(f))}</div>
+      <h2>除外する場合</h2>
+      <div class="hint">意図して Nullable にしているものは、宣言の行に次のコメントを書くと除外できます。</div>
+      <pre class="block">// nonnull:ignore</pre>`;
+  }
+
+  // ---- CSV ------------------------------------------------------------------
+  function downloadCsv() {
+    const cur = findings.filter(f => match(f));
+    const q = v => { const s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const head = ["status", "kind", "name", "visibility", "module", "sourceSet", "file", "line", "container", "code", "reasons", "variants", "type"];
+    const lines = [head.join(",")];
+    for (const f of cur) {
+      const fl = files[f.f];
+      lines.push([ST_LABEL[f.status], KIND_LABEL[f.kind], f.name, f.vis, modules[fl.m], fl.s, fl.p, f.line, f.container, f.code, f.reasons.join(" / "), fl.vl || "", f.type].map(q).join(","));
+    }
+    const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "nonnull-" + m.title.replace(/[^\w.-]+/g, "_") + ".csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(`${cur.length} 件を CSV に書き出しました`);
+  }
+
+  // ---- その他 ---------------------------------------------------------------
+  let toastTimer = null;
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg; t.style.display = "block";
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.style.display = "none"; }, 1600);
+  }
+  function copy(text) {
+    const done = () => toast("コピーしました: " + text);
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+    function fallback() {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { toast("コピーできませんでした"); }
+      ta.remove();
+    }
+  }
+  function setFilter(fn, tab) {
+    fn(); st.limit = PAGE;
+    if (tab) { st.tab = tab; $("view").scrollTop = 0; }
+    render();
+  }
+
+  // ---- イベント -------------------------------------------------------------
+  document.addEventListener("click", e => {
+    const t = e.target.closest("[data-st],[data-tab],[data-file],[data-mod],[data-hit],[data-copy],[data-more],[data-sort],[data-onlyfile],[data-clearfile],#closeDetail,#reset,#csv");
+    if (!t) return;
+    const ds = t.dataset;
+    if (t.id === "reset") {
+      return setFilter(() => {
+        st.st = new Set(ST); st.kind = st.mod = st.ss = st.q = ""; st.file = null;
+        st.vr = -1; st.showOut = false; $("fVar").value = "-1"; $("showOut").checked = false; $("showOut").disabled = !outFiles; $("q").value = "";
+      });
+    }
+    if (t.id === "csv") return downloadCsv();
+    if (t.id === "closeDetail") { st.sel = null; return render(); }
+    if (ds.copy !== undefined) { e.stopPropagation(); return copy(ds.copy); }
+    if (ds.st) return setFilter(() => { st.st.has(ds.st) ? st.st.delete(ds.st) : st.st.add(ds.st); });
+    if (ds.tab) return setFilter(() => {}, ds.tab);
+    if (ds.clearfile) return setFilter(() => { st.file = null; });
+    if (ds.more) { st.limit = ds.more === "all" ? Infinity : st.limit + PAGE; return render(); }
+    if (ds.sort) {
+      const [view, key] = ds.sort.split(":");
+      const cur = st.sort[view];
+      st.sort[view] = [key, cur[0] === key ? -cur[1] : (["path", "mod", "name", "kind", "status"].includes(key) ? 1 : -1)];
+      return render();
+    }
+    if (ds.onlyfile) return setFilter(() => { st.file = +ds.onlyfile; }, "list");
+    if (ds.file) return setFilter(() => { st.file = +ds.file; }, "list");
+    if (ds.mod) return setFilter(() => { st.mod = ds.mod; }, "files");
+    if (ds.hit) { st.sel = st.sel === +ds.hit ? null : +ds.hit; return render(); }
+  });
+  document.addEventListener("change", e => {
+    const id = e.target.id;
+    if (id === "fVar") return setFilter(() => { st.vr = +e.target.value; $("showOut").disabled = st.vr >= 0 || !outFiles; });
+    if (id === "showOut") return setFilter(() => { st.showOut = e.target.checked; });
+    const key = { fKind: "kind", fMod: "mod", fSs: "ss" }[id];
+    if (key) setFilter(() => { st[key] = e.target.value; });
+  });
+  let qTimer = null;
+  $("q").addEventListener("input", e => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => setFilter(() => { st.q = e.target.value.trim().toLowerCase(); }), 150);
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); }
+    else if (e.key === "Escape") {
+      if (document.activeElement === $("q")) $("q").blur();
+      else if (st.sel !== null) { st.sel = null; render(); }
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -3,6 +3,7 @@ package com.example.ref
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
+import com.stanfy.gsonxml.GsonXmlBuilder
 
 class FromJson( // vis: review
     var id: Int = 0, // val: review, vis: review
@@ -46,6 +47,12 @@ class ApiBody { // vis: review
 class JavaApiItem {
     private var fromJavaApi = 0 // val: review
 }
+class XmlModel(var child: XmlChild? = null) { // vis: review, val: review
+    fun show() = println(child)
+}
+class XmlChild { // vis: review
+    private var fromXml = 0 // val: review
+}
 class NotModel { // vis: test
     private var plain = 0 // val: val
     fun f() = println(plain)
@@ -60,5 +67,6 @@ private fun parse(gson: Gson) {
     gson.fromJson("{}", FromJson::class.java).show()
     gson.fromJson<List<InList>>("[]", object : TypeToken<List<InList>>() {}.type)
     gson.fromJson<Reified>("{}")
+    GsonXmlBuilder().create().fromXml("<a/>", XmlModel::class.java).show()
     listOf(Annotated(), JavaApiItem(), NotModel().f())
 }

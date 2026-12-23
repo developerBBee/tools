@@ -193,7 +193,8 @@ class AddTest(Base):
         crlf = read(os.path.join(self.project, PKG + "Crlf.kt"))
         self.assertTrue(crlf.startswith(b"\xef\xbb\xbf"))
         self.assertNotIn(b"\n", crlf.replace(b"\r\n", b""))
-        self.assertIn(b'Timber.v("[add-log] Crlf.hello (Crlf.kt:7) <- %s", Throwable().stackTrace.getOrNull(1)) // android-add-log\r\n', crlf)
+        self.assertIn(b'Timber.v("[add-log] Crlf.hello (Crlf.kt:7) <- %s", Throwable().stackTrace.getOrNull(1)?.let', crlf)
+        self.assertIn(b') // android-add-log\r\n', crlf)
         self.assertFalse(read(os.path.join(self.project, PKG + "NoEol.kt")).endswith(b"\n"))
 
     def test_remove_restores(self):
@@ -242,17 +243,29 @@ class AddTest(Base):
         with open(os.path.join(self.out, "r.patch"), encoding="utf-8") as f:
             text = f.read()
         # Timber 5（app）の Kotlin は Timber.treeCount、Timber 4（legacy）の Kotlin は Timber.treeCount()
+        # 呼び出し元は「クラス名.関数名 (ファイル名:行番号)」（パッケージを除いたクラス名）
+        frame = ('Throwable().stackTrace.getOrNull(1)?.let { addLogFrame -> addLogFrame.className.substringAfterLast(\'.\') '
+                 '+ "." + addLogFrame.methodName + " (" + addLogFrame.fileName + ":" + addLogFrame.lineNumber + ")" }')
         self.assertIn('if (Timber.treeCount > 0) Timber.v("[add-log] MainActivity.onCreate (MainActivity.kt:14) <- %s", '
-                      'Throwable().stackTrace.getOrNull(1)) // android-add-log', text)
+                      + frame + ') // android-add-log', text)
         self.assertIn('if (Timber.treeCount() > 0) Timber.v("[add-log] LegacyKotlin.greet (LegacyKotlin.kt:8) <- %s", '
-                      'Throwable().stackTrace.getOrNull(1)) // android-add-log', text)
+                      + frame + ') // android-add-log', text)
         # Java は Timber 4 / 5 とも Timber.treeCount()。フレームが足りなければ null
         self.assertIn('if (Timber.treeCount() > 0) { StackTraceElement[] addLogStack = new Throwable().getStackTrace(); '
-                      'Timber.v("[add-log] LegacyMain.boot (LegacyMain.java:7) <- %s", addLogStack.length > 1 ? '
-                      'addLogStack[1] : null); } // android-add-log', text)
+                      'StackTraceElement addLogFrame = addLogStack.length > 1 ? addLogStack[1] : null; '
+                      'Timber.v("[add-log] LegacyMain.boot (LegacyMain.java:7) <- %s", addLogFrame == null ? null : '
+                      'addLogFrame.getClassName().substring(addLogFrame.getClassName().lastIndexOf(\'.\') + 1) + "." + '
+                      'addLogFrame.getMethodName() + " (" + addLogFrame.getFileName() + ":" + addLogFrame.getLineNumber() '
+                      '+ ")"); } // android-add-log', text)
+        # inline 関数は自分のフレームが積まれないので、0 番目のフレームの「クラス名.関数名」を出す（行番号は出さない）
+        self.assertIn('if (Timber.treeCount > 0) Timber.v("[add-log] Utils.typeName (Utils.kt:18) <- %s (inline)", '
+                      'Throwable().stackTrace.getOrNull(0)?.let { addLogFrame -> '
+                      'addLogFrame.className.substringAfterLast(\'.\') + "." + addLogFrame.methodName }) // android-add-log', text)
         d = self.by_name(data)
         self.assertEqual(d[("MainActivity.kt", "MainActivity.onCreate")]["message"],
                          "[add-log] MainActivity.onCreate (MainActivity.kt:14) <- <呼び出し元>")
+        self.assertEqual(d[("Utils.kt", "Utils.typeName")]["message"],
+                         "[add-log] Utils.typeName (Utils.kt:18) <- <呼び出し元> (inline)")
         self.assertFalse(any("バージョン" in w for w in data["meta"]["warnings"]))
         # 書式を使うので、接頭辞の % は %% にする
         self.run_json("--prefix", "100% ", name="pct")
@@ -268,8 +281,9 @@ class AddTest(Base):
         run(self.args("--apply", "-y", name="a3"))
         rm = self.run_json("--remove", name="rm")
         self.assertEqual(rm["meta"]["states"]["remove"], 45)
-        self.assertIn(("MainActivity.kt", "[add-log] MainActivity.onCreate (MainActivity.kt:14)"),
-                      {(c["file"].split("/")[-1], c["name"]) for c in rm["changes"]})
+        names = {(c["file"].split("/")[-1], c["name"]) for c in rm["changes"]}
+        self.assertIn(("MainActivity.kt", "[add-log] MainActivity.onCreate (MainActivity.kt:14)"), names)
+        self.assertIn(("Utils.kt", "[add-log] Utils.typeName (Utils.kt:18)"), names)
         run(self.args("--remove", "--apply", "-y", name="rm2"))
         for rel, raw in tree(self.project).items():
             self.assertNotIn(al.MARKER.encode(), raw, rel)
@@ -307,7 +321,7 @@ class AddTest(Base):
                     continue
                 with open(os.path.join(d, name), encoding="utf-8-sig") as f:
                     for i, line in enumerate(f.read().split("\n"), 1):
-                        m = re.search(r'Timber\.v\(".* \((\S+):(\d+)\)(?: <- %s)?"', line)
+                        m = re.search(r'Timber\.v\(".* \((\S+):(\d+)\)(?: <- %s(?: \(inline\))?)?"', line)
                         if m and al.MARKER in line:
                             self.assertEqual((m.group(1), int(m.group(2))), (name, i), line)
                             n += 1

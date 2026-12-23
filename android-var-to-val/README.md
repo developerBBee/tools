@@ -87,7 +87,7 @@ python3 android-var-to-val/var_to_val.py /path/to/AndroidProject --variant freeD
 |---|---|
 | `string` | 宣言の名前と同じ文字列が Kotlin / Java のどこかにある（`getDeclaredField("x")`・`ObjectAnimator` の `"x"` → `setX`・`Class.forName("a.b.X")`）。`res/animator`・`res/xml` の `propertyName` / `attributeName` も。テストの中の文字列も数えます。コメント・アノテーションの引数・式の入った文字列・1 文字の文字列は除きます |
 | `class` | `X::class`・`X.class` を渡しているクラスと、そのメンバー。`X::class.java.simpleName` のように名前を得るだけのもの、テストの中のもの、`Activity`・`Fragment`・`ViewModel` など（継承をたどる）は除きます |
-| `model` | JSON などのモデル: `fromJson` などに渡すクラス、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。companion object の変数は、モデルの値に使われないので除きます |
+| `model` | JSON などのモデル: `fromJson`・GsonXml の `fromXml` などに渡すクラス（`fromJson` などを包んだ独自の関数・クラスに渡すものも含む）、`TypeToken<…>` の中のクラス、Retrofit の戻り値と `@Body` などの型、`@SerializedName` などが 1 つでも付いたクラス。それらのプロパティの型と継承元もたどります。companion object の変数は、モデルの値に使われないので除きます |
 | `keep` | ProGuard / R8 の `-keep` ルール（`*.pro` など）に名前かパッケージが書かれたクラス。`class * extends …` のように名前のないものは除きます |
 
 - 同じ名前の文字列（JSON のキー・Intent の extra など）があるだけでも `要確認` になります。多すぎるときは `--ignore-reflection string` を指定してください
@@ -154,7 +154,7 @@ var cache = HashMap<String, Int>()
 ## 制限事項
 
 - 正規表現と括弧の対応による軽量な解析です。型・オーバーロード・import を解決しないため、名前で結び付けます（上の「名前の結び付け」）。同じ名前のプロパティが多いと、ほかのクラスへの代入で `val` にできるものを見落とすことがあります（見落としの側に倒しています）
-- ほかのプロジェクト・モジュール外のコード・コード生成（kapt / KSP が作るコード）からの代入は分かりません。リフレクションは手がかりで見分けるので、見落とすことがあります。`公開・代入なし` と `要確認` は、確かめてから直してください
+- ほかのプロジェクト・モジュール外のコード・コード生成（kapt / KSP が作るコード）からの代入は分かりません。リフレクションは手がかりで見分けるので、見落とすことがあります。`fromJson` などのラッパーがライブラリの中にあるもの・`operator fun invoke` のものは、呼び出し元で渡しているクラスの、中のクラスまではたどれません。`公開・代入なし` と `要確認` は、確かめてから直してください
 - 分岐ごとの代入は、`if` / `when` の分岐かどうかだけを見ます。どの経路でも 1 回だけ代入されるかは確かめないので `要確認` にします
 - Java のファイルは setter の呼び出しを探すだけで、Java の変数・フィールドは検出しません。`build.gradle.kts` などのスクリプトも対象にしません
 - ビルドバリアントの解析は `android-common` によります。`buildSrc`・`build-logic` の規約プラグインや `variantFilter`・`androidComponents { beforeVariants }` などで決めるバリアントは読めません

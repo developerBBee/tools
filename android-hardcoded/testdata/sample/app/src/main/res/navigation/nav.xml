@@ -1,0 +1,3 @@
+<navigation xmlns:android="http://schemas.android.com/apk/res/android">
+    <fragment android:id="@+id/home" android:label="ホーム" />
+</navigation>

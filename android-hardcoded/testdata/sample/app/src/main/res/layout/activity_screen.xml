@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools">
+    <LinearLayout android:layout_width="16dp" android:tag="root">
+        <!-- <TextView android:text="コメント" /> -->
+        <TextView
+            android:text="ログイン"
+            tools:text="プレビュー" />
+        <TextView android:text="@string/hello" android:hint="?attr/hint" />
+        <TextView android:text="A &amp; B" android:contentDescription='説明' />
+        <TextView android:text="@{user.name}" />
+        <TextView android:text='@{user.vip ? "VIP 会員" : @string/normal}' />
+        <TextView android:text="-" />
+        <com.google.android.material.textfield.TextInputLayout app:helperText="必須" />
+    </LinearLayout>
+</layout>
