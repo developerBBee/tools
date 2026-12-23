@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>開発スピード</title>
+<style>
+  :root { color-scheme: light; --page: #f9f9f9; --surface: #fff; --line: #e3e3e3; --grid: #ececec;
+          --text: #191919; --text2: #666; --s1: #257de0; --s2: #f47230; --warn-bg: #fff4e0; --warn-line: #f3d29b; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --page: #111; --surface: #191919; --line: #333; --grid: #2b2b2b;
+            --text: #efefef; --text2: #9c9c9c; --s1: #338ced; --s2: #e76624; --warn-bg: #33270f; --warn-line: #6b5220; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text);
+         font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", "Noto Sans JP", Meiryo, sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px 24px 48px; }
+  h1 { font-size: 20px; margin: 0; word-break: break-all; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  h3 { font-size: 13px; margin: 0; }
+  .sub, .hint { color: var(--text2); font-size: 12px; }
+  .note, .warn { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 8px 12px; margin-top: 10px; font-size: 12px; }
+  .warn { background: var(--warn-bg); border-color: var(--warn-line); }
+  #bar { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
+  #bar button { font: inherit; font-size: 13px; padding: 3px 14px; border: 1px solid var(--line); border-radius: 4px;
+                background: var(--surface); color: var(--text); cursor: pointer; }
+  #bar button[aria-pressed=true] { background: var(--text); color: var(--surface); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .card, .chart { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; min-width: 0; }
+  .card .v { font-size: 24px; font-weight: 600; }
+  .card .v small { font-size: 13px; font-weight: 400; color: var(--text2); margin-left: 3px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
+  .plot { overflow-x: auto; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text2); min-height: 19px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  svg { display: block; } svg text { font-size: 11px; fill: var(--text2); }
+  svg .gl { stroke: var(--grid); } svg .base { stroke: var(--text2); stroke-opacity: .5; }
+  svg .hit { fill: transparent; } svg g.col:hover .hit { fill: var(--text); fill-opacity: .06; }
+  svg .part { opacity: .45; }
+  .tw { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { padding: 4px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  th { color: var(--text2); font-weight: 600; } tr:last-child td { border-bottom: 0; }
+  th:first-child, td:first-child { text-align: left; }
+  #hist { max-width: 620px; }
+  .hr { display: grid; grid-template-columns: 84px 1fr; gap: 8px; align-items: center; font-size: 12px; margin: 3px 0; }
+  .hr div div { display: inline-block; height: 14px; background: var(--s1); border-radius: 0 4px 4px 0; vertical-align: middle; margin-right: 6px; }
+  dl { font-size: 13px; margin: 0; } dt { font-weight: 600; margin-top: 8px; } dd { margin: 0; color: var(--text2); }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
+  #tip { position: fixed; pointer-events: none; background: rgba(25,25,25,.95); color: #fff; font-size: 12px; padding: 6px 10px;
+         border-radius: 4px; display: none; z-index: 9; max-width: 320px; white-space: pre-line; border: 1px solid #555; }
+  @media (max-width: 520px) { .charts { grid-template-columns: 1fr; } main { padding: 14px; } }
+  @media print { #bar { display: none; } .chart, .card { break-inside: avoid; } body { background: #fff; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <div class="sub" id="meta"></div>
+  <div id="warnings"></div>
+  <div class="note">チームの流れの変化を見るための数字です。目標や個人の評価には使わず、複数の指標を合わせて、増減の理由をチームで確かめてください。
+    git の履歴だけから求めた近似値で、レビュー待ちの時間・障害・本番への反映の日時は含みません。</div>
+  <div id="bar" role="group" aria-label="期間の単位"><span class="sub">期間の単位</span><button data-u="month">月</button><button data-u="week">週</button></div>
+  <h2 id="cardsTitle"></h2>
+  <div class="cards" id="cards"></div>
+  <h2>推移</h2>
+  <div class="charts" id="charts"></div>
+  <h2>最初のコミットからマージまでの日数の分布（全期間）</h2>
+  <div class="chart" id="hist"></div>
+  <h2>期間ごとの数値</h2>
+  <div class="tw" id="ptable"></div>
+  <h2>リリース</h2>
+  <div class="tw" id="rtable"></div>
+  <h2>指標の定義</h2>
+  <dl id="defs"></dl>
+</main>
+<div id="tip"></div>
+<script>
+const D = /*__DEV_SPEED_DATA__*/null;
+const M = D.meta, $ = id => document.getElementById(id);
+let unit = M.unit;
+const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const num = v => v === null || v === undefined ? "―" : v.toLocaleString("ja-JP", { maximumFractionDigits: 1 });
+const day = s => s.median === null ? "―" : num(s.median);
+const UNIT_JA = { month: "か月", week: "週" };
+
+document.title = M.title + " - 開発スピード";
+$("title").textContent = M.title + " の開発スピード";
+$("meta").textContent = `${M.since} 〜 ${M.until} ・ ブランチ ${M.branch}（${M.head}） ・ 作成 ${M.generated}`;
+$("warnings").innerHTML = M.warnings.map(w => `<div class="warn">注意: ${esc(w)}</div>`).join("");
+
+// ---- 要約 ----
+function cards() {
+  const w = D.units[unit].windows, r = w.recent, p = w.previous, n = w.size, U = UNIT_JA[unit];
+  $("cardsTitle").textContent = r ? `直近 ${n} ${U}（${r.from} 〜 ${r.to}。途中の期間を除く）` : "全期間";
+  const cur = r || D.total, per = r ? n : null;
+  const unitName = unit === "month" ? "月" : "週";
+  const avg = k => x => per ? x[k] / per : x[k];
+  const rows = [
+    ["最初のコミットからマージまで", x => x.mergeDays.median, "日", x => `${x.mergeDays.n} 件の中央値`],
+    ["コミットからリリースまで", x => x.releaseDays.median, "日", x => `${x.releaseDays.n} コミットの中央値`],
+    ["リリース", avg("releases"), per ? "回 / " + unitName : "回", x => `計 ${num(x.releases)} 回`],
+    ["マージ", avg("merges"), per ? "件 / " + unitName : "件", x => `計 ${num(x.merges)} 件・直接のコミット ${num(x.direct)} 件`],
+    ["コミット", avg("commits"), per ? "件 / " + unitName : "件", x => `計 ${num(x.commits)} 件・活動した人 ${x.authors} 人`],
+    ["不具合修正らしいコミット", x => x.fixRate, "%", x => `${num(x.fixes)} 件・revert ${num(x.reverts)} 件`],
+  ];
+  $("cards").innerHTML = rows.map(([label, f, u, sub]) => {
+    const v = f(cur), prev = p ? f(p) : null;
+    return `<div class="card"><h3>${label}</h3><div class="v">${num(v)}${v === null ? "" : `<small>${u}</small>`}</div>
+      <div class="sub">${sub(cur)}</div>${p ? `<div class="sub">その前の ${n} ${U}: ${num(prev)}${prev === null ? "" : " " + u}</div>` : ""}</div>`;
+  }).join("");
+}
+
+// ---- グラフ ----
+const one = k => [{ name: "", get: r => r[k] }];
+const CHARTS = [
+  { t: "最初のコミットからマージまでの日数", type: "line", u: "日", n: r => `マージ ${r.mergeDays.n} 件`,
+    s: [{ name: "中央値", get: r => r.mergeDays.median }, { name: "75% 点", get: r => r.mergeDays.p75 }] },
+  { t: "コミットからリリースまでの日数", type: "line", u: "日", n: r => `リリースに入ったコミット ${r.releaseDays.n} 件`,
+    s: [{ name: "中央値", get: r => r.releaseDays.median }, { name: "75% 点", get: r => r.releaseDays.p75 }] },
+  { t: "リリースの回数", type: "bar", u: "回", s: one("releases") },
+  { t: "ブランチへの取り込み", type: "bar", u: "件", s: [{ name: "マージ", get: r => r.merges }, { name: "直接のコミット（squash・rebase を含む）", get: r => r.direct }] },
+  { t: "コミット", type: "bar", u: "件", s: one("commits") },
+  { t: "変更した行", type: "bar", u: "行", s: [{ name: "追加", get: r => r.added }, { name: "削除", get: r => r.deleted }] },
+  { t: "活動した人数", type: "bar", u: "人", s: one("authors") },
+  { t: "手戻りらしいコミットの割合", type: "line", u: "%", n: r => `コミット ${r.commits} 件`,
+    s: [{ name: "不具合修正", get: r => r.fixRate }, { name: "revert", get: r => r.revertRate }] },
+];
+function niceStep(max, integer) {
+  const raw = max / 4, b = Math.pow(10, Math.floor(Math.log10(raw)));
+  const s = [1, 2, 5, 10].map(k => k * b).find(x => x >= raw);
+  return integer ? Math.max(1, s) : s;
+}
+const compact = v => v >= 10000 ? num(v / 10000) + "万" : num(v);
+function draw(c, rows, width) {
+  const H = 190, L = 44, R = 10, T = 10, B = 24, step = Math.max(8, (width - L - R) / rows.length), W = L + R + step * rows.length;
+  const bar = c.type === "bar";
+  const top = Math.max(...rows.map(r => bar ? c.s.reduce((a, s) => a + s.get(r), 0) : Math.max(...c.s.map(s => s.get(r) || 0))), 0);
+  const st = niceStep(top || 1, bar), max = Math.max(st, Math.ceil((top || 1) / st - 1e-9) * st);
+  const y = v => T + (H - T - B) * (1 - v / max), x = i => L + step * (i + .5);
+  let g = "";
+  for (let v = 0; v <= max + st / 2; v += st)
+    g += `<line class="${v ? "gl" : "base"}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`;
+  const every = Math.ceil((unit === "month" ? 54 : 76) / step);
+  rows.forEach((r, i) => { if (i % every === 0) g += `<text x="${Math.min(x(i), W - (unit === "month" ? 24 : 34))}" y="${H - 6}" text-anchor="middle">${r.key}</text>`; });
+  let marks = "";
+  if (!bar) c.s.forEach((s, k) => {
+    let d = "", pen = false;
+    rows.forEach((r, i) => { const v = s.get(r); if (v === null) { pen = false; return; } d += `${pen ? "L" : "M"}${x(i)} ${y(v)}`; pen = true; });
+    marks += `<path d="${d}" fill="none" stroke="var(--s${k + 1})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  });
+  rows.forEach((r, i) => {
+    let m = "", base = 0;
+    const w = Math.min(24, Math.max(3, step * .64));
+    c.s.forEach((s, k) => {
+      const v = s.get(r);
+      if (v === null) return;
+      if (!bar) { m += `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="var(--s${k + 1})" stroke="var(--surface)" stroke-width="2"/>`; return; }
+      if (!v) return;
+      const last = c.s.slice(k + 1).every(z => !z.get(r)), y1 = y(base + v), h = Math.max(1, y(base) - y1 - (base ? 2 : 0));
+      const q = last ? Math.min(4, h, w / 2) : 0, x0 = x(i) - w / 2;
+      m += `<path fill="var(--s${k + 1})" d="M${x0} ${y1 + h}V${y1 + q}q0 ${-q} ${q} ${-q}h${w - 2 * q}q${q} 0 ${q} ${q}V${y1 + h}z"/>`;
+      base += v;
+    });
+    marks += `<g class="col" data-i="${i}"><rect class="hit" x="${x(i) - step / 2}" y="${T}" width="${step}" height="${H - T - B}"/><g${r.partial ? ' class="part"' : ""}>${m}</g></g>`;
+  });
+  return `<svg width="${W}" height="${H}" role="img" aria-label="${c.t}の推移">${g}${marks}</svg>`;
+}
+function charts() {
+  const rows = D.units[unit].periods;
+  $("charts").innerHTML = CHARTS.map((c, k) => `<div class="chart"><h3>${c.t}<span class="sub">（${c.u}）</span></h3>
+    <div class="legend">${c.s.length > 1 ? c.s.map((s, i) => `<span><i style="background:var(--s${i + 1})"></i>${s.name}</span>`).join("") : ""}</div>
+    <div class="plot" data-k="${k}"></div></div>`).join("");
+  document.querySelectorAll(".plot").forEach(el => { el.innerHTML = draw(CHARTS[el.dataset.k], rows, el.clientWidth); el.scrollLeft = el.scrollWidth; });
+}
+$("charts").addEventListener("mousemove", e => {
+  const g = e.target.closest("g.col"), tip = $("tip");
+  if (!g) { tip.style.display = "none"; return; }
+  const c = CHARTS[g.closest(".plot").dataset.k], r = D.units[unit].periods[g.dataset.i];
+  tip.textContent = [r.key + (unit === "week" ? " の週" : "") + (r.partial ? "（途中の期間）" : ""),
+    ...c.s.map(s => `${s.name ? s.name + ": " : ""}${num(s.get(r))}${s.get(r) === null ? "" : " " + c.u}`), ...(c.n ? [c.n(r)] : [])].join("\n");
+  tip.style.display = "block";
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8) + "px";
+});
+$("charts").addEventListener("mouseleave", () => { $("tip").style.display = "none"; });
+
+// ---- 表 ----
+const table = (cols, rows) => rows.length ? `<table><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr></thead><tbody>${
+  rows.map(r => `<tr>${cols.map(c => `<td>${esc(c[1](r))}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<div class="hint" style="padding:12px">ありません</div>`;
+function periodTable() {
+  $("ptable").innerHTML = table([
+    ["期間", r => r.key + (r.partial ? "（途中）" : "")], ["コミット", r => num(r.commits)], ["追加行", r => num(r.added)], ["削除行", r => num(r.deleted)],
+    ["ファイル", r => num(r.files)], ["人数", r => r.authors], ["マージ", r => num(r.merges)], ["直接", r => num(r.direct)],
+    ["マージまで 中央値", r => day(r.mergeDays)], ["75% 点", r => num(r.mergeDays.p75)],
+    ["リリース", r => r.releases], ["リリースまで 中央値", r => day(r.releaseDays)], ["75% 点", r => num(r.releaseDays.p75)],
+    ["不具合修正 %", r => num(r.fixRate)], ["revert %", r => num(r.revertRate)],
+  ], [...D.units[unit].periods].reverse());
+}
+$("rtable").innerHTML = table([["タグ", r => r.tags.join(", ")], ["日付", r => r.date],
+  ["入ったコミット", r => r.first ? "（最初のリリース）" : num(r.commits)], ["日数の中央値", r => day(r.days)], ["75% 点", r => num(r.days.p75)]], D.releases);
+const hmax = Math.max(1, ...D.mergeHistogram.map(h => h.count));
+$("hist").innerHTML = D.mergeHistogram.map(h => `<div class="hr"><span>${h.label}</span><div>${h.count ? `<div style="width:${h.count / hmax * 85}%"></div>` : ""}${num(h.count)}</div></div>`).join("");
+
+// ---- 定義 ----
+const C = M.counts;
+$("defs").innerHTML = [
+  ["最初のコミットからマージまで", `マージコミットで取り込まれたコミットのうち、最も古い作者の日時（author date）からマージの日時まで。squash・rebase での取り込みは元のコミットが残らないため入りません。長く続くブランチ（<code>${esc(M.longBranchPattern) || "指定なし"}</code>）からのマージ ${num(C.syncMerges)} 件は除いています。`],
+  ["コミットからリリースまで", `タグで初めてリリースに入った各コミットの、作者の日時からタグの日時まで。squash のコミットは、多くの場合マージした日時からになります。最初のリリースは対象外です。`],
+  ["リリース", `名前が <code>${esc(M.tagPattern)}</code> に合うタグ。同じコミットのタグは 1 回と数えます。合わないタグは ${num(C.otherTags)} 個。タグの日時はストアでの公開の日時とは限りません。`],
+  ["ブランチへの取り込み", `ブランチの本流（first-parent）に入った、マージコミットと、それ以外の直接のコミットの数。`],
+  ["コミット・変更した行", `マージコミットを除き、コミットの日時（committer date）で数えます。行数は ${M.exts.map(x => "." + esc(x)).join(" ")} のファイルだけです。除いたコミット: 除外リスト ${num(C.ignoredCommits)} 件、作者の指定 ${num(C.excludedAuthorCommits)} 件、対象のファイルがないもの ${num(C.outsideCommits)} 件。`],
+  ["手戻りらしいコミット", `件名が <code>${esc(M.fixPattern) || "指定なし"}</code> に合うコミットと、Revert で始まるコミットの割合。件名だけの推定です。`],
+].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("");
+
+function render() {
+  document.querySelectorAll("#bar button").forEach(b => b.setAttribute("aria-pressed", b.dataset.u === unit));
+  cards(); charts(); periodTable();
+}
+$("bar").addEventListener("click", e => { if (e.target.dataset.u) { unit = e.target.dataset.u; render(); } });
+let timer; addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(charts, 150); });
+render();
+</script>
+</body>
+</html>

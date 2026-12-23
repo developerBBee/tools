@@ -154,6 +154,13 @@ TOOLS = [
         "exclude_tests": True, "needs_git": True, "variant": "optional",
         "variant_all": "すべてのバリアント（一部のバリアントだけのファイルに印を付け、ビルド外のファイルは順位の最後に回す）",
     },
+    {
+        "key": "dev-speed", "dir": "android-dev-speed", "script": "dev_speed.py",
+        "label": "開発スピードの推移（git の履歴）", "main": "dev-speed.html",
+        "outputs": [("-o", "dev-speed.html"), ("--json", "dev-speed.json"), ("--csv", "dev-speed.csv"),
+                    ("--csv-releases", "releases.csv")],
+        "exclude_tests": None, "needs_git": True,
+    },
 ]
 TOOL_KEYS = [t["key"] for t in TOOLS]
 REPORT_SCRIPT = os.path.join(REPO_ROOT, "android-report", "report.py")
